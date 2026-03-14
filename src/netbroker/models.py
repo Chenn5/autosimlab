@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 
-@dataclass(slots=True)
+@dataclass
 class Probe:
     host: str
     port: int = 443
@@ -13,7 +13,7 @@ class Probe:
     kind: str = "tcp"
 
 
-@dataclass(slots=True)
+@dataclass
 class Profile:
     name: str
     kind: str
@@ -53,13 +53,13 @@ class Profile:
         return [value for value in values if value]
 
 
-@dataclass(slots=True)
+@dataclass
 class TargetAccount:
     name: str
     username: str
 
 
-@dataclass(slots=True)
+@dataclass
 class Target:
     name: str
     kind: str
@@ -90,7 +90,7 @@ class Target:
         return [value for value in values if value]
 
 
-@dataclass(slots=True)
+@dataclass
 class AppConfig:
     profiles: dict[str, Profile]
     targets: dict[str, Target]
@@ -102,14 +102,14 @@ class AppConfig:
         return self.targets[name]
 
 
-@dataclass(slots=True)
+@dataclass
 class CommandResult:
     returncode: int
     stdout: str
     stderr: str
 
 
-@dataclass(slots=True)
+@dataclass
 class ReachabilityResult:
     host: str
     port: int
@@ -117,7 +117,7 @@ class ReachabilityResult:
     error: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass
 class ProfileStatus:
     profile: str
     backend: str
@@ -130,7 +130,7 @@ class ProfileStatus:
     notes: list[str] = field(default_factory=list)
 
 
-@dataclass(slots=True)
+@dataclass
 class EnsureResult:
     ok: bool
     target: str
@@ -140,7 +140,7 @@ class EnsureResult:
     message: str | None = None
 
 
-@dataclass(slots=True)
+@dataclass
 class SubmissionResult:
     target: str
     scheduler: str

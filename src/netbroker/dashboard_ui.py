@@ -1,0 +1,963 @@
+DASHBOARD_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HPC Cluster Kanban</title>
+  <style>
+    /* Premium Dark Mode Glassmorphism Theme */
+    :root {
+      --bg-base: #0f172a;
+      --bg-gradient: radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 40%),
+                     radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.15), transparent 40%),
+                     linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+      --glass-bg: rgba(30, 41, 59, 0.7);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
+      --glass-blur: blur(16px);
+      
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --accent-soft: rgba(56, 189, 248, 0.15);
+      
+      --success: #10b981;
+      --success-soft: rgba(16, 185, 129, 0.15);
+      --warning: #f59e0b;
+      --warning-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      
+      --radius: 16px;
+      --radius-sm: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--text-main);
+      background: var(--bg-gradient);
+      background-attachment: fixed;
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .shell {
+      max-width: 1400px;
+      margin: 0 auto;
+      padding: 32px;
+      animation: fadeIn 0.6s ease-out;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .glass-panel {
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius);
+      box-shadow: var(--glass-shadow);
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    /* Hero Section */
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.7fr);
+      gap: 24px;
+      margin-bottom: 24px;
+    }
+
+    .hero-card {
+      padding: 32px;
+      position: relative;
+      overflow: hidden;
+    }
+    
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      top: -50px; right: -50px;
+      width: 200px; height: 200px;
+      background: radial-gradient(circle, var(--accent-soft), transparent 70%);
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    .eyebrow {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+    }
+
+    h1, h2, h3 {
+      margin: 0;
+      font-family: "Outfit", "Inter", sans-serif;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    h1 {
+      font-size: clamp(2.2rem, 4vw, 3rem);
+      line-height: 1.1;
+      margin-bottom: 16px;
+      background: linear-gradient(135deg, #fff 0%, #cbd5e1 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero-copy {
+      color: var(--text-muted);
+      font-size: 16px;
+      line-height: 1.6;
+      max-width: 600px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 16px;
+      padding: 24px;
+    }
+
+    .toolbar-row {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    /* Buttons */
+    .button {
+      appearance: none;
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm);
+      padding: 10px 18px;
+      background: rgba(255,255,255,0.05);
+      color: var(--text-main);
+      font-weight: 600;
+      font-size: 14px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .button:hover:not(:disabled) {
+      background: rgba(255,255,255,0.1);
+      border-color: rgba(255,255,255,0.2);
+      transform: translateY(-1px);
+    }
+    
+    .button.primary {
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+    }
+    .button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      box-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
+    }
+
+    .button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    /* Pills */
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.05);
+      color: var(--text-muted);
+      border: 1px solid var(--glass-border);
+    }
+    .status-pill.ok { background: var(--success-soft); color: var(--success); border-color: rgba(16, 185, 129, 0.3); }
+    .status-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: rgba(245, 158, 11, 0.3); }
+    .status-pill.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(239, 68, 68, 0.3); }
+
+    /* Layout */
+    .layout {
+      display: grid;
+      grid-template-columns: 280px minmax(0, 1fr);
+      gap: 24px;
+    }
+
+    /* Rail (Targets) */
+    .rail {
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .target-card {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      background: rgba(255,255,255,0.03);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .target-card:hover {
+      background: rgba(255,255,255,0.06);
+    }
+
+    .target-card.active {
+      background: rgba(56, 189, 248, 0.1);
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+    
+    .target-card.active::before {
+      content: "";
+      position: absolute;
+      left: 0; top: 0; bottom: 0;
+      width: 3px;
+      background: var(--accent);
+    }
+
+    .target-name {
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--text-main);
+      margin-bottom: 4px;
+    }
+
+    .target-meta {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    /* Main Content */
+    .content {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .panel {
+      padding: 24px;
+    }
+
+    .panel-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--glass-border);
+      padding-bottom: 16px;
+    }
+
+    .panel-kicker {
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      margin-bottom: 4px;
+    }
+    
+    .panel h2 {
+      font-size: 1.5rem;
+      color: var(--text-main);
+    }
+
+    /* Grids */
+    .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+    .recommend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .bucket-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+
+    /* Cards */
+    .data-card {
+      background: rgba(255,255,255,0.03);
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm);
+      padding: 20px;
+      transition: transform 0.2s ease, background 0.2s ease;
+    }
+    .data-card:hover {
+      background: rgba(255,255,255,0.05);
+      transform: translateY(-2px);
+    }
+
+    .metric-value {
+      font-size: 2.5rem;
+      font-weight: 700;
+      color: var(--text-main);
+      margin: 8px 0;
+      font-family: 'Outfit', sans-serif;
+    }
+
+    .data-label {
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    
+    .data-caption {
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .rec-card { border-left-width: 4px; }
+    .rec-queue { font-size: 1.8rem; font-weight: 700; margin: 12px 0 8px; color: var(--text-main); }
+    
+    .bucket-body {
+      margin-top: 12px;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--text-main);
+      word-break: break-word;
+    }
+
+    /* Tables */
+    .table-container { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td {
+      text-align: left;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--glass-border);
+      font-size: 14px;
+    }
+    th {
+      color: var(--text-muted);
+      font-weight: 600;
+      text-transform: uppercase;
+      font-size: 12px;
+      letter-spacing: 0.05em;
+      background: rgba(255,255,255,0.02);
+    }
+    tr:hover td { background: rgba(255,255,255,0.03); }
+
+    .queue-tag {
+      background: rgba(56, 189, 248, 0.1);
+      color: var(--accent);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    /* Forms */
+    .submit-grid {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 20px;
+    }
+
+    .form-group {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .form-label {
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .input-control {
+      background: rgba(15, 23, 42, 0.6);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: var(--radius-sm);
+      color: var(--text-main);
+      padding: 12px 14px;
+      font-size: 14px;
+      font-family: inherit;
+      transition: all 0.2s;
+    }
+    
+    .input-control:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    
+    .input-control:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .form-grid-inner {
+      display: grid;
+      gap: 16px;
+    }
+
+    .submit-actions {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-top: 8px;
+      flex-wrap: wrap;
+    }
+
+    .submit-result {
+      margin-top: 16px;
+      border-radius: var(--radius-sm);
+      padding: 16px;
+      background: rgba(0,0,0,0.2);
+      border: 1px solid var(--glass-border);
+      white-space: pre-wrap;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    
+    .submit-result.success { border-color: rgba(16, 185, 129, 0.3); color: var(--success); }
+    .submit-result.error { border-color: rgba(239, 68, 68, 0.3); color: var(--danger); }
+    .hidden { display: none !important; }
+    .muted { color: var(--text-muted); }
+
+    /* Responsive */
+    @media (max-width: 1024px) {
+      .hero, .layout { grid-template-columns: 1fr; }
+      .submit-grid { grid-template-columns: 1fr; }
+      .bucket-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 640px) {
+      .shell { padding: 16px; }
+      .bucket-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <section class="hero glass-panel">
+      <div class="hero-card">
+        <span class="eyebrow">HPC Cluster Kanban</span>
+        <h1>HPC Task Dispatch</h1>
+        <p class="hero-copy">Monitor compute nodes, queue status, and gracefully submit remote workloads through the VPN.</p>
+      </div>
+      <div class="toolbar">
+        <div class="toolbar-row">
+          <button id="refreshButton" class="button">⟳ 刷新快照</button>
+          <button id="autoButton" class="button">自动刷新：开启</button>
+        </div>
+        <div class="toolbar-row">
+          <span id="statusPill" class="status-pill">{{INITIAL_STATUS}}</span>
+        </div>
+        <div class="toolbar-row muted" style="font-size: 13px" id="lastUpdated">{{INITIAL_LAST_UPDATED}}</div>
+        <div class="toolbar-row muted" style="font-size: 13px; color: var(--danger)" id="clientError"></div>
+      </div>
+    </section>
+
+    <section class="layout">
+      <aside class="glass-panel rail" id="targetRail">
+        <!-- Target Rail updated by JS -->
+      </aside>
+
+      <main class="content">
+        <!-- Overview -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Overview</div>
+              <h2 id="overviewTitle">{{INITIAL_OVERVIEW_TITLE}}</h2>
+            </div>
+            <div id="overviewMeta" class="muted" style="font-size: 13px">{{INITIAL_OVERVIEW_META}}</div>
+          </div>
+          <div class="summary-grid" id="summaryGrid"></div>
+        </section>
+
+        <!-- Nodes -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Node Resources</div>
+              <h2>Hardware Availability</h2>
+            </div>
+          </div>
+          <div class="bucket-grid" id="bucketGrid"></div>
+        </section>
+
+        <!-- Decisions -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Dispatch Decisions</div>
+              <h2>Recommendations</h2>
+            </div>
+          </div>
+          <div class="recommend-grid" id="recommendGrid"></div>
+        </section>
+
+        <!-- Upload & Submit -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Direct Submit</div>
+              <h2>Upload Directory & Submit</h2>
+            </div>
+          </div>
+          <div class="submit-grid">
+            <div class="data-card">
+              <div class="form-grid-inner">
+                <div class="form-group">
+                  <span class="form-label">本地任务目录</span>
+                  <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">任务名 (可选)</span>
+                  <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">提交队列</span>
+                  <select id="queueSelect" class="input-control"></select>
+                </div>
+                <div class="submit-actions">
+                  <button id="submitButton" class="button primary">上传并提交</button>
+                  <span id="submitStatus" class="status-pill">等待任务目录</span>
+                </div>
+                <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` 或 `job.slurm`</div>
+              </div>
+            </div>
+            <div class="data-card">
+              <div class="form-grid-inner" id="submitPreviewGrid"></div>
+              <div id="submitResult" class="submit-result hidden"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Template Submit -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Template Generator</div>
+              <h2>Auto-Generate PBS Script</h2>
+            </div>
+          </div>
+          <div class="submit-grid">
+            <div class="data-card">
+              <div class="form-grid-inner">
+                <div class="form-group">
+                  <span class="form-label">软件模板</span>
+                  <select id="templateSoftwareSelect" class="input-control"></select>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">本地输入目录</span>
+                  <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">任务名 (可选)</span>
+                  <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">主输入文件</span>
+                  <select id="templateInputFileSelect" class="input-control"></select>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">提交队列</span>
+                  <select id="templateQueueSelect" class="input-control"></select>
+                </div>
+                <div class="submit-actions">
+                    <div class="form-group" style="flex: 1">
+                    <span class="form-label">PPN</span>
+                    <input id="templatePpnInput" class="input-control" type="number" min="1" step="1">
+                    </div>
+                    <div class="form-group" style="flex: 2">
+                    <span class="form-label">Walltime</span>
+                    <input id="templateWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
+                    </div>
+                </div>
+                <div class="submit-actions">
+                  <button id="templateSubmitButton" class="button primary">生成脚本并提交</button>
+                  <span id="templateSubmitStatus" class="status-pill">等待模板选择</span>
+                </div>
+                <div id="templateNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
+              </div>
+            </div>
+            <div class="data-card">
+              <div class="form-grid-inner" id="templatePreviewGrid"></div>
+              <div id="templateSubmitResult" class="submit-result hidden"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Queue Details -->
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Inspector</div>
+              <h2>Queue Details</h2>
+            </div>
+          </div>
+          <div class="table-container">
+            <table>
+              <thead>
+                <tr>
+                  <th>队列</th>
+                  <th>类型</th>
+                  <th>作业</th>
+                  <th>节点</th>
+                  <th>成员节点</th>
+                </tr>
+              </thead>
+              <tbody id="queueTable"></tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </section>
+  </div>
+
+  <script>
+    // Targeted DOM updates to prevent focus/state destruction on auto-refresh
+    const updateElementHTML = (el, newHtml) => { if (el && el.innerHTML !== newHtml) { el.innerHTML = newHtml; } };
+    const updateElementText = (el, newText) => { if (el && el.textContent !== newText) { el.textContent = newText; } };
+    
+    // Core state
+    const state = {
+      targets: [],
+      selectedTarget: null,
+      currentPayload: null,
+      autoRefresh: true,
+      timer: null,
+    };
+
+    // DOM Elements
+    const els = {
+      targetRail: document.getElementById("targetRail"),
+      refreshButton: document.getElementById("refreshButton"),
+      autoButton: document.getElementById("autoButton"),
+      statusPill: document.getElementById("statusPill"),
+      lastUpdated: document.getElementById("lastUpdated"),
+      clientError: document.getElementById("clientError"),
+      overviewTitle: document.getElementById("overviewTitle"),
+      overviewMeta: document.getElementById("overviewMeta"),
+      summaryGrid: document.getElementById("summaryGrid"),
+      bucketGrid: document.getElementById("bucketGrid"),
+      recommendGrid: document.getElementById("recommendGrid"),
+      queueTable: document.getElementById("queueTable"),
+      
+      folderInput: document.getElementById("folderInput"),
+      jobNameInput: document.getElementById("jobNameInput"),
+      queueSelect: document.getElementById("queueSelect"),
+      submitButton: document.getElementById("submitButton"),
+      submitStatus: document.getElementById("submitStatus"),
+      submitPreviewGrid: document.getElementById("submitPreviewGrid"),
+      submitResult: document.getElementById("submitResult"),
+      
+      tSoftSelect: document.getElementById("templateSoftwareSelect"),
+      tFolderInput: document.getElementById("templateFolderInput"),
+      tJobNameInput: document.getElementById("templateJobNameInput"),
+      tInputFileSelect: document.getElementById("templateInputFileSelect"),
+      tQueueSelect: document.getElementById("templateQueueSelect"),
+      tPpn: document.getElementById("templatePpnInput"),
+      tWalltime: document.getElementById("templateWalltimeInput"),
+      tSubBtn: document.getElementById("templateSubmitButton"),
+      tSubStatus: document.getElementById("templateSubmitStatus"),
+      tNotes: document.getElementById("templateNotes"),
+      tPreviewGrid: document.getElementById("templatePreviewGrid"),
+      tSubResult: document.getElementById("templateSubmitResult")
+    };
+
+    const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+    
+    // Status helpers
+    function setStatus(text, kind = "") {
+      updateElementText(els.statusPill, text);
+      const newClass = "status-pill" + (kind ? " " + kind : "");
+      if(els.statusPill.className !== newClass) els.statusPill.className = newClass;
+    }
+    const setClientError = (txt) => updateElementText(els.clientError, txt || "");
+
+    // Diff options for <select> elements to preserve selection
+    function syncSelectOptions(selectEl, newValues, fallbackRecommend = null) {
+      if (!selectEl) return;
+      // Get current valid choices to see if they match exactly
+      const currentOpts = Array.from(selectEl.options).map(o => o.value);
+      const isIdentical = currentOpts.length === newValues.length && currentOpts.every((v, i) => v === newValues[i]);
+      
+      const currentVal = selectEl.value;
+      if (!isIdentical) {
+        selectEl.innerHTML = "";
+        if (newValues.length === 0) {
+          selectEl.add(new Option("无可用选项", ""));
+        } else {
+          newValues.forEach(val => selectEl.add(new Option(val.label || val, val.value || val)));
+        }
+      }
+      
+      // Try to preserve value, else fallback, else leave first
+      const validVals = newValues.map(v => v.value || v);
+      if (currentVal && validVals.includes(currentVal)) {
+        if(selectEl.value !== currentVal) selectEl.value = currentVal;
+      } else if (fallbackRecommend && validVals.includes(fallbackRecommend)) {
+        if(selectEl.value !== fallbackRecommend) selectEl.value = fallbackRecommend;
+      }
+    }
+
+    async function loadSnapshot() {
+      if (!state.selectedTarget) return;
+      setStatus("Loading...", "");
+      try {
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/snapshot`);
+        const payload = await res.json();
+        renderSnapshot(payload);
+        setClientError("");
+        updateElementText(els.lastUpdated, `Update: ${new Date().toLocaleString()}`);
+      } catch (err) {
+        setStatus("Fetch Failed", "danger");
+        setClientError(String(err));
+      }
+    }
+
+    function renderSnapshot(payload) {
+      state.currentPayload = payload;
+      const { target, ensure, resources, submission_context: sub } = payload;
+      
+      updateElementText(els.overviewTitle, target.name);
+      updateElementText(els.overviewMeta, `${target.scheduler.toUpperCase()} • ${target.vpn_profile} • ${target.submit_command || "-"}`);
+
+      if (!ensure.ok || !resources) {
+        // Render failure state
+        updateElementHTML(els.summaryGrid, `<div class="data-card"><div class="data-label">VPN State</div><div class="metric-value" style="color:var(--danger)">Offline</div><div class="data-caption">${escapeHtml(ensure.message)}</div></div>`);
+        updateElementHTML(els.bucketGrid, "");
+        updateElementHTML(els.recommendGrid, "");
+        updateElementHTML(els.queueTable, "");
+        renderSubmitPanel(payload);
+        renderTemplatePanel(payload);
+        setStatus("VPN Unreachable", "danger");
+        return;
+      }
+
+      // 1. Calculate Metrics
+      const nodes = resources.nodes;
+      const qs = resources.queues;
+      const allN = nodes.map(n=>n.name);
+      const pureCpu = nodes.filter(n=>n.cpus_total>0 && n.gpus_total===0).map(n=>n.name);
+      const gpu = nodes.filter(n=>n.gpus_total>0).map(n=>n.name);
+      const mixedN = nodes.filter(n=>n.mixed).map(n=>n.name);
+      const idle = nodes.filter(n=>n.idle).map(n=>n.name);
+      
+      const bestNow = (resources.recommendations || []).find(r=>r.resource==='any');
+      const bestFb = (resources.fallbacks || []).find(r=>r.resource==='any');
+      
+      // 2. Overview HTML construction
+      let htmlSum = `<div class="data-card"><div class="data-label">Queues</div><div class="metric-value">${qs.length}</div></div>`;
+      htmlSum += `<div class="data-card"><div class="data-label">Nodes</div><div class="metric-value">${nodes.length}</div></div>`;
+      htmlSum += `<div class="data-card"><div class="data-label">Idle Nodes</div><div class="metric-value" style="color:var(--success)">${idle.length}</div></div>`;
+      htmlSum += `<div class="data-card"><div class="data-label">GPU Nodes</div><div class="metric-value">${gpu.length}</div></div>`;
+      htmlSum += `<div class="data-card"><div class="data-label">Best Queue</div><div class="metric-value" style="color:var(--accent)">${escapeHtml(bestNow?.queue || "-")}</div></div>`;
+      updateElementHTML(els.summaryGrid, htmlSum);
+
+      let htmlBuc = `<div class="data-card"><div class="data-label">Pure CPU</div><div class="bucket-body">${escapeHtml(pureCpu.join(", ") || "-")}</div></div>`;
+      htmlBuc += `<div class="data-card"><div class="data-label">GPUs</div><div class="bucket-body">${escapeHtml(gpu.join(", ") || "-")}</div></div>`;
+      htmlBuc += `<div class="data-card"><div class="data-label">Mixed State</div><div class="bucket-body">${escapeHtml(mixedN.join(", ") || "-")}</div></div>`;
+      updateElementHTML(els.bucketGrid, htmlBuc);
+      
+      let htmlRec = `<article class="data-card rec-card" style="border-color:var(--success)"><div class="data-label">Recommended (Submit Now)</div><div class="rec-queue">${escapeHtml(bestNow?.queue || "-")}</div><div class="data-caption">${escapeHtml(bestNow?.reason || "")}</div></article>`;
+      htmlRec +=   `<article class="data-card rec-card" style="border-color:var(--warning)"><div class="data-label">Fallback (When Full)</div><div class="rec-queue">${escapeHtml(bestFb?.queue || "-")}</div><div class="data-caption">${escapeHtml(bestFb?.reason || "")}</div></article>`;
+      updateElementHTML(els.recommendGrid, htmlRec);
+      
+      // Queue Detail Table
+      const tbHtml = qs.map(q => {
+        const mems = nodes.filter(n => n.queues.includes(q.name)).map(n=>n.name).join(", ");
+        return `<tr>
+          <td><strong>${escapeHtml(q.name)}</strong></td>
+          <td><span class="queue-tag">${escapeHtml(q.supports_gpu?"GPU":q.supports_hybrid?"CPU+GPU":"CPU")}</span></td>
+          <td>${q.running_jobs}R / ${q.queued_jobs}Q</td>
+          <td>${q.idle_nodes} idle / ${q.busy_nodes} busy</td>
+          <td style="font-size: 13px; color: var(--text-muted)">${escapeHtml(mems)}</td>
+        </tr>`;
+      }).join("");
+      updateElementHTML(els.queueTable, tbHtml);
+
+      renderSubmitPanel(payload);
+      renderTemplatePanel(payload);
+      setStatus("Snapshot Updated", "ok");
+    }
+
+    function renderSubmitPanel(payload) {
+      const { ensure, target, resources, submission_context: sub } = payload;
+      const opts = resources ? resources.queues.map(q=>q.name) : [];
+      const disabled = !ensure.ok || !resources || !target.submit_root;
+      
+      syncSelectOptions(els.queueSelect, opts, sub?.recommended_now?.queue);
+      
+      if(els.queueSelect.disabled !== disabled) els.queueSelect.disabled = disabled;
+      if(els.folderInput.disabled !== disabled) els.folderInput.disabled = disabled;
+      if(els.jobNameInput.disabled !== disabled) els.jobNameInput.disabled = disabled;
+      if(els.submitButton.disabled !== disabled) els.submitButton.disabled = disabled;
+      
+      const btnTxt = disabled ? (!target.submit_root ? "No Remote Root" : "Offline") : "等待任务目录";
+      if(els.submitStatus.textContent !== btnTxt) {
+        els.submitStatus.textContent = btnTxt;
+        els.submitStatus.className = "status-pill " + (disabled?"warn":"");
+      }
+
+      const pHTML = `<div class="form-group"><span class="form-label">Cluster</span><div style="font-weight:600">${escapeHtml(target.name)}</div></div>
+       <div class="form-group"><span class="form-label">Scheduler</span><div>${escapeHtml((sub?.scheduler||"-").toUpperCase())}</div></div>
+       <div class="form-group"><span class="form-label">Remote Path</span><div>${escapeHtml(target.submit_root||"-")}</div></div>`;
+      updateElementHTML(els.submitPreviewGrid, pHTML);
+    }
+    
+    function renderTemplatePanel(payload) {
+      const { ensure, target, resources, generated_templates: tpls } = payload;
+      const disabled = !ensure.ok || !resources || !target.submit_root || !tpls || tpls.length===0;
+
+      const items = (tpls||[]).map(t => ({label: t.software.toUpperCase(), value: t.software}));
+      syncSelectOptions(els.tSoftSelect, items);
+      
+      const qOpts = resources ? resources.queues.map(q=>q.name) : [];
+      const selectedTpl = (tpls||[]).find(t => t.software === els.tSoftSelect.value) || (tpls||[])[0];
+      syncSelectOptions(els.tQueueSelect, qOpts, selectedTpl?.recommended_queue);
+
+      [els.tSoftSelect, els.tFolderInput, els.tJobNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
+        if(el.disabled !== disabled) el.disabled = disabled;
+      });
+
+      if(disabled) {
+        els.tSubStatus.textContent = tpls?.length===0 ? "无软件模板" : "不可通过模板提交";
+        els.tSubStatus.className = "status-pill warn";
+        updateElementHTML(els.tNotes, "Software templates are configured in code. Upload inputs to generate PBS.");
+      } else {
+        els.tSubStatus.textContent = "等待目录选择";
+        els.tSubStatus.className = "status-pill";
+      }
+
+      // Sync PPN / Walltime ONLY IF they are empty (don't overwrite user typings aggressively)
+      if (selectedTpl) {
+        if (!els.tPpn.value && document.activeElement !== els.tPpn) els.tPpn.value = selectedTpl.default_ppn || "";
+        if (!els.tWalltime.value && document.activeElement !== els.tWalltime) els.tWalltime.value = selectedTpl.recommended_walltime || "";
+        updateElementText(els.tNotes, selectedTpl.notes || "");
+        syncTemplateInputFiles(selectedTpl);
+      }
+
+      const pHTML = `<div class="form-group"><span class="form-label">Cluster</span><div style="font-weight:600">${escapeHtml(target.name)}</div></div>
+       <div class="form-group"><span class="form-label">Architecture</span><div>${escapeHtml((target.scheduler||"-").toUpperCase())}</div></div>
+       <div class="form-group"><span class="form-label">Root Path</span><div>${escapeHtml(target.submit_root||"-")}</div></div>`;
+      updateElementHTML(els.tPreviewGrid, pHTML);
+    }
+
+    function syncTemplateInputFiles(selectedTpl) {
+      const files = Array.from(els.tFolderInput.files || []);
+      const exts = selectedTpl?.input_extensions || [];
+      if(!exts.length) {
+        syncSelectOptions(els.tInputFileSelect, []);
+        els.tInputFileSelect.disabled = true;
+        return;
+      }
+      const valid = files.map(f=>f.webkitRelativePath||f.name).filter(n => exts.some(e=>n.toLowerCase().endsWith(e)));
+      syncSelectOptions(els.tInputFileSelect, valid.map(v => ({label: v.split('/').slice(1).join('/')||v, value: v})));
+      els.tInputFileSelect.disabled = false;
+    }
+
+    async function submitUploadedTask() {
+      if (!state.currentPayload) return;
+      const files = Array.from(els.folderInput.files || []);
+      if(files.length === 0) {
+        els.submitStatus.textContent = "无文件"; return;
+      }
+      els.submitButton.disabled = true;
+      els.submitStatus.textContent = "Uploading...";
+      els.submitResult.className = "submit-result hidden";
+      
+      const fd = new FormData();
+      files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
+      if(els.jobNameInput.value) fd.append("job_name", els.jobNameInput.value.trim());
+      if(els.queueSelect.value) fd.append("queue", els.queueSelect.value);
+
+      try {
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit`, { method: "POST", body: fd });
+        const data = await res.json();
+        if(!res.ok) throw new Error(data.error);
+        els.submitResult.className = "submit-result success";
+        els.submitResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nRemote: ${data.remote_dir}`;
+        els.submitStatus.textContent = "Done";
+        loadSnapshot();
+      } catch (err) {
+        els.submitResult.className = "submit-result error";
+        els.submitResult.textContent = String(err);
+      } finally { els.submitButton.disabled = false; }
+    }
+
+    async function loadTargets() {
+      const res = await fetch("/api/targets");
+      const data = await res.json();
+      state.targets = data.targets || [];
+      const currentURL = new URL(window.location.href);
+      const reqTgt = currentURL.searchParams.get("target");
+      if (reqTgt && state.targets.some(t => t.name === reqTgt)) {
+         state.selectedTarget = reqTgt;
+      } else if (state.targets.length) {
+         state.selectedTarget = state.targets[0].name;
+      }
+      renderTargetRail();
+    }
+
+    function renderTargetRail() {
+      const html = state.targets.map(t => {
+        const active = t.name === state.selectedTarget ? " active" : "";
+        return `<button class="target-card${active}" onclick="selectTarget('${escapeHtml(t.name)}')">
+          <div class="target-name">${escapeHtml(t.name)}</div>
+          <div class="target-meta">${escapeHtml(t.scheduler.toUpperCase())} • ${escapeHtml(t.vpn_profile)}</div>
+        </button>`;
+      }).join("");
+      updateElementHTML(els.targetRail, html);
+    }
+
+    window.selectTarget = (name) => {
+      state.selectedTarget = name;
+      renderTargetRail();
+      loadSnapshot();
+    };
+
+    els.refreshButton.addEventListener("click", loadSnapshot);
+    els.autoButton.addEventListener("click", () => {
+      state.autoRefresh = !state.autoRefresh;
+      els.autoButton.textContent = `自动刷新：${state.autoRefresh ? "开启" : "关闭"}`;
+      if(state.timer) clearInterval(state.timer);
+      if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
+    });
+
+    els.folderInput.addEventListener("change", () => {
+       const f = els.folderInput.files[0];
+       if(f && !els.jobNameInput.value) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+    });
+    els.tFolderInput.addEventListener("change", () => {
+       const f = els.tFolderInput.files[0];
+       if(f && !els.tJobNameInput.value) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+       renderTemplatePanel(state.currentPayload); // refresh files
+    });
+    els.tSoftSelect.addEventListener("change", () => { if(state.currentPayload) renderTemplatePanel(state.currentPayload); });
+    els.submitButton.addEventListener("click", submitUploadedTask);
+
+    // Boot
+    loadTargets().then(() => {
+        loadSnapshot();
+        if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
+    });
+  </script>
+</body>
+</html>
+"""

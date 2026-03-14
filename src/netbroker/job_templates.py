@@ -8,7 +8,7 @@ from .models import Target
 from .scheduler import SchedulerSnapshot
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class TemplateSpec:
     software: str
     scheduler: str

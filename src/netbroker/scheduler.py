@@ -10,7 +10,7 @@ from typing import Any
 SECTION_PREFIX = "__NETBROKER_SECTION__:"
 
 
-@dataclass(slots=True)
+@dataclass
 class QueueInfo:
     name: str
     state: str
@@ -32,7 +32,7 @@ class QueueInfo:
     supports_hybrid: bool = False
 
 
-@dataclass(slots=True)
+@dataclass
 class NodeInfo:
     name: str
     queues: list[str]
@@ -46,7 +46,7 @@ class NodeInfo:
     available: bool = False
 
 
-@dataclass(slots=True)
+@dataclass
 class QueueRecommendation:
     resource: str
     queue: str | None
@@ -55,7 +55,7 @@ class QueueRecommendation:
     queued_jobs: int = 0
 
 
-@dataclass(slots=True)
+@dataclass
 class SchedulerSnapshot:
     target: str
     scheduler: str

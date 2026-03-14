@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .system import CommandRunner
 
 
-@dataclass(slots=True)
+@dataclass
 class SSHAliasResolution:
     alias: str
     hostname: str
