@@ -884,14 +884,18 @@ DASHBOARD_HTML = """<!doctype html>
         const res = await fetch("/api/runs");
         const payload = await res.json();
         state.runs = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
-        if ((!state.selectedRunId || !state.runs.some(run => run.run_id === state.selectedRunId)) && state.runs.length) {
-          state.selectedRunId = state.runs[0].run_id;
+        if (!state.selectedRunId || !state.runs.some(run => run.run_id === state.selectedRunId)) {
+          state.selectedRunId = null;
         }
         renderRunsPanel();
         if (state.selectedRunId) {
           await loadRunDetail(state.selectedRunId);
         } else {
-          updateElementHTML(els.runDetail, '<div class="muted">No runs for this target yet.</div>');
+          if (state.runs.length > 0) {
+            updateElementHTML(els.runDetail, '<div class="muted">点击左侧任务列表中的任务以查看在此处的监测详情。</div>');
+          } else {
+            updateElementHTML(els.runDetail, '<div class="muted">当前集群暂无任务。</div>');
+          }
         }
       } catch (err) {
         updateElementHTML(els.runList, `<div class="muted">${escapeHtml(String(err))}</div>`);
