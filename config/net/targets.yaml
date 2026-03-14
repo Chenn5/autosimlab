@@ -1,0 +1,42 @@
+targets:
+  zstu_grjin:
+    kind: hpc
+    vpn_profile: easyconnect
+    scheduler: pbs
+    submit_root: ~/netbroker-runs/zstu_grjin
+    description: ZSTU HPC via EasyConnect
+    ssh_alias: zstu
+    resource_domains: []
+    resource_ips: []
+    # Keep routing as narrow as possible by default: only the resolved login host
+    # is added to managed direct rules at runtime. Add CIDRs only if this cluster
+    # genuinely needs broader internal routing beyond the login host.
+    resource_cidrs: []
+    submit_command: qsub
+    sync_command: rsync -avz
+
+  zstu_zqjiang:
+    kind: hpc
+    vpn_profile: easyconnect
+    scheduler: pbs
+    submit_root: ~/netbroker-runs/zstu_zqjiang
+    description: ZSTU HPC via EasyConnect
+    ssh_alias: zstu2
+    resource_domains: []
+    resource_ips: []
+    resource_cidrs: []
+    submit_command: qsub
+    sync_command: rsync -avz
+
+  gengzi:
+    kind: hpc
+    vpn_profile: hillstone
+    scheduler: slurm
+    submit_root: ~/netbroker-runs/gengzi
+    description: Gengzi HPC via Hillstone
+    ssh_alias: gengzi
+    resource_domains: []
+    resource_ips: []
+    resource_cidrs: []
+    submit_command: sbatch
+    sync_command: rsync -avz

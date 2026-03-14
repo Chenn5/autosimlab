@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .models import AppConfig, Probe, Profile, Target, TargetAccount
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PROFILES_PATH = PROJECT_ROOT / "config" / "net" / "profiles.yaml"
+DEFAULT_TARGETS_PATH = PROJECT_ROOT / "config" / "net" / "targets.yaml"
+
+
+def _expand_value(value: Any, *, preserve_keys: set[str] | None = None) -> Any:
+    if isinstance(value, str):
+        return os.path.expandvars(os.path.expanduser(value))
+    if isinstance(value, list):
+        return [_expand_value(item, preserve_keys=preserve_keys) for item in value]
+    if isinstance(value, dict):
+        expanded: dict[str, Any] = {}
+        for key, item in value.items():
+            if preserve_keys and key in preserve_keys and isinstance(item, str):
+                expanded[key] = item
+            else:
+                expanded[key] = _expand_value(item, preserve_keys=preserve_keys)
+        return expanded
+    return value
+
+
+def _load_yaml(path: Path, *, preserve_keys: set[str] | None = None) -> dict[str, Any]:
+    if not path.exists():
+        raise FileNotFoundError(f"Missing config file: {path}")
+    with path.open("r", encoding="utf-8") as handle:
+        data = yaml.safe_load(handle) or {}
+    return _expand_value(data, preserve_keys=preserve_keys)
+
+
+def _parse_probes(raw: list[dict[str, Any]] | None) -> list[Probe]:
+    probes = []
+    for item in raw or []:
+        probes.append(
+            Probe(
+                host=item["host"],
+                port=int(item.get("port", 443)),
+                timeout=float(item.get("timeout", 3.0)),
+                kind=str(item.get("kind", "tcp")),
+            )
+        )
+    return probes
+
+
+def load_config(
+    profiles_path: Path | None = None,
+    targets_path: Path | None = None,
+) -> AppConfig:
+    profiles_yaml = _load_yaml(profiles_path or DEFAULT_PROFILES_PATH)
+    targets_yaml = _load_yaml(targets_path or DEFAULT_TARGETS_PATH, preserve_keys={"submit_root"})
+
+    profiles: dict[str, Profile] = {}
+    for name, raw in profiles_yaml.get("profiles", {}).items():
+        profile = Profile(
+            name=name,
+            kind=raw["kind"],
+            backend=raw["backend"],
+            app_name=raw.get("app_name"),
+            app_path=Path(raw["app_path"]) if raw.get("app_path") else None,
+            allow_isolation=bool(raw.get("allow_isolation", False)),
+            process_names=list(raw.get("process_names", [])),
+            portal_domains=list(raw.get("portal_domains", [])),
+            database_domains=list(raw.get("database_domains", [])),
+            sso_domains=list(raw.get("sso_domains", [])),
+            download_domains=list(raw.get("download_domains", [])),
+            resource_domains=list(raw.get("resource_domains", [])),
+            resource_ips=list(raw.get("resource_ips", [])),
+            resource_cidrs=list(raw.get("resource_cidrs", [])),
+            keychain_service=raw.get("keychain_service"),
+            keychain_account=raw.get("keychain_account"),
+            connect=dict(raw.get("connect", {})),
+            probes=_parse_probes(raw.get("probes")),
+            test_host=raw.get("test_host"),
+            test_port=int(raw["test_port"]) if raw.get("test_port") else None,
+            controller_socket=Path(raw["controller_socket"]) if raw.get("controller_socket") else None,
+            source_config_path=Path(raw["source_config_path"]) if raw.get("source_config_path") else None,
+            managed_config_path=Path(raw["managed_config_path"]) if raw.get("managed_config_path") else None,
+        )
+        profiles[name] = profile
+
+    targets: dict[str, Target] = {}
+    for name, raw in targets_yaml.get("targets", {}).items():
+        accounts = {
+            account_name: TargetAccount(name=account_name, username=payload["username"])
+            for account_name, payload in raw.get("accounts", {}).items()
+        }
+        target = Target(
+            name=name,
+            kind=raw["kind"],
+            vpn_profile=raw["vpn_profile"],
+            scheduler=raw.get("scheduler"),
+            submit_root=raw.get("submit_root"),
+            description=raw.get("description"),
+            ssh_alias=raw.get("ssh_alias"),
+            login_host=raw.get("login_host"),
+            login_port=int(raw["login_port"]) if raw.get("login_port") else None,
+            resource_domains=list(raw.get("resource_domains", [])),
+            resource_ips=list(raw.get("resource_ips", [])),
+            resource_cidrs=list(raw.get("resource_cidrs", [])),
+            accounts=accounts,
+            submit_command=raw.get("submit_command"),
+            sync_command=raw.get("sync_command"),
+            test_host=raw.get("test_host"),
+            test_port=int(raw["test_port"]) if raw.get("test_port") else None,
+        )
+        targets[name] = target
+
+    return AppConfig(profiles=profiles, targets=targets)

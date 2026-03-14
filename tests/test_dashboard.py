@@ -1,0 +1,319 @@
+import http.client
+import json
+import threading
+import sys
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from netbroker.dashboard import DashboardService, create_dashboard_handler
+from netbroker.models import AppConfig, EnsureResult, Profile, SubmissionResult, Target
+from netbroker.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+
+
+class FakeBroker:
+    def __init__(self, config: AppConfig, *, ensure_ok: bool = True) -> None:
+        self.config = config
+        self.ensure_ok = ensure_ok
+        self.submissions: list[tuple[str, str | None, str | None, str]] = []
+
+    def ensure(self, target_name: str):
+        return EnsureResult(
+            ok=self.ensure_ok,
+            target=target_name,
+            profile=self.config.target(target_name).vpn_profile,
+            actions=["checked"],
+            message=None if self.ensure_ok else "VPN unavailable",
+        )
+
+    def scheduler_snapshot(self, target_name: str):
+        return SchedulerSnapshot(
+            target=target_name,
+            scheduler="slurm",
+            queues=[
+                QueueInfo(
+                    name="gpu",
+                    state="up",
+                    running_jobs=8,
+                    queued_jobs=3,
+                    total_nodes=2,
+                    mixed_nodes=1,
+                    busy_nodes=1,
+                    cpu_nodes=2,
+                    gpu_nodes=2,
+                    hybrid_nodes=2,
+                    supports_cpu=True,
+                    supports_gpu=True,
+                    supports_hybrid=True,
+                )
+            ],
+            nodes=[],
+            recommendations=[
+                QueueRecommendation(
+                    resource="any",
+                    queue="gpu",
+                    reason="1 node group(s) available now (idle + mixed)",
+                    idle_nodes=0,
+                    queued_jobs=3,
+                )
+            ],
+            fallbacks=[
+                QueueRecommendation(
+                    resource="any",
+                    queue="gpu",
+                    reason="All matching queues look busy; this queue currently has the shortest pending backlog",
+                    idle_nodes=0,
+                    queued_jobs=3,
+                )
+            ],
+        )
+
+    def submit_task_directory(self, target_name, local_dir, *, queue=None, job_name=None, account="default", timestamp=None):
+        self.submissions.append((target_name, queue, job_name, local_dir.name))
+        return SubmissionResult(
+            target=target_name,
+            scheduler="slurm",
+            queue=queue or "gpu",
+            job_name=job_name or local_dir.name,
+            job_id="777",
+            remote_dir=f"~/netbroker-runs/{target_name}/20260314-120000-{job_name or local_dir.name}",
+            submit_command=f"ssh {target_name} sbatch -p {queue or 'gpu'} job.slurm",
+        )
+
+
+def _config() -> AppConfig:
+    return AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "alpha": Target(
+                name="alpha",
+                kind="hpc",
+                vpn_profile="hillstone",
+                scheduler="slurm",
+                submit_root="~/netbroker-runs/alpha",
+                description="GPU cluster",
+                ssh_alias="alpha",
+                submit_command="sbatch",
+            ),
+            "notes": Target(
+                name="notes",
+                kind="misc",
+                vpn_profile="hillstone",
+            ),
+        },
+    )
+
+
+def test_dashboard_service_lists_only_hpc_targets() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    targets = service.list_targets()
+    assert len(targets) == 1
+    assert targets[0]["name"] == "alpha"
+    assert targets[0]["scheduler"] == "slurm"
+
+
+def test_dashboard_service_payload_contains_submission_context() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    payload = service.target_payload("alpha")
+    assert payload["ensure"]["ok"] is True
+    assert payload["resources"]["scheduler"] == "slurm"
+    assert payload["submission_context"]["recommended_now"]["queue"] == "gpu"
+    assert payload["submission_context"]["fallback_when_full"]["queue"] == "gpu"
+
+
+def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
+    service = DashboardService(FakeBroker(_config(), ensure_ok=False))
+    payload = service.target_payload("alpha")
+    assert payload["ensure"]["ok"] is False
+    assert payload["resources"] is None
+
+
+def test_dashboard_service_submit_uploaded_task_uses_folder_name_and_queue() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {"filename": "aimd-case/job.slurm", "file": _bytes_file(b"#!/bin/bash\n")},
+        {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "aimd-case/slurm-123.out", "file": _bytes_file(b"old output\n")},
+    ]
+
+    payload = service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="")
+    assert payload["job_id"] == "777"
+    assert payload["queue"] == "gpu"
+    assert payload["job_name"] == "aimd-case"
+
+
+def test_dashboard_service_submit_uploaded_task_requires_expected_script() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
+    ]
+    try:
+        service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="aimd-case")
+    except Exception as exc:
+        assert "job.slurm" in str(exc)
+    else:
+        raise AssertionError("Expected submit validation error")
+
+
+def test_dashboard_post_submit_endpoint_returns_job_id() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        body, content_type = _multipart_payload(
+            fields={"queue": "gpu", "job_name": "aimd-case"},
+            files=[
+                ("files", "aimd-case/job.slurm", b"#!/bin/bash\n"),
+                ("files", "aimd-case/input.inp", b"&GLOBAL\n"),
+            ],
+        )
+        conn.request("POST", "/api/targets/alpha/submit", body=body, headers={"Content-Type": content_type})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["job_id"] == "777"
+        assert payload["queue"] == "gpu"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/netbroker-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(name="gpu", state="up", time_limit="240:00:00", gpu_nodes=4, hybrid_nodes=4, supports_cpu=True, supports_gpu=True, supports_hybrid=True),
+            QueueInfo(name="sugon", state="up", time_limit="120:00:00", cpu_nodes=10, cpu_only_nodes=10, supports_cpu=True),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    payload = service.target_payload("zstu_grjin")
+    softwares = {item["software"] for item in payload["generated_templates"]}
+    assert softwares == {"cp2k", "vasp"}
+
+
+def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/netbroker-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[QueueInfo(name="gpu", state="up", time_limit="240:00:00", gpu_nodes=4, hybrid_nodes=4, supports_cpu=True, supports_gpu=True, supports_hybrid=True)],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
+    ]
+    payload = service.submit_generated_task(
+        "zstu_grjin",
+        uploads,
+        software="cp2k",
+        queue="gpu",
+        job_name="sic-cp2k",
+        ppn="64",
+        walltime="24:00:00",
+        input_file="SiC.inp",
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "gpu"
+    assert payload["job_id"] == "777"
+
+
+def _bytes_file(payload: bytes):
+    import io
+
+    return io.BytesIO(payload)
+
+
+def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, bytes]]) -> tuple[bytes, str]:
+    boundary = "----netbroker-test-boundary"
+    chunks: list[bytes] = []
+    for name, value in fields.items():
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8"))
+        chunks.append(value.encode("utf-8"))
+        chunks.append(b"\r\n")
+    for field_name, filename, data in files:
+        chunks.append(f"--{boundary}\r\n".encode("utf-8"))
+        chunks.append(
+            (
+                f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n"
+            ).encode("utf-8")
+        )
+        chunks.append(data)
+        chunks.append(b"\r\n")
+    chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(chunks), f"multipart/form-data; boundary={boundary}"

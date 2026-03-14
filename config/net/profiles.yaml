@@ -1,0 +1,46 @@
+profiles:
+  clash:
+    kind: clash
+    backend: clash_api
+    controller_socket: /tmp/verge/verge-mihomo.sock
+    source_config_path: ~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml
+    managed_config_path: ~/Library/Application Support/netbroker/clash-managed.yaml
+    portal_domains: []
+    resource_domains: []
+    resource_ips: []
+    resource_cidrs: []
+
+  easyconnect:
+    kind: vpn
+    backend: gui_app
+    app_name: EasyConnect
+    app_path: /Applications/EasyConnect.app
+    allow_isolation: true
+    process_names:
+      - EasyConnect
+      - ECAgent
+      - EasyMonitor
+    portal_domains:
+      - sslvpn.zstu.edu.cn
+    resource_ips: []
+    resource_cidrs: []
+    keychain_service: null
+    keychain_account: null
+    connect: {}
+
+  hillstone:
+    kind: vpn
+    backend: gui_app
+    app_name: Hillstone Secure Connect
+    app_path: /Applications/Hillstone Secure Connect.app
+    allow_isolation: false
+    process_names:
+      - HillstoneSecureConnect
+      - HillstoneSecureConnectService
+    portal_domains:
+      - hpc.gengzicompute.com
+    resource_ips: []
+    resource_cidrs: []
+    keychain_service: null
+    keychain_account: null
+    connect: {}
