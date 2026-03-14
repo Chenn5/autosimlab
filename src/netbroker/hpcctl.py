@@ -3,8 +3,10 @@ from __future__ import annotations
 import argparse
 import shlex
 import subprocess
+import time
 from pathlib import Path
 
+from .automation import AutomationService, RunSpec
 from .config import load_config
 from .dashboard import run_dashboard_server
 from .orchestrator import NetBroker
@@ -59,6 +61,67 @@ def build_parser() -> argparse.ArgumentParser:
     prepare_parser.add_argument("--open", action="store_true")
     prepare_parser.add_argument("--timeout", type=float, default=15.0)
 
+    run_parser = subparsers.add_parser("run")
+    run_subparsers = run_parser.add_subparsers(dest="run_command", required=True)
+
+    run_create = run_subparsers.add_parser("create")
+    run_create.add_argument("--json", action="store_true")
+    run_create.add_argument("--software", required=True)
+    run_create.add_argument("--target", required=True)
+    run_create.add_argument("--input-dir", required=True)
+    run_create.add_argument("--task-profile", default=None)
+    run_create.add_argument("--recipe", default="default")
+    run_create.add_argument("--report-mode", default="markdown")
+    run_create.add_argument("--input-file", default=None)
+    run_create.add_argument("--job-name", default=None)
+    run_create.add_argument("--account", default="default")
+
+    run_list = run_subparsers.add_parser("list")
+    run_list.add_argument("--json", action="store_true")
+    run_list.add_argument("--status", default=None)
+    run_list.add_argument("--software", default=None)
+
+    run_show = run_subparsers.add_parser("show")
+    run_show.add_argument("--json", action="store_true")
+    run_show.add_argument("run_id")
+
+    run_approve = run_subparsers.add_parser("approve")
+    run_approve.add_argument("--json", action="store_true")
+    run_approve.add_argument("run_id")
+    run_approve.add_argument("--action", required=True, choices=["submit", "retry", "finalize-report"])
+    run_approve.add_argument("--note", default=None)
+
+    run_cancel = run_subparsers.add_parser("cancel")
+    run_cancel.add_argument("--json", action="store_true")
+    run_cancel.add_argument("run_id")
+    run_cancel.add_argument("--note", default=None)
+
+    run_retry = run_subparsers.add_parser("retry")
+    run_retry.add_argument("--json", action="store_true")
+    run_retry.add_argument("run_id")
+    run_retry.add_argument("--note", default=None)
+
+    run_poll = run_subparsers.add_parser("poll")
+    run_poll.add_argument("--json", action="store_true")
+    run_poll.add_argument("run_id", nargs="?")
+
+    run_download = run_subparsers.add_parser("download")
+    run_download.add_argument("--json", action="store_true")
+    run_download.add_argument("run_id", nargs="?")
+
+    run_analyze = run_subparsers.add_parser("analyze")
+    run_analyze.add_argument("--json", action="store_true")
+    run_analyze.add_argument("run_id", nargs="?")
+
+    run_report = run_subparsers.add_parser("report")
+    run_report.add_argument("--json", action="store_true")
+    run_report.add_argument("run_id", nargs="?")
+
+    worker_parser = subparsers.add_parser("worker")
+    worker_parser.add_argument("--json", action="store_true")
+    worker_parser.add_argument("--once", action="store_true")
+    worker_parser.add_argument("--interval", type=float, default=30.0)
+
     return parser
 
 
@@ -68,6 +131,7 @@ def main(argv: list[str] | None = None) -> int:
     json_output = bool(getattr(args, "json", False))
     config = load_config(profiles_path=args.profiles, targets_path=args.targets)
     broker = NetBroker(config=config)
+    automation = AutomationService(broker)
 
     if args.command == "dashboard":
         if json_output:
@@ -103,6 +167,118 @@ def main(argv: list[str] | None = None) -> int:
             open_browser=bool(args.open),
             focus_target=args.target,
         )
+
+    if args.command == "run":
+        run_json = bool(getattr(args, "json", False))
+        if args.run_command == "create":
+            spec = RunSpec(
+                software=args.software,
+                target=args.target,
+                input_dir=args.input_dir,
+                task_profile=args.task_profile or args.software,
+                analysis_recipe=args.recipe,
+                report_mode=args.report_mode,
+                input_file=args.input_file,
+                job_name=args.job_name,
+                account=args.account,
+            )
+            run = automation.create_run(spec)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_created(run)
+            return 0
+        if args.run_command == "list":
+            statuses = [item.strip() for item in (args.status or "").split(",") if item.strip()] or None
+            runs = automation.list_runs(statuses=statuses, software=args.software)
+            if run_json:
+                print(dumps_pretty({"runs": runs}))
+            else:
+                _print_run_list(runs)
+            return 0
+        if args.run_command == "show":
+            detail = automation.get_run_detail(args.run_id)
+            if run_json:
+                print(dumps_pretty(detail))
+            else:
+                _print_run_detail(detail)
+            return 0
+        if args.run_command == "approve":
+            run = automation.approve(args.run_id, action=args.action, note=args.note)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Approved")
+            return 0
+        if args.run_command == "cancel":
+            run = automation.cancel(args.run_id, note=args.note)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Cancelled")
+            return 0
+        if args.run_command == "retry":
+            run = automation.request_retry(args.run_id, note=args.note)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Retry Requested")
+            return 0
+        if args.run_command == "poll":
+            runs = automation.poll_runs(args.run_id)
+            monitored = automation.monitor_live_runs(args.run_id)
+            monitored_map = {run.run_id: run for run in monitored}
+            runs = [monitored_map.get(run.run_id, run) for run in runs]
+            if run_json:
+                print(dumps_pretty({"runs": runs}))
+            else:
+                _print_run_statuses(runs, title="Polled Runs")
+            return 0
+        if args.run_command == "download":
+            runs = automation.download_runs(args.run_id)
+            if run_json:
+                print(dumps_pretty({"runs": runs}))
+            else:
+                _print_run_statuses(runs, title="Downloaded Runs")
+            return 0
+        if args.run_command == "analyze":
+            runs = automation.analyze_runs(args.run_id)
+            if run_json:
+                print(dumps_pretty({"runs": runs}))
+            else:
+                _print_run_statuses(runs, title="Analyzed Runs")
+            return 0
+        if args.run_command == "report":
+            runs = automation.draft_reports(args.run_id)
+            if run_json:
+                print(dumps_pretty({"runs": runs}))
+            else:
+                _print_run_statuses(runs, title="Report Drafts")
+            return 0
+        parser.error(f"Unknown run subcommand: {args.run_command}")
+        return 2
+
+    if args.command == "worker":
+        if args.once:
+            result = automation.worker_once()
+            if json_output:
+                print(dumps_pretty(result))
+            else:
+                print("Worker completed one automation pass.")
+                for key in ("submitted", "polled", "monitored", "downloaded", "analyzed", "reported"):
+                    print(f"  {key:10}: {', '.join(result[key]) or '-'}")
+            return 0
+        if json_output:
+            parser.error("worker loop does not support --json without --once")
+        print(f"Starting automation worker (interval={args.interval:.1f}s)")
+        while True:
+            try:
+                result = automation.worker_once()
+                print(f"[worker] submitted={len(result['submitted'])} polled={len(result['polled'])} monitored={len(result['monitored'])} "
+                      f"downloaded={len(result['downloaded'])} analyzed={len(result['analyzed'])} reported={len(result['reported'])}")
+            except Exception as exc:
+                print(f"[worker] {exc}")
+            time.sleep(args.interval)
 
     ensure = broker.ensure(args.target)
     if not ensure.ok:
@@ -268,3 +444,87 @@ def _print_preflight(results, *, focus_target: str, dashboard_url: str) -> None:
         if not result.ok and result.message:
             print(f"    {result.message}")
     print(f"Dashboard: {dashboard_url}")
+
+
+def _print_run_created(run) -> None:
+    print(f"Created run {run.run_id}")
+    print(f"  status: {run.status}")
+    print(f"  software: {run.software}")
+    print(f"  target: {run.target}")
+    print(f"  queue: {run.queue or '-'}")
+    print(f"  ppn: {run.ppn or '-'}")
+    print(f"  run_dir: {run.run_dir}")
+
+
+def _print_run_status(run, *, prefix: str) -> None:
+    print(f"{prefix}: {run.run_id}")
+    print(f"  status: {run.status}")
+    print(f"  queue: {run.queue or '-'}")
+    print(f"  job_id: {run.job_id or '-'}")
+    print(f"  remote_dir: {run.remote_dir or '-'}")
+
+
+def _print_run_statuses(runs, *, title: str) -> None:
+    print(title)
+    if not runs:
+        print("  -")
+        return
+    for run in runs:
+        print(f"  {run.run_id}: {run.status} job_id={run.job_id or '-'} queue={run.queue or '-'}")
+
+
+def _print_run_list(runs: list[dict[str, object]]) -> None:
+    if not runs:
+        print("No runs found.")
+        return
+    for item in runs:
+        print(
+            f"{item['run_id']}  {item['status']:>24}  "
+            f"{item['software']}  {item['target']}  job_id={item.get('job_id') or '-'}"
+        )
+
+
+def _print_run_detail(detail: dict[str, object]) -> None:
+    run = detail["run"]
+    print(f"Run: {run['run_id']}")
+    print(f"  status: {run['status']}")
+    print(f"  software: {run['software']}")
+    print(f"  target: {run['target']}")
+    print(f"  queue: {run.get('queue') or '-'}")
+    print(f"  ppn: {run.get('ppn') or '-'}")
+    print(f"  job_id: {run.get('job_id') or '-'}")
+    print(f"  remote_dir: {run.get('remote_dir') or '-'}")
+    live = detail.get("live_monitor") or {}
+    if live:
+        print("Live Monitor")
+        print(f"  scheduler_state: {live.get('scheduler_state') or '-'}")
+        print(f"  health: {live.get('health_state') or '-'}")
+        print(f"  health_message: {live.get('health_message') or '-'}")
+        print(f"  current_step: {live.get('current_step') or '-'} / {live.get('target_steps') or '-'}")
+        print(f"  progress: {live.get('progress_percent') or '-'}")
+        print(f"  last_step_time: {live.get('last_step_duration_seconds') or '-'}")
+        print(f"  average_step_time: {live.get('average_step_duration_seconds') or '-'}")
+        print(f"  last_progress_at: {live.get('last_progress_at') or '-'}")
+        print(f"  eta_seconds: {live.get('estimated_remaining_seconds') or '-'}")
+    print("Events")
+    events = detail.get("events") or []
+    if not events:
+        print("  -")
+    for event in events:
+        print(f"  {event['created_at']}  {event['event_type']}  {event['message']}")
+    print("Approvals")
+    approvals = detail.get("approvals") or []
+    if not approvals:
+        print("  -")
+    for item in approvals:
+        print(f"  {item['action']}  {item['status']}  {item['created_at']}")
+    print("Recent Ionic Steps")
+    step_metrics = detail.get("step_metrics") or []
+    if not step_metrics:
+        print("  -")
+    for item in step_metrics[:20]:
+        print(
+            f"  step={item['step_index']} duration={item.get('duration_seconds') or '-'} "
+            f"energy={item.get('step_energy') or '-'} temp={item.get('step_temperature') or '-'} "
+            f"at={item['observed_at']}"
+        )

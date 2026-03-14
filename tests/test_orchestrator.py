@@ -118,7 +118,7 @@ class FakeRunner:
             return CommandResult(returncode=0, stdout="", stderr="")
         if command[:2] == ["rsync", "-avz"]:
             return CommandResult(returncode=0, stdout="", stderr="")
-        if command[:4] == ["ssh", "-l", "alice", "zstu"] and len(command) == 5 and command[-1].startswith("qsub -q "):
+        if command[:4] == ["ssh", "-l", "alice", "zstu"] and len(command) == 5 and "qsub -q " in command[-1]:
             return CommandResult(returncode=0, stdout="12345.node200\n", stderr="")
         raise AssertionError(f"Unexpected command: {command}")
 
@@ -177,6 +177,35 @@ def test_build_sync_command_uses_alias_not_literal_host() -> None:
     broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
     command = broker.build_sync_command("clusterA", "local/", "/remote/")
     assert command == ["rsync", "-avz", "local/", "bob@zstu2:/remote/"]
+
+
+def test_build_fetch_command_reverses_rsync_and_supports_includes() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "clusterA": Target(
+                name="clusterA",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                ssh_alias="zstu2",
+                sync_command="rsync -avz",
+            )
+        },
+    )
+    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    command = broker.build_fetch_command(
+        "clusterA",
+        remote_path="/remote/",
+        local_path="local/",
+        includes=["*.out", "*.inp"],
+    )
+    assert command[:2] == ["rsync", "-avz"]
+    assert "--include" in command
+    assert command[-2:] == ["bob@zstu2:/remote/", "local/"]
 
 
 def test_runtime_target_uses_resolved_alias_host_and_ip_rule() -> None:
@@ -353,4 +382,5 @@ def test_submit_task_directory_uploads_then_submits_with_selected_queue(tmp_path
     assert result.remote_dir == "~/netbroker-runs/clusterA/20260314-120000-aimd-test"
     assert result.queue == "cpuq"
     assert "qsub -q cpuq" in result.submit_command
-    assert "~/netbroker-runs/clusterA/20260314-120000-aimd-test/job.pbs" in result.submit_command
+    assert "cd ~/netbroker-runs/clusterA/20260314-120000-aimd-test" in result.submit_command
+    assert "job.pbs" in result.submit_command

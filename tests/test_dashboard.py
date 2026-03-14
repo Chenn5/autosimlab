@@ -422,3 +422,114 @@ def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, by
         chunks.append(b"\r\n")
     chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+class FakeAutomation:
+    def list_runs(self):
+        return [
+            {
+                "run_id": "run-1",
+                "status": "queued",
+                "software": "cp2k",
+                "target": "alpha",
+                "job_name": "sic",
+                "queue": "cpu",
+            }
+        ]
+
+    def get_run_detail(self, run_id: str):
+        return {
+            "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123"},
+            "events": [{"event_id": 1, "created_at": "2026-03-14T00:00:00+00:00", "event_type": "run.created", "message": "Created"}],
+            "approvals": [{"approval_id": 1, "action": "submit", "status": "pending", "created_at": "2026-03-14T00:00:00+00:00"}],
+            "artifacts": [],
+            "live_monitor": {"scheduler_state": "running", "health_state": "healthy", "current_step": 3, "target_steps": 10},
+            "step_metrics": [{"metric_id": 1, "step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
+            "report_text": "# Draft",
+        }
+
+    def approve(self, run_id: str, *, action: str, note: str | None = None):
+        from netbroker.automation import RunRecord
+
+        return RunRecord(
+            run_id=run_id,
+            software="cp2k",
+            target="alpha",
+            scheduler="slurm",
+            task_profile="cp2k",
+            analysis_recipe="default",
+            report_mode="markdown",
+            status="queued",
+            job_name="sic",
+            account="default",
+            input_dir="/tmp/in",
+            run_dir="/tmp/run",
+            inputs_dir="/tmp/run/inputs",
+            submit_dir="/tmp/run/submit",
+            raw_results_dir="/tmp/run/raw",
+            parsed_dir="/tmp/run/parsed",
+            figures_dir="/tmp/run/figures",
+            report_dir="/tmp/run/report",
+            queue="cpu",
+            ppn=64,
+            created_at="2026-03-14T00:00:00+00:00",
+            updated_at="2026-03-14T00:00:00+00:00",
+        )
+
+    def cancel(self, run_id: str, *, note: str | None = None):
+        record = self.approve(run_id, action="submit", note=note)
+        record.status = "cancelled"
+        return record
+
+    def open_artifact(self, run_id: str, artifact_id: int):
+        raise RuntimeError("No artifacts in fake automation")
+
+
+def test_dashboard_run_endpoints_return_payloads() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    service.automation = FakeAutomation()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["runs"][0]["run_id"] == "run-1"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs/run-1")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["run_id"] == "run-1"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/approve",
+            body=json.dumps({"action": "submit"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["status"] == "queued"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/cancel",
+            body=json.dumps({}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["status"] == "cancelled"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)

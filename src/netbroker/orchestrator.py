@@ -260,9 +260,12 @@ class NetBroker:
             detail = (sync_result.stderr or sync_result.stdout).strip() or f"exit {sync_result.returncode}"
             raise RuntimeError(f"Could not upload task directory to {remote_dir}: {detail}")
 
-        remote_submit = " ".join(
-            _shell_remote_arg(arg)
-            for arg in [target.submit_command, *_queue_submit_args(scheduler, selected_queue), remote_script]
+        remote_submit = (
+            f"cd {_shell_remote_arg(remote_dir)} && "
+            + " ".join(
+                _shell_remote_arg(arg)
+                for arg in [target.submit_command, *_queue_submit_args(scheduler, selected_queue), script_name]
+            )
         )
         submit_command = self.build_login_command(target_name, account=account, extra=[remote_submit])
         submit_result = self.runner.run(submit_command)
@@ -329,6 +332,37 @@ class NetBroker:
             local_path,
             remote_spec,
         ]
+
+    def build_fetch_command(
+        self,
+        target_name: str,
+        *,
+        remote_path: str,
+        local_path: str,
+        account: str = "default",
+        includes: list[str] | None = None,
+    ) -> list[str]:
+        target = self.config.target(target_name)
+        if not target.sync_command:
+            raise RuntimeError(f"Target {target_name} missing sync_command")
+        runtime_target = self._runtime_target(target)
+        username = self._resolved_username(target, account=account)
+        remote_host = target.ssh_alias or runtime_target.login_host
+        if not remote_host:
+            raise RuntimeError(f"Target {target_name} missing ssh_alias or login_host")
+        remote_spec = f"{remote_host}:{remote_path}"
+        if username:
+            remote_spec = f"{username}@{remote_spec}"
+        command = shlex.split(target.sync_command)
+        if includes:
+            if not command or Path(command[0]).name != "rsync":
+                raise RuntimeError("Selective fetch patterns currently require rsync as sync_command")
+            command.extend(["--include", "*/"])
+            for pattern in includes:
+                command.extend(["--include", pattern])
+            command.extend(["--exclude", "*"])
+        command.extend([remote_spec, local_path])
+        return command
 
     def _repair_routes(self, target: Target, status: ProfileStatus) -> list[str]:
         if not status.candidate_utuns or not target.resource_ips:

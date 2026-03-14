@@ -629,6 +629,23 @@ DASHBOARD_HTML = """<!doctype html>
             </table>
           </div>
         </section>
+
+        <section class="glass-panel panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-kicker">Automation</div>
+              <h2>Runs</h2>
+            </div>
+          </div>
+          <div class="submit-grid">
+            <div class="data-card">
+              <div id="runList" class="bucket-body">No runs yet.</div>
+            </div>
+            <div class="data-card">
+              <div class="form-grid-inner" id="runDetail"></div>
+            </div>
+          </div>
+        </section>
       </main>
     </section>
   </div>
@@ -648,6 +665,8 @@ DASHBOARD_HTML = """<!doctype html>
       submitQueueDirty: false,
       templateQueueDirty: false,
       templatePpnDirty: false,
+      runs: [],
+      selectedRunId: null,
     };
 
     // DOM Elements
@@ -664,6 +683,8 @@ DASHBOARD_HTML = """<!doctype html>
       bucketGrid: document.getElementById("bucketGrid"),
       recommendGrid: document.getElementById("recommendGrid"),
       queueTable: document.getElementById("queueTable"),
+      runList: document.getElementById("runList"),
+      runDetail: document.getElementById("runDetail"),
       
       folderInput: document.getElementById("folderInput"),
       jobNameInput: document.getElementById("jobNameInput"),
@@ -701,6 +722,46 @@ DASHBOARD_HTML = """<!doctype html>
       if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
       return fallback ? String(fallback) : "";
     };
+    function renderTrendChart(points, {title, color, unit}) {
+      if (!points || points.length < 2) {
+        return `<div class="muted">No ${escapeHtml(title)} data yet.</div>`;
+      }
+      const width = 560;
+      const height = 220;
+      const padL = 52;
+      const padR = 18;
+      const padT = 24;
+      const padB = 34;
+      const xs = points.map(p => Number(p.step_index));
+      const ys = points.map(p => Number(p.value));
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanX = (maxX - minX) || 1;
+      const spanY = (maxY - minY) || 1;
+      const chartW = width - padL - padR;
+      const chartH = height - padT - padB;
+      const polyline = points.map(p => {
+        const x = padL + ((Number(p.step_index) - minX) / spanX) * chartW;
+        const y = padT + chartH - ((Number(p.value) - minY) / spanY) * chartH;
+        return `${x.toFixed(2)},${y.toFixed(2)}`;
+      }).join(" ");
+      return `
+        <div style="margin-top:10px">
+          <div class="muted" style="font-size:12px; margin-bottom:6px">${escapeHtml(title)} (${escapeHtml(unit)})</div>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:560px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <polyline fill="none" stroke="${escapeHtml(color)}" stroke-width="2.5" points="${polyline}"/>
+            <text x="${padL}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 56}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(maxY.toFixed(3)))}</text>
+            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(minY.toFixed(3)))}</text>
+          </svg>
+        </div>
+      `;
+    }
 
     // Status helpers
     function setStatus(text, kind = "") {
@@ -743,6 +804,7 @@ DASHBOARD_HTML = """<!doctype html>
         const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/snapshot`);
         const payload = await res.json();
         renderSnapshot(payload);
+        await loadRuns();
         setClientError("");
         updateElementText(els.lastUpdated, `Update: ${new Date().toLocaleString()}`);
       } catch (err) {
@@ -815,6 +877,150 @@ DASHBOARD_HTML = """<!doctype html>
       renderSubmitPanel(payload);
       renderTemplatePanel(payload);
       setStatus("Snapshot Updated", "ok");
+    }
+
+    async function loadRuns() {
+      try {
+        const res = await fetch("/api/runs");
+        const payload = await res.json();
+        state.runs = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
+        if ((!state.selectedRunId || !state.runs.some(run => run.run_id === state.selectedRunId)) && state.runs.length) {
+          state.selectedRunId = state.runs[0].run_id;
+        }
+        renderRunsPanel();
+        if (state.selectedRunId) {
+          await loadRunDetail(state.selectedRunId);
+        } else {
+          updateElementHTML(els.runDetail, '<div class="muted">No runs for this target yet.</div>');
+        }
+      } catch (err) {
+        updateElementHTML(els.runList, `<div class="muted">${escapeHtml(String(err))}</div>`);
+      }
+    }
+
+    function renderRunsPanel() {
+      if (!state.runs.length) {
+        updateElementHTML(els.runList, '<div class="muted">No runs for this target yet.</div>');
+        return;
+      }
+      const html = state.runs.map(run => {
+        const active = run.run_id === state.selectedRunId ? " active" : "";
+        return `<button class="target-card${active}" onclick="selectRun('${escapeHtml(run.run_id)}')" style="width:100%; margin-bottom:10px; text-align:left">
+          <div class="target-name">${escapeHtml(run.job_name || run.run_id)}</div>
+          <div class="target-meta">${escapeHtml(run.software.toUpperCase())} • ${escapeHtml(run.status)} • ${escapeHtml(run.queue || "-")}</div>
+        </button>`;
+      }).join("");
+      updateElementHTML(els.runList, html);
+    }
+
+    async function loadRunDetail(runId) {
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+        const detail = await res.json();
+        if (!res.ok) throw new Error(detail.error || `Failed to load run ${runId}`);
+        renderRunDetail(detail);
+      } catch (err) {
+        updateElementHTML(els.runDetail, `<div class="muted">${escapeHtml(String(err))}</div>`);
+      }
+    }
+
+    function renderRunDetail(detail) {
+      const run = detail.run;
+      const live = detail.live_monitor || {};
+      const stepMetrics = detail.step_metrics || [];
+      const curves = detail.live_curves || {};
+      const approvals = detail.approvals || [];
+      const artifacts = detail.artifacts || [];
+      const events = detail.events || [];
+      const pending = approvals.find(item => item.status === "pending");
+      const figures = artifacts.filter(item => item.kind === "figure");
+      const report = artifacts.find(item => item.kind === "report");
+      const actionButtons = [];
+      if (pending?.action === "submit") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','submit')">批准提交</button>`);
+      if (pending?.action === "retry") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','retry')">批准重试</button>`);
+      if (pending?.action === "finalize-report") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','finalize-report')">批准报告定稿</button>`);
+      if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" onclick="cancelRun('${escapeHtml(run.run_id)}')">取消任务</button>`);
+      const artifactLinks = artifacts.map(item => `<a href="${escapeHtml(item.url)}" target="_blank">${escapeHtml(item.label)}</a>`).join("<br>") || "-";
+      const figureHtml = figures.map(item => `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.label)}" style="max-width:100%; border-radius:14px; border:1px solid rgba(255,255,255,0.08); margin-top:10px;">`).join("");
+      const eventsHtml = events.slice(-8).reverse().map(item => `<div style="margin-bottom:8px"><strong>${escapeHtml(item.event_type)}</strong><div class="muted" style="font-size:12px">${escapeHtml(item.created_at)}</div><div>${escapeHtml(item.message)}</div></div>`).join("") || "<div class='muted'>No events.</div>";
+      const reportText = detail.report_text ? `<pre style="white-space:pre-wrap; font-size:13px; line-height:1.6">${escapeHtml(detail.report_text)}</pre>` : "<div class='muted'>No report drafted yet.</div>";
+      const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
+      const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
+      const liveHtml = live && Object.keys(live).length ? `
+        <div class="form-group"><span class="form-label">Current Step</span><div>${escapeHtml(String(live.current_step || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Target Steps</span><div>${escapeHtml(String(live.target_steps || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Progress %</span><div>${escapeHtml(String(live.progress_percent || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Last Step Time</span><div>${escapeHtml(String(live.last_step_duration_seconds || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Average Step Time</span><div>${escapeHtml(String(live.average_step_duration_seconds || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Last Progress At</span><div>${escapeHtml(live.last_progress_at || "-")}</div></div>
+        <div class="form-group"><span class="form-label">ETA</span><div>${escapeHtml(String(live.estimated_remaining_seconds || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Health</span><div>${escapeHtml(`${live.health_state || "-"}${live.health_message ? " · " + live.health_message : ""}`)}</div></div>
+      ` : `<div class="muted">No live progress yet.</div>`;
+      const stepRows = stepMetrics.map(item => `
+        <tr>
+          <td>${escapeHtml(String(item.step_index))}</td>
+          <td>${escapeHtml(String(item.duration_seconds || "-"))}</td>
+          <td>${escapeHtml(String(item.step_energy || "-"))}</td>
+          <td>${escapeHtml(String(item.step_temperature || "-"))}</td>
+          <td>${escapeHtml(item.observed_at)}</td>
+        </tr>
+      `).join("");
+      const stepTable = stepRows ? `
+        <div class="table-container">
+          <table>
+            <thead>
+              <tr>
+                <th>Step</th>
+                <th>Duration(s)</th>
+                <th>Energy</th>
+                <th>Temp(K)</th>
+                <th>Observed At</th>
+              </tr>
+            </thead>
+            <tbody>${stepRows}</tbody>
+          </table>
+        </div>
+      ` : `<div class="muted">No ionic steps recorded yet.</div>`;
+      const html = `
+        <div class="form-group"><span class="form-label">Run ID</span><div>${escapeHtml(run.run_id)}</div></div>
+        <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(run.status)}</div></div>
+        <div class="form-group"><span class="form-label">Job</span><div>${escapeHtml(run.job_id || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Queue / PPN</span><div>${escapeHtml(run.queue || "-")} / ${escapeHtml(String(run.ppn || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Approvals</span><div>${pending ? escapeHtml(`Pending ${pending.action}`) : "None pending"}</div></div>
+        <div class="submit-actions">${actionButtons.join(" ") || "<span class='muted'>No actions available.</span>"}</div>
+        <div class="form-group"><span class="form-label">AIMD Live Monitor</span><div>${liveHtml}</div></div>
+        <div class="form-group"><span class="form-label">Live Curves</span><div>${energyChart}${tempChart}</div></div>
+        <div class="form-group"><span class="form-label">Recent Ionic Steps</span><div>${stepTable}</div></div>
+        <div class="form-group"><span class="form-label">Artifacts</span><div>${artifactLinks}</div></div>
+        <div class="form-group"><span class="form-label">Recent Events</span><div>${eventsHtml}</div></div>
+        <div class="form-group"><span class="form-label">Report Preview</span><div>${reportText}</div></div>
+        <div class="form-group"><span class="form-label">Figure Preview</span><div>${figureHtml || "<div class='muted'>No figures yet.</div>"}</div></div>
+      `;
+      updateElementHTML(els.runDetail, html);
+    }
+
+    async function approveRun(runId, action) {
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approve`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({action})
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || `Failed to approve ${action}`);
+      await loadRuns();
+      await loadSnapshot();
+    }
+
+    async function cancelRun(runId) {
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({})
+      });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "Failed to cancel run");
+      await loadRuns();
+      await loadSnapshot();
     }
 
     function renderSubmitPanel(payload) {
@@ -1013,8 +1219,15 @@ DASHBOARD_HTML = """<!doctype html>
       state.submitQueueDirty = false;
       state.templateQueueDirty = false;
       state.templatePpnDirty = false;
+      state.selectedRunId = null;
       renderTargetRail();
       loadSnapshot();
+    };
+
+    window.selectRun = (runId) => {
+      state.selectedRunId = runId;
+      renderRunsPanel();
+      loadRunDetail(runId);
     };
 
     els.refreshButton.addEventListener("click", loadSnapshot);

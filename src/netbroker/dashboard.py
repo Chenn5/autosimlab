@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
+import mimetypes
 import re
 import shutil
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote, unquote
 
+from .automation import AutomationService
 from .job_templates import (
     render_generated_script,
     supported_templates,
@@ -53,6 +55,7 @@ class DashboardService:
     def __init__(self, broker: NetBroker) -> None:
         self.broker = broker
         self.config: AppConfig = broker.config
+        self.automation = AutomationService(broker)
 
     def list_targets(self) -> list[dict[str, Any]]:
         targets = [target for target in self.config.targets.values() if target.kind == "hpc"]
@@ -318,6 +321,34 @@ class DashboardService:
         ]
         return context
 
+    def list_runs(self) -> dict[str, Any]:
+        return {"runs": self.automation.list_runs()}
+
+    def run_detail(self, run_id: str) -> dict[str, Any]:
+        return self.automation.get_run_detail(run_id)
+
+    def approve_run(self, run_id: str, *, action: str, note: str | None) -> dict[str, Any]:
+        return {"run": asdict(self.automation.approve(run_id, action=action, note=note))}
+
+    def cancel_run(self, run_id: str, *, note: str | None) -> dict[str, Any]:
+        return {"run": asdict(self.automation.cancel(run_id, note=note))}
+
+    def artifact_response(self, run_id: str, artifact_id: int) -> tuple[bytes, str]:
+        artifact = self.automation.open_artifact(run_id, artifact_id)
+        path = Path(artifact.path)
+        if not path.exists() or not path.is_file():
+            raise FileNotFoundError(f"Artifact file not found: {path}")
+        content = path.read_bytes()
+        mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        if path.suffix.lower() in {".md", ".txt", ".json", ".svg"}:
+            mime = {
+                ".md": "text/markdown; charset=utf-8",
+                ".txt": "text/plain; charset=utf-8",
+                ".json": "application/json; charset=utf-8",
+                ".svg": "image/svg+xml",
+            }.get(path.suffix.lower(), mime)
+        return content, mime
+
 
 def create_dashboard_handler(service: DashboardService):
     class Handler(BaseHTTPRequestHandler):
@@ -350,6 +381,33 @@ def create_dashboard_handler(service: DashboardService):
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
                     self._send_json({"error": str(exc)}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path == "/api/runs":
+                try:
+                    self._send_json(service.list_runs())
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path.startswith("/api/runs/") and "/artifacts/" in path:
+                remainder = path[len("/api/runs/") :].strip("/")
+                run_id, _, artifact_id_text = remainder.partition("/artifacts/")
+                try:
+                    content, content_type = service.artifact_response(unquote(run_id), int(artifact_id_text))
+                    self._send_bytes(content, content_type=content_type)
+                except FileNotFoundError:
+                    self._send_json({"error": "Artifact not found"}, status=HTTPStatus.NOT_FOUND)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path.startswith("/api/runs/"):
+                run_id = unquote(path[len("/api/runs/") :].strip("/"))
+                try:
+                    self._send_json(service.run_detail(run_id))
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -414,6 +472,32 @@ def create_dashboard_handler(service: DashboardService):
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
 
+            if path.startswith("/api/runs/") and path.endswith("/approve"):
+                run_id = unquote(path[len("/api/runs/") : -len("/approve")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.approve_run(
+                            run_id,
+                            action=str(payload.get("action") or ""),
+                            note=payload.get("note"),
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/cancel"):
+                run_id = unquote(path[len("/api/runs/") : -len("/cancel")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(service.cancel_run(run_id, note=payload.get("note")))
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
         def log_message(self, format: str, *args: object) -> None:  # noqa: A003
@@ -437,6 +521,14 @@ def create_dashboard_handler(service: DashboardService):
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
+
+        def _send_bytes(self, payload: bytes, *, content_type: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
     return Handler
 
