@@ -24,7 +24,7 @@ from .job_templates import (
 )
 from .models import AppConfig, Target
 from .orchestrator import NetBroker
-from .scheduler import infer_scheduler
+from .scheduler import infer_scheduler, task_profile_recommendation
 
 
 EXCLUDED_UPLOAD_FILE_PATTERNS = (
@@ -76,11 +76,7 @@ class DashboardService:
 
         resources = self.broker.scheduler_snapshot(target_name)
         payload["resources"] = asdict(resources)
-        payload["submission_context"] = {
-            **payload["submission_context"],
-            "recommended_now": asdict(_recommendation_for(resources.recommendations, "any")),
-            "fallback_when_full": asdict(_recommendation_for(resources.fallbacks, "any")),
-        }
+        payload["submission_context"] = self._submission_context(target, resources)
         payload["generated_templates"] = template_defaults(target, resources)
         return payload
 
@@ -91,6 +87,7 @@ class DashboardService:
         *,
         queue: str | None,
         job_name: str | None,
+        task_profile: str | None,
     ) -> dict[str, Any]:
         target = self.config.target(target_name)
         if target.kind != "hpc":
@@ -104,7 +101,17 @@ class DashboardService:
             raise DashboardRequestError("No uploaded files were provided", status=HTTPStatus.BAD_REQUEST)
 
         prepared = _prepare_uploaded_entries(uploads)
+        task_profiles = target.resolved_task_profiles()
+        selected_profile = _selected_task_profile_name(task_profiles, task_profile, default_name="default")
         normalized_queue = queue.strip() if queue and queue.strip() else None
+        if not normalized_queue:
+            snapshot = self.broker.scheduler_snapshot(target_name)
+            normalized_queue = task_profile_recommendation(snapshot.queues, task_profiles, selected_profile).recommended_now.queue
+            if not normalized_queue:
+                raise DashboardRequestError(
+                    f"No queue recommendation is available for task profile {selected_profile} on {target_name}",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
         with tempfile.TemporaryDirectory(prefix="netbroker-upload-") as temp_root:
             local_dir = Path(temp_root) / prepared["folder_name"]
             local_dir.mkdir(parents=True, exist_ok=True)
@@ -138,7 +145,10 @@ class DashboardService:
                 queue=normalized_queue,
                 job_name=job_name or prepared["folder_name"],
             )
-        return asdict(result)
+        return {
+            **asdict(result),
+            "task_profile": selected_profile,
+        }
 
     def submit_generated_task(
         self,
@@ -148,6 +158,7 @@ class DashboardService:
         software: str | None,
         queue: str | None,
         job_name: str | None,
+        task_profile: str | None,
         ppn: str | None,
         walltime: str | None,
         input_file: str | None,
@@ -170,8 +181,8 @@ class DashboardService:
         if not uploads:
             raise DashboardRequestError("No uploaded files were provided", status=HTTPStatus.BAD_REQUEST)
 
-        payload = self.target_payload(target_name)
-        generated = {item["software"]: item for item in payload.get("generated_templates", [])}
+        snapshot = self.broker.scheduler_snapshot(target_name)
+        generated = {item["software"]: item for item in template_defaults(target, snapshot)}
         template_info = generated.get(software)
         if template_info is None:
             raise DashboardRequestError(
@@ -180,14 +191,31 @@ class DashboardService:
             )
 
         prepared = _prepare_uploaded_entries(uploads)
-        selected_queue = queue.strip() if queue and queue.strip() else template_info.get("recommended_queue")
+        task_profiles = target.resolved_task_profiles()
+        selected_profile = (
+            _selected_task_profile_name(task_profiles, task_profile, default_name=template_info["task_profile"])
+            if task_profile and task_profile.strip()
+            else str(template_info["task_profile"])
+        )
+        if task_profile and task_profile.strip() and selected_profile not in task_profiles:
+            raise DashboardRequestError(
+                f"Unknown task profile {selected_profile!r} for {target_name}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        selected_queue = queue.strip() if queue and queue.strip() else None
+        if not selected_queue:
+            selected_queue = task_profile_recommendation(snapshot.queues, task_profiles, selected_profile).recommended_now.queue
         if not selected_queue:
             raise DashboardRequestError(
                 f"No queue recommendation is available for {software} on {target_name}",
                 status=HTTPStatus.BAD_REQUEST,
             )
         try:
-            selected_ppn = int(ppn.strip()) if ppn and ppn.strip() else int(template_info["default_ppn"])
+            selected_ppn = (
+                int(ppn.strip())
+                if ppn and ppn.strip()
+                else int(template_info.get("recommended_ppn") or template_info["default_ppn"])
+            )
         except ValueError as exc:
             raise DashboardRequestError("PPN must be an integer", status=HTTPStatus.BAD_REQUEST) from exc
         if selected_ppn <= 0:
@@ -239,6 +267,7 @@ class DashboardService:
         return {
             **asdict(result),
             "software": software,
+            "task_profile": selected_profile,
             "ppn": selected_ppn,
             "walltime": selected_walltime,
             "generated_script_name": script_name,
@@ -256,17 +285,38 @@ class DashboardService:
             "ssh_alias": target.ssh_alias,
         }
 
-    def _submission_context(self, target: Target) -> dict[str, Any]:
+    def _submission_context(self, target: Target, resources: Any | None = None) -> dict[str, Any]:
         scheduler = infer_scheduler(target.submit_command, target.scheduler)
-        return {
+        context = {
             "target": target.name,
             "scheduler": scheduler,
             "submit_command": target.submit_command,
             "submit_root": target.submit_root,
             "vpn_profile": target.vpn_profile,
-            "recommended_now": {"resource": "any", "queue": None, "reason": "No snapshot yet", "idle_nodes": 0, "queued_jobs": 0},
-            "fallback_when_full": {"resource": "any", "queue": None, "reason": "No snapshot yet", "idle_nodes": 0, "queued_jobs": 0},
+            "recommended_now": _empty_recommendation("any"),
+            "fallback_when_full": _empty_recommendation("any"),
+            "task_profiles": [],
         }
+        task_profiles = target.resolved_task_profiles()
+        if resources is None:
+            context["task_profiles"] = [
+                {
+                    "name": name,
+                    "policy": policy,
+                    "recommended_now": _empty_recommendation(name),
+                    "fallback_when_full": _empty_recommendation(name),
+                    "recommended_ppn": None,
+                }
+                for name, policy in task_profiles.items()
+            ]
+            return context
+        context["recommended_now"] = asdict(_recommendation_for(resources.recommendations, "any"))
+        context["fallback_when_full"] = asdict(_recommendation_for(resources.fallbacks, "any"))
+        context["task_profiles"] = [
+            asdict(task_profile_recommendation(resources.queues, task_profiles, name))
+            for name in task_profiles
+        ]
+        return context
 
 
 def create_dashboard_handler(service: DashboardService):
@@ -323,6 +373,7 @@ def create_dashboard_handler(service: DashboardService):
                         uploads,
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
+                        task_profile=_first_field(fields, "task_profile"),
                     )
                     self._send_json(result)
                 except KeyError:
@@ -349,6 +400,7 @@ def create_dashboard_handler(service: DashboardService):
                         software=_first_field(fields, "software"),
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
+                        task_profile=_first_field(fields, "task_profile"),
                         ppn=_first_field(fields, "ppn"),
                         walltime=_first_field(fields, "walltime"),
                         input_file=_first_field(fields, "input_file"),
@@ -476,6 +528,25 @@ def _recommendation_for(items: list[dict[str, Any]] | list[Any], resource: str) 
         if current.get("resource") == resource:
             return item
     raise RuntimeError(f"Missing {resource} recommendation in scheduler snapshot")
+
+
+def _empty_recommendation(resource: str) -> dict[str, Any]:
+    return {"resource": resource, "queue": None, "reason": "No snapshot yet", "idle_nodes": 0, "queued_jobs": 0}
+
+
+def _selected_task_profile_name(
+    task_profiles: dict[str, str],
+    requested_name: str | None,
+    *,
+    default_name: str,
+) -> str:
+    selected = requested_name.strip() if requested_name and requested_name.strip() else default_name
+    if selected not in task_profiles:
+        raise DashboardRequestError(
+            f"Unknown task profile {selected!r}",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+    return selected
 
 
 def _parse_multipart_form(*, content_type: str, body: bytes) -> tuple[dict[str, list[str]], list[dict[str, Any]]]:

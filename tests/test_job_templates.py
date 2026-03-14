@@ -16,8 +16,31 @@ def _snapshot() -> SchedulerSnapshot:
         target="zstu_grjin",
         scheduler="pbs",
         queues=[
-            QueueInfo(name="gpu", state="up", time_limit="240:00:00", gpu_nodes=4, hybrid_nodes=4, supports_cpu=True, supports_gpu=True, supports_hybrid=True),
-            QueueInfo(name="sugon", state="up", time_limit="120:00:00", cpu_nodes=10, cpu_only_nodes=10, supports_cpu=True),
+            QueueInfo(
+                name="gpu",
+                state="up",
+                time_limit="240:00:00",
+                gpu_nodes=4,
+                hybrid_nodes=4,
+                max_node_cpus=64,
+                max_node_gpus=4,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=1,
+                supports_cpu=True,
+                supports_gpu=True,
+                supports_hybrid=True,
+            ),
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=10,
+                cpu_only_nodes=10,
+                max_node_cpus=64,
+                fullnode_total_nodes=10,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
         ],
         nodes=[],
         recommendations=[
@@ -42,11 +65,23 @@ def test_supported_templates_match_target_capabilities() -> None:
 
 
 def test_template_defaults_choose_queue_by_software_preference() -> None:
-    target = Target(name="zstu_grjin", kind="hpc", vpn_profile="easyconnect", scheduler="pbs", submit_command="qsub")
+    target = Target(
+        name="zstu_grjin",
+        kind="hpc",
+        vpn_profile="easyconnect",
+        scheduler="pbs",
+        submit_command="qsub",
+        task_profiles={
+            "default": "any",
+            "cp2k": "cpu_fullnode_flexible",
+            "vasp": "cpu_fullnode_flexible",
+        },
+    )
     defaults = {item["software"]: item for item in template_defaults(target, _snapshot())}
-    assert defaults["cp2k"]["recommended_queue"] == "gpu"
+    assert defaults["cp2k"]["recommended_queue"] == "sugon"
     assert defaults["vasp"]["recommended_queue"] == "sugon"
-    assert defaults["cp2k"]["recommended_walltime"] == "240:00:00"
+    assert defaults["cp2k"]["recommended_walltime"] == "120:00:00"
+    assert defaults["cp2k"]["recommended_ppn"] == 64
 
 
 def test_render_generated_cp2k_script_uses_selected_input() -> None:

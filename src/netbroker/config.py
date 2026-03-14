@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from .models import AppConfig, Probe, Profile, Target, TargetAccount
+from .models import AppConfig, Probe, Profile, Target, TargetAccount, normalize_task_profiles
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -112,6 +112,7 @@ def load_config(
             sync_command=raw.get("sync_command"),
             test_host=raw.get("test_host"),
             test_port=int(raw["test_port"]) if raw.get("test_port") else None,
+            task_profiles=normalize_task_profiles(raw.get("task_profiles")),
         )
         targets[name] = target
 

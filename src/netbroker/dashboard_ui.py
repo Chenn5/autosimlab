@@ -530,6 +530,10 @@ DASHBOARD_HTML = """<!doctype html>
                   <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
                 </div>
                 <div class="form-group">
+                  <span class="form-label">任务画像</span>
+                  <select id="taskProfileSelect" class="input-control"></select>
+                </div>
+                <div class="form-group">
                   <span class="form-label">提交队列</span>
                   <select id="queueSelect" class="input-control"></select>
                 </div>
@@ -641,6 +645,9 @@ DASHBOARD_HTML = """<!doctype html>
       currentPayload: null,
       autoRefresh: true,
       timer: null,
+      submitQueueDirty: false,
+      templateQueueDirty: false,
+      templatePpnDirty: false,
     };
 
     // DOM Elements
@@ -660,6 +667,7 @@ DASHBOARD_HTML = """<!doctype html>
       
       folderInput: document.getElementById("folderInput"),
       jobNameInput: document.getElementById("jobNameInput"),
+      taskProfileSelect: document.getElementById("taskProfileSelect"),
       queueSelect: document.getElementById("queueSelect"),
       submitButton: document.getElementById("submitButton"),
       submitStatus: document.getElementById("submitStatus"),
@@ -681,7 +689,19 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
-    
+    const findQueue = (resources, queueName) => (resources?.queues || []).find(q => q.name === queueName) || null;
+    const findTaskProfile = (sub, profileName) => (sub?.task_profiles || []).find(p => p.name === profileName) || null;
+    const currentTaskProfile = (payload) => {
+      const sub = payload?.submission_context;
+      const items = sub?.task_profiles || [];
+      return findTaskProfile(sub, els.taskProfileSelect.value) || items[0] || null;
+    };
+    const queueDefaultPpn = (resources, queueName, fallback = "") => {
+      const queue = findQueue(resources, queueName);
+      if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
+      return fallback ? String(fallback) : "";
+    };
+
     // Status helpers
     function setStatus(text, kind = "") {
       updateElementText(els.statusPill, text);
@@ -784,7 +804,7 @@ DASHBOARD_HTML = """<!doctype html>
         const mems = nodes.filter(n => n.queues.includes(q.name)).map(n=>n.name).join(", ");
         return `<tr>
           <td><strong>${escapeHtml(q.name)}</strong></td>
-          <td><span class="queue-tag">${escapeHtml(q.supports_gpu?"GPU":q.supports_hybrid?"CPU+GPU":"CPU")}</span></td>
+          <td><span class="queue-tag">${escapeHtml(q.supports_hybrid?"CPU+GPU":q.supports_gpu?"GPU":"CPU")}</span></td>
           <td>${q.running_jobs}R / ${q.queued_jobs}Q</td>
           <td>${q.idle_nodes} idle / ${q.busy_nodes} busy</td>
           <td style="font-size: 13px; color: var(--text-muted)">${escapeHtml(mems)}</td>
@@ -800,10 +820,21 @@ DASHBOARD_HTML = """<!doctype html>
     function renderSubmitPanel(payload) {
       const { ensure, target, resources, submission_context: sub } = payload;
       const opts = resources ? resources.queues.map(q=>q.name) : [];
+      const profileOpts = (sub?.task_profiles || []).map(item => ({
+        label: `${item.name} (${item.policy})`,
+        value: item.name,
+      }));
       const disabled = !ensure.ok || !resources || !target.submit_root;
-      
-      syncSelectOptions(els.queueSelect, opts, sub?.recommended_now?.queue);
-      
+
+      syncSelectOptions(els.taskProfileSelect, profileOpts, "default");
+      const selectedProfile = currentTaskProfile(payload);
+      const fallbackQueue = selectedProfile?.recommended_now?.queue || sub?.recommended_now?.queue;
+      syncSelectOptions(els.queueSelect, opts);
+      if ((!state.submitQueueDirty || !opts.includes(els.queueSelect.value)) && fallbackQueue && opts.includes(fallbackQueue)) {
+        els.queueSelect.value = fallbackQueue;
+      }
+
+      if(els.taskProfileSelect.disabled !== disabled) els.taskProfileSelect.disabled = disabled;
       if(els.queueSelect.disabled !== disabled) els.queueSelect.disabled = disabled;
       if(els.folderInput.disabled !== disabled) els.folderInput.disabled = disabled;
       if(els.jobNameInput.disabled !== disabled) els.jobNameInput.disabled = disabled;
@@ -816,13 +847,15 @@ DASHBOARD_HTML = """<!doctype html>
       }
 
       const pHTML = `<div class="form-group"><span class="form-label">Cluster</span><div style="font-weight:600">${escapeHtml(target.name)}</div></div>
+       <div class="form-group"><span class="form-label">Task Profile</span><div>${escapeHtml(selectedProfile?.name || "-")}</div></div>
        <div class="form-group"><span class="form-label">Scheduler</span><div>${escapeHtml((sub?.scheduler||"-").toUpperCase())}</div></div>
+       <div class="form-group"><span class="form-label">Suggested Queue</span><div>${escapeHtml(selectedProfile?.recommended_now?.queue || "-")}</div></div>
        <div class="form-group"><span class="form-label">Remote Path</span><div>${escapeHtml(target.submit_root||"-")}</div></div>`;
       updateElementHTML(els.submitPreviewGrid, pHTML);
     }
     
     function renderTemplatePanel(payload) {
-      const { ensure, target, resources, generated_templates: tpls } = payload;
+      const { ensure, target, resources, generated_templates: tpls, submission_context: sub } = payload;
       const disabled = !ensure.ok || !resources || !target.submit_root || !tpls || tpls.length===0;
 
       const items = (tpls||[]).map(t => ({label: t.software.toUpperCase(), value: t.software}));
@@ -830,7 +863,10 @@ DASHBOARD_HTML = """<!doctype html>
       
       const qOpts = resources ? resources.queues.map(q=>q.name) : [];
       const selectedTpl = (tpls||[]).find(t => t.software === els.tSoftSelect.value) || (tpls||[])[0];
-      syncSelectOptions(els.tQueueSelect, qOpts, selectedTpl?.recommended_queue);
+      syncSelectOptions(els.tQueueSelect, qOpts);
+      if ((!state.templateQueueDirty || !qOpts.includes(els.tQueueSelect.value)) && selectedTpl?.recommended_queue && qOpts.includes(selectedTpl.recommended_queue)) {
+        els.tQueueSelect.value = selectedTpl.recommended_queue;
+      }
 
       [els.tSoftSelect, els.tFolderInput, els.tJobNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
         if(el.disabled !== disabled) el.disabled = disabled;
@@ -847,14 +883,22 @@ DASHBOARD_HTML = """<!doctype html>
 
       // Sync PPN / Walltime ONLY IF they are empty (don't overwrite user typings aggressively)
       if (selectedTpl) {
-        if (!els.tPpn.value && document.activeElement !== els.tPpn) els.tPpn.value = selectedTpl.default_ppn || "";
+        const activeQueue = els.tQueueSelect.value || selectedTpl.recommended_queue;
+        const defaultPpn = queueDefaultPpn(resources, activeQueue, selectedTpl.recommended_ppn || selectedTpl.default_ppn || "");
+        if (!state.templatePpnDirty && document.activeElement !== els.tPpn && defaultPpn) els.tPpn.value = defaultPpn;
         if (!els.tWalltime.value && document.activeElement !== els.tWalltime) els.tWalltime.value = selectedTpl.recommended_walltime || "";
-        updateElementText(els.tNotes, selectedTpl.notes || "");
+        const profile = findTaskProfile(sub, selectedTpl.task_profile);
+        const noteBits = [selectedTpl.notes || ""];
+        if (profile?.recommended_now?.queue) noteBits.push(`Task profile ${profile.name} defaults to ${profile.recommended_now.queue}.`);
+        if (defaultPpn) noteBits.push(`Whole-node default PPN: ${defaultPpn}.`);
+        updateElementText(els.tNotes, noteBits.filter(Boolean).join(" "));
         syncTemplateInputFiles(selectedTpl);
       }
 
       const pHTML = `<div class="form-group"><span class="form-label">Cluster</span><div style="font-weight:600">${escapeHtml(target.name)}</div></div>
+       <div class="form-group"><span class="form-label">Task Profile</span><div>${escapeHtml(selectedTpl?.task_profile || "-")}</div></div>
        <div class="form-group"><span class="form-label">Architecture</span><div>${escapeHtml((target.scheduler||"-").toUpperCase())}</div></div>
+       <div class="form-group"><span class="form-label">Recommended PPN</span><div>${escapeHtml(String(selectedTpl?.recommended_ppn || selectedTpl?.default_ppn || "-"))}</div></div>
        <div class="form-group"><span class="form-label">Root Path</span><div>${escapeHtml(target.submit_root||"-")}</div></div>`;
       updateElementHTML(els.tPreviewGrid, pHTML);
     }
@@ -885,6 +929,7 @@ DASHBOARD_HTML = """<!doctype html>
       const fd = new FormData();
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
       if(els.jobNameInput.value) fd.append("job_name", els.jobNameInput.value.trim());
+      if(els.taskProfileSelect.value) fd.append("task_profile", els.taskProfileSelect.value);
       if(els.queueSelect.value) fd.append("queue", els.queueSelect.value);
 
       try {
@@ -899,6 +944,43 @@ DASHBOARD_HTML = """<!doctype html>
         els.submitResult.className = "submit-result error";
         els.submitResult.textContent = String(err);
       } finally { els.submitButton.disabled = false; }
+    }
+
+    async function submitGeneratedTask() {
+      if (!state.currentPayload) return;
+      const files = Array.from(els.tFolderInput.files || []);
+      if(files.length === 0) {
+        els.tSubStatus.textContent = "无文件"; return;
+      }
+      const selectedTpl = (state.currentPayload.generated_templates || []).find(t => t.software === els.tSoftSelect.value) || null;
+      els.tSubBtn.disabled = true;
+      els.tSubStatus.textContent = "Generating...";
+      els.tSubResult.className = "submit-result hidden";
+
+      const fd = new FormData();
+      files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
+      if(els.tSoftSelect.value) fd.append("software", els.tSoftSelect.value);
+      if(els.tJobNameInput.value) fd.append("job_name", els.tJobNameInput.value.trim());
+      if(selectedTpl?.task_profile) fd.append("task_profile", selectedTpl.task_profile);
+      if(els.tQueueSelect.value) fd.append("queue", els.tQueueSelect.value);
+      if(els.tPpn.value) fd.append("ppn", els.tPpn.value.trim());
+      if(els.tWalltime.value) fd.append("walltime", els.tWalltime.value.trim());
+      if(!els.tInputFileSelect.disabled && els.tInputFileSelect.value) fd.append("input_file", els.tInputFileSelect.value);
+
+      try {
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit-generated`, { method: "POST", body: fd });
+        const data = await res.json();
+        if(!res.ok) throw new Error(data.error);
+        els.tSubResult.className = "submit-result success";
+        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nPPN: ${data.ppn}\nRemote: ${data.remote_dir}`;
+        els.tSubStatus.textContent = "Done";
+        loadSnapshot();
+      } catch (err) {
+        els.tSubResult.className = "submit-result error";
+        els.tSubResult.textContent = String(err);
+      } finally {
+        els.tSubBtn.disabled = false;
+      }
     }
 
     async function loadTargets() {
@@ -928,6 +1010,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     window.selectTarget = (name) => {
       state.selectedTarget = name;
+      state.submitQueueDirty = false;
+      state.templateQueueDirty = false;
+      state.templatePpnDirty = false;
       renderTargetRail();
       loadSnapshot();
     };
@@ -944,13 +1029,29 @@ DASHBOARD_HTML = """<!doctype html>
        const f = els.folderInput.files[0];
        if(f && !els.jobNameInput.value) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
     });
+    els.taskProfileSelect.addEventListener("change", () => {
+      state.submitQueueDirty = false;
+      if(state.currentPayload) renderSubmitPanel(state.currentPayload);
+    });
+    els.queueSelect.addEventListener("change", () => { state.submitQueueDirty = true; });
     els.tFolderInput.addEventListener("change", () => {
        const f = els.tFolderInput.files[0];
        if(f && !els.tJobNameInput.value) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
        renderTemplatePanel(state.currentPayload); // refresh files
     });
-    els.tSoftSelect.addEventListener("change", () => { if(state.currentPayload) renderTemplatePanel(state.currentPayload); });
+    els.tSoftSelect.addEventListener("change", () => {
+      state.templateQueueDirty = false;
+      state.templatePpnDirty = false;
+      if(state.currentPayload) renderTemplatePanel(state.currentPayload);
+    });
+    els.tQueueSelect.addEventListener("change", () => {
+      state.templateQueueDirty = true;
+      state.templatePpnDirty = false;
+      if(state.currentPayload) renderTemplatePanel(state.currentPayload);
+    });
+    els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
+    els.tSubBtn.addEventListener("click", submitGeneratedTask);
 
     // Boot
     loadTargets().then(() => {

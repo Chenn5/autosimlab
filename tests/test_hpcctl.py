@@ -78,6 +78,54 @@ def test_print_resources_shows_sections_and_recommendations() -> None:
     assert "gpuq [CPU+GPU]" in rendered
 
 
+def test_print_resources_shows_task_profiles_when_configured() -> None:
+    snapshot = SchedulerSnapshot(
+        target="clusterA",
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="cpuq",
+                state="up",
+                queued_jobs=1,
+                cpu_nodes=2,
+                cpu_only_nodes=2,
+                max_node_cpus=64,
+                fullnode_total_nodes=2,
+                fullnode_idle_nodes=1,
+                supports_cpu=True,
+            ),
+            QueueInfo(
+                name="gpuq",
+                state="up",
+                queued_jobs=3,
+                cpu_nodes=2,
+                gpu_nodes=2,
+                hybrid_nodes=2,
+                max_node_cpus=64,
+                max_node_gpus=4,
+                fullnode_total_nodes=2,
+                fullnode_idle_nodes=1,
+                supports_cpu=True,
+                supports_gpu=True,
+                supports_hybrid=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[],
+        fallbacks=[],
+    )
+
+    output = io.StringIO()
+    with redirect_stdout(output):
+        _print_resources(snapshot, {"default": "any", "cp2k": "cpu_fullnode_flexible", "gpumd": "gpu_fullnode"})
+
+    rendered = output.getvalue()
+    assert "Configured Task Profiles" in rendered
+    assert "cp2k" in rendered
+    assert "gpumd" in rendered
+    assert "ppn=64" in rendered
+
+
 def test_print_preflight_shows_focus_and_dashboard_url() -> None:
     results = {
         "gengzi": EnsureResult(ok=True, target="gengzi", profile="hillstone", actions=["ok"]),

@@ -36,6 +36,21 @@ class FakeBroker:
             scheduler="slurm",
             queues=[
                 QueueInfo(
+                    name="cpu",
+                    state="up",
+                    running_jobs=4,
+                    queued_jobs=1,
+                    total_nodes=2,
+                    idle_nodes=1,
+                    busy_nodes=1,
+                    cpu_nodes=2,
+                    cpu_only_nodes=2,
+                    max_node_cpus=64,
+                    fullnode_total_nodes=2,
+                    fullnode_idle_nodes=1,
+                    supports_cpu=True,
+                ),
+                QueueInfo(
                     name="gpu",
                     state="up",
                     running_jobs=8,
@@ -46,6 +61,10 @@ class FakeBroker:
                     cpu_nodes=2,
                     gpu_nodes=2,
                     hybrid_nodes=2,
+                    max_node_cpus=64,
+                    max_node_gpus=4,
+                    fullnode_total_nodes=2,
+                    fullnode_mixed_nodes=1,
                     supports_cpu=True,
                     supports_gpu=True,
                     supports_hybrid=True,
@@ -55,19 +74,19 @@ class FakeBroker:
             recommendations=[
                 QueueRecommendation(
                     resource="any",
-                    queue="gpu",
+                    queue="cpu",
                     reason="1 node group(s) available now (idle + mixed)",
-                    idle_nodes=0,
-                    queued_jobs=3,
+                    idle_nodes=1,
+                    queued_jobs=1,
                 )
             ],
             fallbacks=[
                 QueueRecommendation(
                     resource="any",
-                    queue="gpu",
+                    queue="cpu",
                     reason="All matching queues look busy; this queue currently has the shortest pending backlog",
-                    idle_nodes=0,
-                    queued_jobs=3,
+                    idle_nodes=1,
+                    queued_jobs=1,
                 )
             ],
         )
@@ -101,6 +120,11 @@ def _config() -> AppConfig:
                 description="GPU cluster",
                 ssh_alias="alpha",
                 submit_command="sbatch",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                    "gpumd": "gpu_fullnode",
+                },
             ),
             "notes": Target(
                 name="notes",
@@ -124,8 +148,12 @@ def test_dashboard_service_payload_contains_submission_context() -> None:
     payload = service.target_payload("alpha")
     assert payload["ensure"]["ok"] is True
     assert payload["resources"]["scheduler"] == "slurm"
-    assert payload["submission_context"]["recommended_now"]["queue"] == "gpu"
-    assert payload["submission_context"]["fallback_when_full"]["queue"] == "gpu"
+    assert payload["submission_context"]["recommended_now"]["queue"] == "cpu"
+    assert payload["submission_context"]["fallback_when_full"]["queue"] == "cpu"
+    profiles = {item["name"]: item for item in payload["submission_context"]["task_profiles"]}
+    assert profiles["cp2k"]["recommended_now"]["queue"] == "cpu"
+    assert profiles["cp2k"]["recommended_ppn"] == 64
+    assert profiles["gpumd"]["recommended_now"]["queue"] == "gpu"
 
 
 def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
@@ -143,10 +171,23 @@ def test_dashboard_service_submit_uploaded_task_uses_folder_name_and_queue() -> 
         {"filename": "aimd-case/slurm-123.out", "file": _bytes_file(b"old output\n")},
     ]
 
-    payload = service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="")
+    payload = service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="", task_profile="gpumd")
     assert payload["job_id"] == "777"
     assert payload["queue"] == "gpu"
     assert payload["job_name"] == "aimd-case"
+    assert payload["task_profile"] == "gpumd"
+
+
+def test_dashboard_service_submit_uploaded_task_uses_task_profile_recommendation_when_queue_missing() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {"filename": "aimd-case/job.slurm", "file": _bytes_file(b"#!/bin/bash\n")},
+        {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
+    ]
+
+    payload = service.submit_uploaded_task("alpha", uploads, queue=None, job_name="", task_profile="cp2k")
+    assert payload["queue"] == "cpu"
+    assert payload["task_profile"] == "cp2k"
 
 
 def test_dashboard_service_submit_uploaded_task_requires_expected_script() -> None:
@@ -155,7 +196,7 @@ def test_dashboard_service_submit_uploaded_task_requires_expected_script() -> No
         {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
     ]
     try:
-        service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="aimd-case")
+        service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="aimd-case", task_profile="gpumd")
     except Exception as exc:
         assert "job.slurm" in str(exc)
     else:
@@ -170,7 +211,7 @@ def test_dashboard_post_submit_endpoint_returns_job_id() -> None:
     try:
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         body, content_type = _multipart_payload(
-            fields={"queue": "gpu", "job_name": "aimd-case"},
+            fields={"queue": "gpu", "job_name": "aimd-case", "task_profile": "gpumd"},
             files=[
                 ("files", "aimd-case/job.slurm", b"#!/bin/bash\n"),
                 ("files", "aimd-case/input.inp", b"&GLOBAL\n"),
@@ -182,6 +223,7 @@ def test_dashboard_post_submit_endpoint_returns_job_id() -> None:
         assert response.status == 200
         assert payload["job_id"] == "777"
         assert payload["queue"] == "gpu"
+        assert payload["task_profile"] == "gpumd"
     finally:
         server.shutdown()
         server.server_close()
@@ -203,6 +245,11 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
                 submit_root="~/netbroker-runs/zstu_grjin",
                 ssh_alias="zstu",
                 submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                    "vasp": "cpu_fullnode_flexible",
+                },
             )
         },
     )
@@ -211,8 +258,31 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
         target=target_name,
         scheduler="pbs",
         queues=[
-            QueueInfo(name="gpu", state="up", time_limit="240:00:00", gpu_nodes=4, hybrid_nodes=4, supports_cpu=True, supports_gpu=True, supports_hybrid=True),
-            QueueInfo(name="sugon", state="up", time_limit="120:00:00", cpu_nodes=10, cpu_only_nodes=10, supports_cpu=True),
+            QueueInfo(
+                name="gpu",
+                state="up",
+                time_limit="240:00:00",
+                gpu_nodes=4,
+                hybrid_nodes=4,
+                max_node_cpus=64,
+                max_node_gpus=4,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=1,
+                supports_cpu=True,
+                supports_gpu=True,
+                supports_hybrid=True,
+            ),
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=10,
+                cpu_only_nodes=10,
+                max_node_cpus=64,
+                fullnode_total_nodes=10,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
         ],
         nodes=[],
         recommendations=[
@@ -232,6 +302,9 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     payload = service.target_payload("zstu_grjin")
     softwares = {item["software"] for item in payload["generated_templates"]}
     assert softwares == {"cp2k", "vasp"}
+    generated = {item["software"]: item for item in payload["generated_templates"]}
+    assert generated["cp2k"]["recommended_queue"] == "sugon"
+    assert generated["cp2k"]["recommended_ppn"] == 64
 
 
 def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> None:
@@ -249,6 +322,10 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
                 submit_root="~/netbroker-runs/zstu_grjin",
                 ssh_alias="zstu",
                 submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
             )
         },
     )
@@ -256,17 +333,43 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
     broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
         target=target_name,
         scheduler="pbs",
-        queues=[QueueInfo(name="gpu", state="up", time_limit="240:00:00", gpu_nodes=4, hybrid_nodes=4, supports_cpu=True, supports_gpu=True, supports_hybrid=True)],
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+            QueueInfo(
+                name="gpu",
+                state="up",
+                time_limit="240:00:00",
+                gpu_nodes=4,
+                hybrid_nodes=4,
+                max_node_cpus=64,
+                max_node_gpus=4,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=1,
+                supports_cpu=True,
+                supports_gpu=True,
+                supports_hybrid=True,
+            ),
+        ],
         nodes=[],
         recommendations=[
-            QueueRecommendation(resource="any", queue="gpu", reason="ok"),
-            QueueRecommendation(resource="cpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
             QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
             QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
         ],
         fallbacks=[
-            QueueRecommendation(resource="any", queue="gpu", reason="ok"),
-            QueueRecommendation(resource="cpu", queue="gpu", reason="ok"),
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
             QueueRecommendation(resource="gpu", queue="gpu", reason="ok"),
             QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
         ],
@@ -280,15 +383,17 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
         "zstu_grjin",
         uploads,
         software="cp2k",
-        queue="gpu",
+        queue=None,
         job_name="sic-cp2k",
-        ppn="64",
-        walltime="24:00:00",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
         input_file="SiC.inp",
     )
     assert payload["software"] == "cp2k"
-    assert payload["queue"] == "gpu"
+    assert payload["queue"] == "sugon"
     assert payload["job_id"] == "777"
+    assert payload["ppn"] == 64
 
 
 def _bytes_file(payload: bytes):

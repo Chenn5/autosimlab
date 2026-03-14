@@ -27,6 +27,12 @@ class QueueInfo:
     cpu_only_nodes: int = 0
     gpu_nodes: int = 0
     hybrid_nodes: int = 0
+    max_node_cpus: int = 0
+    max_node_gpus: int = 0
+    fullnode_total_nodes: int = 0
+    fullnode_idle_nodes: int = 0
+    fullnode_mixed_nodes: int = 0
+    fullnode_busy_nodes: int = 0
     supports_cpu: bool = False
     supports_gpu: bool = False
     supports_hybrid: bool = False
@@ -53,6 +59,15 @@ class QueueRecommendation:
     reason: str
     idle_nodes: int = 0
     queued_jobs: int = 0
+
+
+@dataclass
+class TaskProfileRecommendation:
+    name: str
+    policy: str
+    recommended_now: QueueRecommendation
+    fallback_when_full: QueueRecommendation
+    recommended_ppn: int | None = None
 
 
 @dataclass
@@ -316,6 +331,45 @@ def _build_fallbacks(queues: list[QueueInfo]) -> list[QueueRecommendation]:
     ]
 
 
+def build_task_profile_recommendations(
+    queues: list[QueueInfo],
+    task_profiles: dict[str, str],
+) -> list[TaskProfileRecommendation]:
+    return [
+        task_profile_recommendation(queues, task_profiles, name)
+        for name in task_profiles
+    ]
+
+
+def task_profile_recommendation(
+    queues: list[QueueInfo],
+    task_profiles: dict[str, str],
+    profile_name: str,
+) -> TaskProfileRecommendation:
+    policy = task_profiles.get(profile_name, task_profiles.get("default", "any"))
+    recommended_now: QueueRecommendation
+    fallback_when_full: QueueRecommendation
+    if policy == "cpu_fullnode_flexible":
+        recommended_now = _recommend_cpu_fullnode_flexible(queues)
+        fallback_when_full = _fallback_cpu_fullnode_flexible(queues)
+    elif policy == "gpu_fullnode":
+        recommended_now = _recommend_fullnode("gpu", queues)
+        fallback_when_full = _fallback_fullnode("gpu", queues)
+    elif policy == "hybrid_fullnode":
+        recommended_now = _recommend_fullnode("hybrid", queues)
+        fallback_when_full = _fallback_fullnode("hybrid", queues)
+    else:
+        recommended_now = _recommend_queue("any", queues)
+        fallback_when_full = _fallback_queue("any", queues)
+    return TaskProfileRecommendation(
+        name=profile_name,
+        policy=policy,
+        recommended_now=recommended_now,
+        fallback_when_full=fallback_when_full,
+        recommended_ppn=_queue_recommended_ppn(queues, recommended_now.queue),
+    )
+
+
 def _recommend_queue(resource: str, queues: list[QueueInfo]) -> QueueRecommendation:
     matches = _matching_queues(resource, queues)
     if not matches:
@@ -398,6 +452,155 @@ def _apply_queue_node_stats(queues: dict[str, QueueInfo], nodes: list[NodeInfo])
                 queue.gpu_nodes += 1
             if node.cpus_total > 0 and node.gpus_total > 0:
                 queue.hybrid_nodes += 1
+            queue.max_node_cpus = max(queue.max_node_cpus, node.cpus_total)
+            queue.max_node_gpus = max(queue.max_node_gpus, node.gpus_total)
+    for node in nodes:
+        for queue_name in node.queues:
+            queue = queues.setdefault(queue_name, QueueInfo(name=queue_name, state="unknown"))
+            if not _is_fullnode_member(queue, node):
+                continue
+            queue.fullnode_total_nodes += 1
+            if node.idle:
+                queue.fullnode_idle_nodes += 1
+            elif node.mixed:
+                queue.fullnode_mixed_nodes += 1
+            elif node.available:
+                queue.fullnode_busy_nodes += 1
+
+
+def _recommend_cpu_fullnode_flexible(queues: list[QueueInfo]) -> QueueRecommendation:
+    matches = [queue for queue in queues if queue.supports_cpu]
+    if not matches:
+        return QueueRecommendation(
+            resource="cpu_fullnode_flexible",
+            queue=None,
+            reason="No matching queues were detected",
+        )
+    available_matches = [queue for queue in matches if _fullnode_available_count(queue) > 0]
+    if available_matches:
+        best = sorted(
+            available_matches,
+            key=lambda queue: (
+                -_fullnode_available_count(queue),
+                -queue.fullnode_idle_nodes,
+                -queue.fullnode_total_nodes,
+                queue.queued_jobs,
+                queue.name,
+            ),
+        )[0]
+        return QueueRecommendation(
+            resource="cpu_fullnode_flexible",
+            queue=best.name,
+            reason=f"{_fullnode_available_count(best)} node group(s) available now (idle + mixed)",
+            idle_nodes=best.fullnode_idle_nodes,
+            queued_jobs=best.queued_jobs,
+        )
+    return _fallback_cpu_fullnode_flexible(queues)
+
+
+def _fallback_cpu_fullnode_flexible(queues: list[QueueInfo]) -> QueueRecommendation:
+    matches = _cpu_fullnode_fallback_queues(queues)
+    if not matches:
+        return QueueRecommendation(
+            resource="cpu_fullnode_flexible",
+            queue=None,
+            reason="No matching queues were detected",
+        )
+    best = sorted(
+        matches,
+        key=lambda queue: (
+            queue.queued_jobs,
+            -queue.fullnode_total_nodes,
+            queue.running_jobs,
+            queue.name,
+        ),
+    )[0]
+    return QueueRecommendation(
+        resource="cpu_fullnode_flexible",
+        queue=best.name,
+        reason="All matching queues look busy; this queue currently has the shortest pending backlog",
+        idle_nodes=best.fullnode_idle_nodes,
+        queued_jobs=best.queued_jobs,
+    )
+
+
+def _recommend_fullnode(resource: str, queues: list[QueueInfo]) -> QueueRecommendation:
+    matches = _matching_queues(resource, queues)
+    if not matches:
+        return QueueRecommendation(resource=resource, queue=None, reason="No matching queues were detected")
+    available_matches = [queue for queue in matches if _fullnode_available_count(queue) > 0]
+    if available_matches:
+        best = sorted(
+            available_matches,
+            key=lambda queue: (
+                -_fullnode_available_count(queue),
+                -queue.fullnode_idle_nodes,
+                -queue.fullnode_total_nodes,
+                queue.queued_jobs,
+                queue.name,
+            ),
+        )[0]
+        return QueueRecommendation(
+            resource=resource,
+            queue=best.name,
+            reason=f"{_fullnode_available_count(best)} node group(s) available now (idle + mixed)",
+            idle_nodes=best.fullnode_idle_nodes,
+            queued_jobs=best.queued_jobs,
+        )
+    return _fallback_fullnode(resource, queues)
+
+
+def _fallback_fullnode(resource: str, queues: list[QueueInfo]) -> QueueRecommendation:
+    matches = _matching_queues(resource, queues)
+    if not matches:
+        return QueueRecommendation(resource=resource, queue=None, reason="No matching queues were detected")
+    best = sorted(
+        matches,
+        key=lambda queue: (
+            queue.queued_jobs,
+            -queue.fullnode_total_nodes,
+            queue.running_jobs,
+            queue.name,
+        ),
+    )[0]
+    return QueueRecommendation(
+        resource=resource,
+        queue=best.name,
+        reason="All matching queues look busy; this queue currently has the shortest pending backlog",
+        idle_nodes=best.fullnode_idle_nodes,
+        queued_jobs=best.queued_jobs,
+    )
+
+
+def _cpu_fullnode_fallback_queues(queues: list[QueueInfo]) -> list[QueueInfo]:
+    cpu_only = [queue for queue in queues if _is_cpu_only_queue(queue)]
+    return cpu_only or [queue for queue in queues if queue.supports_cpu]
+
+
+def _is_cpu_only_queue(queue: QueueInfo) -> bool:
+    return queue.supports_cpu and not queue.supports_gpu and queue.max_node_gpus == 0
+
+
+def _queue_recommended_ppn(queues: list[QueueInfo], queue_name: str | None) -> int | None:
+    if not queue_name:
+        return None
+    for queue in queues:
+        if queue.name == queue_name:
+            return queue.max_node_cpus or None
+    return None
+
+
+def _fullnode_available_count(queue: QueueInfo) -> int:
+    return queue.fullnode_idle_nodes + queue.fullnode_mixed_nodes
+
+
+def _is_fullnode_member(queue: QueueInfo, node: NodeInfo) -> bool:
+    if queue.max_node_cpus > 0 and node.cpus_total != queue.max_node_cpus:
+        return False
+    if node.gpus_total != queue.max_node_gpus:
+        return False
+    return node.cpus_total > 0 or node.gpus_total > 0
+
 
 
 def _first_mapping(payload: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:

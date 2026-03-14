@@ -35,6 +35,7 @@ tests/
    - `submit_root`（网页提交时在远端创建任务目录的根路径）
    - `ssh_alias`
    - `submit_command` (`qsub` 或 `sbatch`)
+   - `task_profiles`（可选；按任务类型定义 `any` / `cpu_fullnode_flexible` / `gpu_fullnode` / `hybrid_fullnode`）
 3. 确保这些 alias 能通过 `ssh -G <alias>` 解析出正确的 `hostname/user/port`。
 4. 运行巡检：
 
@@ -76,7 +77,8 @@ python3 scripts/hpcctl dashboard --open
 网页看板现在还支持第一版“点击提交”：
 
 - 在页面里选择本地任务目录
-- 自动带出推荐队列，但允许你手动改
+- 选择任务画像（task profile）
+- 自动带出该任务画像当前推荐的队列，但允许你手动改
 - 上传到 target 对应的 `submit_root`
 - 在远端创建时间戳任务目录
 - 直接调用 `qsub` / `sbatch`
@@ -122,6 +124,10 @@ python3 scripts/hpcctl sync gengzi ./calc/ ~/calc/
 - PBS target 的目录根部必须有 `job.pbs`
 - Slurm target 的目录根部必须有 `job.slurm`
 - 其他输入文件按目录原样上传
+- 页面里可以为这次提交选择任务画像：
+  - `default`: 沿用通用推荐
+  - `cp2k` / `vasp` / `lammps`: 当前配置默认按 CPU 整节点任务处理
+  - `gpumd` / `deepmd`: 当前配置默认按 GPU 整节点任务处理
 - 上传时默认排除：
   - `*.out`
   - `*.err`
@@ -145,20 +151,22 @@ python3 scripts/hpcctl sync gengzi ./calc/ ~/calc/
 
 - `zstu_grjin / CP2K`
   - 环境：`/public/home/grjin/cwh/cp2k-2026.1/...`
-  - 默认 `ppn=64`
+  - 无快照时兜底 `ppn=64`
 - `zstu_zqjiang / CP2K`
   - 环境：`/public/home/zqjiang/cwh/cp2k-2026.1/...`
-  - 默认 `ppn=64`
+  - 无快照时兜底 `ppn=64`
 - `zstu_grjin / VASP`
   - 环境：`$HOME/intel/oneapi/setvars.sh` + `module load mathlib/hdf5/intel/1.12.0`
   - 可执行文件：`$HOME/cwh/vasp.6.5.1/vasp.6.5.1/bin/vasp_std`
-  - 默认 `ppn=32`
+  - 无快照时兜底 `ppn=32`
 
 模板推荐逻辑：
 
-- `CP2K` 优先使用当前推荐的 `gpu` 队列；没有时退回 `any`
-- `VASP` 优先使用当前推荐的 `cpu` 队列；没有时退回 `any`
-- `ppn` 默认取模板值
+- 模板不再硬编码 `cpu/gpu` 队列偏好，而是绑定任务画像：
+  - 当前 `CP2K`、`VASP` 都按 `cpu_fullnode_flexible` 处理
+- `recommended_queue` 优先取该任务画像的“现在可投”推荐；没有时再回落
+- `ppn` 优先取当前推荐队列里“最大规格节点”的全部核心数，实现默认整节点提交
+- 如果当前拿不到调度快照，`ppn` 才回落到模板内置兜底值
 - `walltime` 优先取当前队列的默认 / 推荐 walltime；没有时留空
 
 输入目录要求：
@@ -179,11 +187,18 @@ python3 scripts/hpcctl sync gengzi ./calc/ ~/calc/
 - `cpu+gpu` 节点列表
 - `idle` / `mixed` 节点列表
 - `any` / `cpu` / `gpu` / `hybrid` 四类任务的推荐排队队列
+- `config/net/targets.yaml` 里配置的任务画像推荐结果
+- 每个任务画像当前默认整节点 `ppn`
 
 推荐逻辑是：
 
-- 如果匹配资源类型的队列里还有空闲节点，优先推荐空闲节点更多的队列
-- 如果匹配队列都满了，优先推荐待排队任务更少、节点容量更大的队列
+- 原始资源推荐仍保留 `any` / `cpu` / `gpu` / `hybrid` 四类视角
+- 任务画像推荐是新增的一层：
+  - `cpu_fullnode_flexible`：当前有整节点可用时，CPU-only 队列和 GPU 队列同等参与排序
+  - `cpu_fullnode_flexible`：只有所有候选都需要排队时，GPU 队列才作为 CPU 任务兜底
+  - `gpu_fullnode` / `hybrid_fullnode`：按对应资源类型筛队列，再按整节点可用性排序
+- 整节点统计只看该队列里“最大规格节点”，避免把小节点误算成可直接提交
+- 默认整节点 `ppn` 取推荐队列 `max_node_cpus`
 
 ## `hpcctl dashboard` 会输出什么
 
@@ -193,10 +208,14 @@ python3 scripts/hpcctl sync gengzi ./calc/ ~/calc/
 - `Node Views`: CPU / CPU-only / GPU / CPU+GPU / idle / mixed / busy 节点列表
 - `Queue Decisions`: 现在该投哪里、满了该排哪里
 - `Submission Prep`: target、scheduler、submit_command、推荐队列
-- `网页提交`: 选择本地目录、覆盖 job name / queue、直接提交
+- `网页提交`: 选择本地目录、任务画像、覆盖 job name / queue、直接提交
+- `模板生成提交`: 软件模板绑定任务画像，自动带出推荐队列和默认整节点 `ppn`
 - `Queue Details`: 每个队列包含哪些节点、运行和排队任务数、节点忙闲情况
 
-这部分主要是为后续自动提交作业做准备，所以页面展示和 API 载荷都会保留“推荐队列”和“满载回退队列”。
+这部分主要是为后续自动提交作业做准备，所以页面展示和 API 载荷现在同时保留：
+
+- 原始资源推荐（`recommended_now` / `fallback_when_full`）
+- 任务画像推荐（`task_profiles[*].recommended_now` / `task_profiles[*].fallback_when_full`）
 
 ## 当前设计边界
 

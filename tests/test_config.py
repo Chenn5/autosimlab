@@ -40,6 +40,10 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
                         "submit_root": "~/netbroker-runs/clusterA",
                         "ssh_alias": "zstu",
                         "submit_command": "qsub",
+                        "task_profiles": {
+                            "cp2k": "cpu_fullnode_flexible",
+                            "gpumd": "gpu_fullnode",
+                        },
                     }
                 }
             }
@@ -54,3 +58,6 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
     assert clash.managed_config_path == home / "managed.yaml"
     assert target.scheduler == "pbs"
     assert target.submit_root == "~/netbroker-runs/clusterA"
+    assert target.task_profiles["default"] == "any"
+    assert target.task_profiles["cp2k"] == "cpu_fullnode_flexible"
+    assert target.task_profiles["gpumd"] == "gpu_fullnode"

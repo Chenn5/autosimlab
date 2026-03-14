@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .models import Target
-from .scheduler import SchedulerSnapshot
+from .scheduler import SchedulerSnapshot, task_profile_recommendation
 
 
 @dataclass(frozen=True)
@@ -13,7 +13,7 @@ class TemplateSpec:
     software: str
     scheduler: str
     default_ppn: int
-    queue_preference: str
+    task_profile: str
     required_files: tuple[str, ...]
     input_extensions: tuple[str, ...]
     executable_label: str
@@ -27,7 +27,7 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             software="cp2k",
             scheduler="pbs",
             default_ppn=64,
-            queue_preference="gpu",
+            task_profile="cp2k",
             required_files=(),
             input_extensions=(".inp",),
             executable_label="cp2k.psmp",
@@ -37,7 +37,7 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             software="vasp",
             scheduler="pbs",
             default_ppn=32,
-            queue_preference="cpu",
+            task_profile="vasp",
             required_files=("INCAR", "KPOINTS", "POSCAR", "POTCAR"),
             input_extensions=(),
             executable_label="vasp_std",
@@ -49,7 +49,7 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             software="cp2k",
             scheduler="pbs",
             default_ppn=64,
-            queue_preference="gpu",
+            task_profile="cp2k",
             required_files=(),
             input_extensions=(".inp",),
             executable_label="cp2k.psmp",
@@ -68,20 +68,26 @@ def template_defaults(
     snapshot: SchedulerSnapshot | None,
 ) -> list[dict[str, Any]]:
     specs = TEMPLATE_SPECS.get(target.name, {})
-    return [
-        {
-            "software": software,
-            "scheduler": spec.scheduler,
-            "default_ppn": spec.default_ppn,
-            "recommended_queue": _recommended_queue(target, snapshot, spec),
-            "recommended_walltime": _recommended_walltime(snapshot, _recommended_queue(target, snapshot, spec), spec),
-            "required_files": list(spec.required_files),
-            "input_extensions": list(spec.input_extensions),
-            "executable_label": spec.executable_label,
-            "notes": spec.notes,
-        }
-        for software, spec in sorted(specs.items())
-    ]
+    defaults: list[dict[str, Any]] = []
+    for software, spec in sorted(specs.items()):
+        recommendation = _task_profile_recommendation(target, snapshot, spec)
+        recommended_queue = recommendation.recommended_now.queue if recommendation else None
+        defaults.append(
+            {
+                "software": software,
+                "scheduler": spec.scheduler,
+                "task_profile": spec.task_profile,
+                "default_ppn": spec.default_ppn,
+                "recommended_ppn": recommendation.recommended_ppn if recommendation else None,
+                "recommended_queue": recommended_queue,
+                "recommended_walltime": _recommended_walltime(snapshot, recommended_queue, spec),
+                "required_files": list(spec.required_files),
+                "input_extensions": list(spec.input_extensions),
+                "executable_label": spec.executable_label,
+                "notes": spec.notes,
+            }
+        )
+    return defaults
 
 
 def render_generated_script(
@@ -135,17 +141,10 @@ def validate_generated_inputs(
             raise RuntimeError(f"Selected CP2K input file does not exist: {input_file}")
 
 
-def _recommended_queue(target: Target, snapshot: SchedulerSnapshot | None, spec: TemplateSpec) -> str | None:
+def _task_profile_recommendation(target: Target, snapshot: SchedulerSnapshot | None, spec: TemplateSpec):
     if snapshot is None:
         return None
-    preferred_resource = "gpu" if spec.queue_preference == "gpu" else "cpu"
-    for item in snapshot.recommendations:
-        if item.resource == preferred_resource and item.queue:
-            return item.queue
-    for item in snapshot.recommendations:
-        if item.resource == "any" and item.queue:
-            return item.queue
-    return None
+    return task_profile_recommendation(snapshot.queues, target.resolved_task_profiles(), spec.task_profile)
 
 
 def _recommended_walltime(snapshot: SchedulerSnapshot | None, queue_name: str | None, spec: TemplateSpec) -> str | None:

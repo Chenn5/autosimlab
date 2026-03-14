@@ -8,7 +8,7 @@ from pathlib import Path
 from .config import load_config
 from .dashboard import run_dashboard_server
 from .orchestrator import NetBroker
-from .scheduler import QueueInfo, SchedulerSnapshot
+from .scheduler import QueueInfo, SchedulerSnapshot, build_task_profile_recommendations
 from .system import dumps_pretty
 
 
@@ -139,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         if json_output:
             print(dumps_pretty({"ensure": ensure, "resources": snapshot}))
         else:
-            _print_resources(snapshot)
+            _print_resources(snapshot, broker.config.target(args.target).resolved_task_profiles())
         return 0
     else:
         parser.error(f"Unknown command: {args.command}")
@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     return completed.returncode
 
 
-def _print_resources(snapshot: SchedulerSnapshot) -> None:
+def _print_resources(snapshot: SchedulerSnapshot, task_profiles: dict[str, str] | None = None) -> None:
     queue_names = [queue.name for queue in snapshot.queues]
     all_nodes = [node.name for node in snapshot.nodes]
     cpu_nodes = [node.name for node in snapshot.nodes if node.cpus_total > 0]
@@ -216,6 +216,18 @@ def _print_resources(snapshot: SchedulerSnapshot) -> None:
     for recommendation in snapshot.fallbacks:
         choice = recommendation.queue or "-"
         print(f"  {recommendation.resource:6} -> {choice} ({recommendation.reason})")
+
+    if task_profiles:
+        print()
+        print("Configured Task Profiles")
+        for item in build_task_profile_recommendations(snapshot.queues, task_profiles):
+            now_choice = item.recommended_now.queue or "-"
+            fallback_choice = item.fallback_when_full.queue or "-"
+            ppn = item.recommended_ppn or "-"
+            print(
+                f"  {item.name:12} [{item.policy}] now={now_choice} "
+                f"fallback={fallback_choice} ppn={ppn}"
+            )
 
 
 def _print_node_group(label: str, names: list[str]) -> None:

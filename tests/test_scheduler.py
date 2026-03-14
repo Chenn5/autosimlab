@@ -7,7 +7,13 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.scheduler import build_remote_probe_command, infer_scheduler, parse_snapshot
+from netbroker.scheduler import (
+    QueueInfo,
+    build_remote_probe_command,
+    build_task_profile_recommendations,
+    infer_scheduler,
+    parse_snapshot,
+)
 
 
 def test_infer_scheduler_prefers_explicit_value() -> None:
@@ -118,6 +124,11 @@ def test_parse_pbs_text_snapshot_groups_hosts_and_partial_usage() -> None:
     assert queues["gpu"].gpu_nodes == 2
     assert queues["gpu"].idle_nodes == 1
     assert queues["gpu"].mixed_nodes == 1
+    assert queues["gpu"].max_node_cpus == 64
+    assert queues["gpu"].max_node_gpus == 1
+    assert queues["gpu"].fullnode_total_nodes == 2
+    assert queues["gpu"].fullnode_idle_nodes == 1
+    assert queues["gpu"].fullnode_mixed_nodes == 1
     assert nodes["node13"].mixed is True
     assert nodes["node210"].idle is True
     recommendations = {item.resource: item.queue for item in snapshot.recommendations}
@@ -153,7 +164,118 @@ def test_parse_slurm_snapshot_groups_nodes_and_jobs() -> None:
     assert queues["gpu"].gpu_nodes == 2
     assert queues["gpu"].idle_nodes == 1
     assert queues["gpu"].mixed_nodes == 1
+    assert queues["gpu"].max_node_cpus == 128
+    assert queues["gpu"].max_node_gpus == 4
+    assert queues["gpu"].fullnode_total_nodes == 2
+    assert queues["gpu"].fullnode_idle_nodes == 1
+    assert queues["gpu"].fullnode_mixed_nodes == 1
     idle_nodes = [node.name for node in snapshot.nodes if node.idle]
     assert idle_nodes == ["cpu01", "gpu02"]
     recommendations = {item.resource: item.queue for item in snapshot.recommendations}
     assert recommendations["gpu"] == "gpu"
+
+
+def test_cpu_fullnode_profile_ignores_smaller_idle_nodes_when_max_nodes_are_busy() -> None:
+    queues = [
+        QueueInfo(
+            name="cpuq",
+            state="up",
+            queued_jobs=1,
+            cpu_nodes=2,
+            cpu_only_nodes=2,
+            max_node_cpus=128,
+            fullnode_total_nodes=1,
+            supports_cpu=True,
+        ),
+        QueueInfo(
+            name="gpuq",
+            state="up",
+            queued_jobs=2,
+            cpu_nodes=2,
+            gpu_nodes=2,
+            hybrid_nodes=2,
+            max_node_cpus=64,
+            max_node_gpus=4,
+            fullnode_total_nodes=2,
+            fullnode_idle_nodes=1,
+            supports_cpu=True,
+            supports_gpu=True,
+            supports_hybrid=True,
+        ),
+    ]
+
+    items = build_task_profile_recommendations(
+        queues,
+        {"default": "any", "cp2k": "cpu_fullnode_flexible"},
+    )
+    recommendation = next(item for item in items if item.name == "cp2k")
+    assert recommendation.recommended_now.queue == "gpuq"
+    assert recommendation.recommended_ppn == 64
+
+
+def test_cpu_fullnode_profile_uses_gpu_queue_only_as_fallback_when_all_are_full() -> None:
+    queues = [
+        QueueInfo(
+            name="cpuq",
+            state="up",
+            queued_jobs=3,
+            running_jobs=8,
+            cpu_nodes=4,
+            cpu_only_nodes=4,
+            max_node_cpus=64,
+            fullnode_total_nodes=4,
+            supports_cpu=True,
+        ),
+        QueueInfo(
+            name="gpuq",
+            state="up",
+            queued_jobs=1,
+            running_jobs=2,
+            cpu_nodes=2,
+            gpu_nodes=2,
+            hybrid_nodes=2,
+            max_node_cpus=64,
+            max_node_gpus=4,
+            fullnode_total_nodes=2,
+            supports_cpu=True,
+            supports_gpu=True,
+            supports_hybrid=True,
+        ),
+    ]
+
+    items = build_task_profile_recommendations(
+        queues,
+        {"default": "any", "cp2k": "cpu_fullnode_flexible"},
+    )
+    recommendation = next(item for item in items if item.name == "cp2k")
+    assert recommendation.recommended_now.queue == "cpuq"
+    assert recommendation.fallback_when_full.queue == "cpuq"
+
+
+def test_default_any_profile_prefers_shortest_pending_backlog_when_all_queues_are_full() -> None:
+    queues = [
+        QueueInfo(
+            name="slowq",
+            state="up",
+            queued_jobs=6,
+            running_jobs=10,
+            total_nodes=8,
+            supports_cpu=True,
+        ),
+        QueueInfo(
+            name="fastq",
+            state="up",
+            queued_jobs=2,
+            running_jobs=3,
+            total_nodes=4,
+            supports_cpu=True,
+        ),
+    ]
+
+    items = build_task_profile_recommendations(
+        queues,
+        {"default": "any"},
+    )
+    recommendation = next(item for item in items if item.name == "default")
+    assert recommendation.recommended_now.queue == "fastq"
+    assert recommendation.fallback_when_full.queue == "fastq"

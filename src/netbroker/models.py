@@ -4,6 +4,26 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+TASK_PROFILE_POLICIES = frozenset({"any", "cpu_fullnode_flexible", "gpu_fullnode", "hybrid_fullnode"})
+
+
+def normalize_task_profiles(value: dict[str, Any] | None) -> dict[str, str]:
+    normalized: dict[str, str] = {}
+    for raw_name, raw_policy in (value or {}).items():
+        name = str(raw_name).strip()
+        policy = str(raw_policy).strip()
+        if not name:
+            continue
+        if not policy:
+            raise ValueError(f"Task profile {name!r} is missing a policy")
+        if policy not in TASK_PROFILE_POLICIES:
+            choices = ", ".join(sorted(TASK_PROFILE_POLICIES))
+            raise ValueError(f"Unsupported task profile policy {policy!r} for {name!r}; expected one of {choices}")
+        normalized[name] = policy
+    if "default" not in normalized:
+        normalized["default"] = "any"
+    return normalized
+
 
 @dataclass
 class Probe:
@@ -78,6 +98,7 @@ class Target:
     sync_command: str | None = None
     test_host: str | None = None
     test_port: int | None = None
+    task_profiles: dict[str, str] = field(default_factory=dict)
 
     def all_rule_identities(self) -> list[str]:
         values = [
@@ -88,6 +109,9 @@ class Target:
             self.test_host or "",
         ]
         return [value for value in values if value]
+
+    def resolved_task_profiles(self) -> dict[str, str]:
+        return normalize_task_profiles(self.task_profiles)
 
 
 @dataclass
