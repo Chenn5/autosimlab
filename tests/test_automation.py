@@ -334,3 +334,29 @@ def test_worker_once_monitors_running_run_without_postprocessing(tmp_path: Path,
     assert refreshed.status == "running"
     assert result["monitored"] == [run.run_id]
     assert result["downloaded"] == []
+
+
+def test_worker_once_does_not_auto_generate_report_for_completed_run(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "F"
+    service.poll_runs(run.run_id)
+
+    result = service.worker_once()
+    refreshed = repo.get_run(run.run_id)
+    assert refreshed.status == "postprocessing"
+    assert result["downloaded"] == []
+    assert result["analyzed"] == []
+    assert result["reported"] == []

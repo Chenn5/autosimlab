@@ -1578,16 +1578,9 @@ class AutomationService:
                     continue
             polled = [run.run_id for run in self.poll_runs()]
             monitored = [run.run_id for run in self.monitor_live_runs()]
-            downloaded = [run.run_id for run in self.download_runs()]
-            analyzed = [run.run_id for run in self.analyze_runs()]
+            downloaded: list[str] = []
+            analyzed: list[str] = []
             reported: list[str] = []
-            for run in self.repo.list_runs(statuses=["postprocessing"]):
-                if not run.analysis:
-                    continue
-                try:
-                    reported.extend(item.run_id for item in self.draft_reports(run.run_id))
-                except Exception:
-                    continue
             self.repo.heartbeat_worker_lease(lease_name=lease_name, owner_id=self._worker_owner)
             return {
                 "submitted": submitted,

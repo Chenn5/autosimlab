@@ -722,6 +722,46 @@ DASHBOARD_HTML = """<!doctype html>
       if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
       return fallback ? String(fallback) : "";
     };
+    const displayRunStatus = (status) => {
+      if (["running", "postprocessing", "awaiting_report_approval"].includes(status)) return "running";
+      return status;
+    };
+    const runPriority = (status) => {
+      if (status === "running") return 0;
+      if (status === "postprocessing") return 1;
+      if (status === "awaiting_report_approval") return 2;
+      if (status === "queued") return 3;
+      if (status === "submitting") return 4;
+      if (status === "awaiting_submit_approval") return 5;
+      if (status === "awaiting_retry_approval") return 6;
+      if (status === "stalled") return 7;
+      if (status === "submit_failed") return 8;
+      if (status === "download_failed") return 9;
+      if (status === "analysis_failed") return 10;
+      if (status === "completed") return 11;
+      if (status === "cancelled") return 12;
+      return 99;
+    };
+    const taskGroupKey = (run) => `${run.target}::${run.software}::${run.job_name || ""}::${run.input_dir || ""}`;
+    function groupedRuns(runs) {
+      const groups = new Map();
+      for (const run of runs || []) {
+        const key = taskGroupKey(run);
+        const current = groups.get(key);
+        if (!current) {
+          groups.set(key, {key, selected: run, runs: [run]});
+          continue;
+        }
+        current.runs.push(run);
+        const better =
+          runPriority(run.status) < runPriority(current.selected.status) ||
+          (runPriority(run.status) === runPriority(current.selected.status) && String(run.created_at || "") > String(current.selected.created_at || ""));
+        if (better) current.selected = run;
+      }
+      return Array.from(groups.values())
+        .map(group => ({...group.selected, task_attempts: group.runs.length, task_runs: group.runs}))
+        .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+    }
     function renderTrendChart(points, {title, color, unit}) {
       if (!points || points.length < 2) {
         return `<div class="muted">No ${escapeHtml(title)} data yet.</div>`;
@@ -883,7 +923,8 @@ DASHBOARD_HTML = """<!doctype html>
       try {
         const res = await fetch("/api/runs");
         const payload = await res.json();
-        state.runs = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
+        const filtered = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
+        state.runs = groupedRuns(filtered);
         if (!state.selectedRunId || !state.runs.some(run => run.run_id === state.selectedRunId)) {
           state.selectedRunId = null;
         }
@@ -909,9 +950,10 @@ DASHBOARD_HTML = """<!doctype html>
       }
       const html = state.runs.map(run => {
         const active = run.run_id === state.selectedRunId ? " active" : "";
+        const attemptsLabel = run.task_attempts > 1 ? ` • ${run.task_attempts} attempts` : "";
         return `<button class="target-card${active}" onclick="selectRun('${escapeHtml(run.run_id)}')" style="width:100%; margin-bottom:10px; text-align:left">
           <div class="target-name">${escapeHtml(run.job_name || run.run_id)}</div>
-          <div class="target-meta">${escapeHtml(run.software.toUpperCase())} • ${escapeHtml(run.status)} • ${escapeHtml(run.queue || "-")}</div>
+          <div class="target-meta">${escapeHtml(run.software.toUpperCase())} • ${escapeHtml(displayRunStatus(run.status))} • ${escapeHtml(run.queue || "-")}${escapeHtml(attemptsLabel)}</div>
         </button>`;
       }).join("");
       updateElementHTML(els.runList, html);
@@ -930,6 +972,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderRunDetail(detail) {
       const run = detail.run;
+      const shownStatus = displayRunStatus(run.status);
       const live = detail.live_monitor || {};
       const stepMetrics = detail.step_metrics || [];
       const curves = detail.live_curves || {};
@@ -942,7 +985,6 @@ DASHBOARD_HTML = """<!doctype html>
       const actionButtons = [];
       if (pending?.action === "submit") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','submit')">批准提交</button>`);
       if (pending?.action === "retry") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','retry')">批准重试</button>`);
-      if (pending?.action === "finalize-report") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','finalize-report')">批准报告定稿</button>`);
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" onclick="cancelRun('${escapeHtml(run.run_id)}')">取消任务</button>`);
       const artifactLinks = artifacts.map(item => `<a href="${escapeHtml(item.url)}" target="_blank">${escapeHtml(item.label)}</a>`).join("<br>") || "-";
       const figureHtml = figures.map(item => `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.label)}" style="max-width:100%; border-radius:14px; border:1px solid rgba(255,255,255,0.08); margin-top:10px;">`).join("");
@@ -987,7 +1029,7 @@ DASHBOARD_HTML = """<!doctype html>
       ` : `<div class="muted">No ionic steps recorded yet.</div>`;
       const html = `
         <div class="form-group"><span class="form-label">Run ID</span><div>${escapeHtml(run.run_id)}</div></div>
-        <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(run.status)}</div></div>
+        <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(shownStatus)}</div></div>
         <div class="form-group"><span class="form-label">Job</span><div>${escapeHtml(run.job_id || "-")}</div></div>
         <div class="form-group"><span class="form-label">Queue / PPN</span><div>${escapeHtml(run.queue || "-")} / ${escapeHtml(String(run.ppn || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Approvals</span><div>${pending ? escapeHtml(`Pending ${pending.action}`) : "None pending"}</div></div>
