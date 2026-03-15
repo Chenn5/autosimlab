@@ -7,8 +7,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from netbroker.automation import RunRecord
-from netbroker.hpcctl import build_parser, main
-from netbroker.models import AppConfig
+from netbroker.hpcctl import _default_worker_interval, build_parser, main
+from netbroker.models import AppConfig, MonitoringProfile
 
 
 def _run_record(run_id: str = "run-1") -> RunRecord:
@@ -53,6 +53,42 @@ class DummyAutomation:
     def worker_once(self):
         return {"submitted": ["run-1"], "polled": [], "monitored": [], "downloaded": [], "analyzed": [], "reported": []}
 
+    def get_run_detail(self, run_id: str):
+        return {
+            "run": {
+                "run_id": run_id,
+                "status": "running",
+                "software": "cp2k",
+                "target": "zstu_grjin",
+                "queue": "sugon",
+                "ppn": 64,
+                "job_id": "123",
+                "remote_dir": "/remote/run-1",
+            },
+            "approvals": [],
+            "events": [{"created_at": "2026-03-14T00:00:00+00:00", "event_type": "run.monitor_warning", "message": "inspect_or_stop"}],
+            "step_metrics": [{"step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
+            "live_monitor": {
+                "scheduler_state": "running",
+                "health_state": "warning",
+                "health_message": "inspect or stop · Temperature drift detected.",
+                "recommendation": "inspect_or_stop",
+                "reasons": ["Temperature drift detected."],
+                "ensemble": "nvt",
+                "current_step": 3,
+                "target_steps": 10,
+                "progress_percent": 30.0,
+                "last_step_duration_seconds": 60.0,
+                "average_step_duration_seconds": 55.0,
+                "last_progress_at": "2026-03-14T00:00:00+00:00",
+                "estimated_remaining_seconds": 385.0,
+                "temperature_current_k": 355.0,
+                "temperature_target_k": 300.0,
+                "estimated_total_runtime_seconds": 550.0,
+                "estimated_core_hours": 9.8,
+            },
+        }
+
 
 def test_parser_accepts_run_create_command() -> None:
     parser = build_parser()
@@ -93,3 +129,28 @@ def test_main_worker_once_prints_summary(monkeypatch, capsys) -> None:
     captured = capsys.readouterr().out
     assert "Worker completed one automation pass." in captured
     assert "submitted" in captured
+
+
+def test_main_run_show_prints_decision_summary(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("netbroker.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
+    monkeypatch.setattr("netbroker.hpcctl.NetBroker", DummyBroker)
+    monkeypatch.setattr("netbroker.hpcctl.AutomationService", DummyAutomation)
+
+    assert main(["run", "show", "run-1"]) == 0
+    captured = capsys.readouterr().out
+    assert "Decision Summary" in captured
+    assert "recommendation: inspect_or_stop" in captured
+    assert "temperature_current_k: 355.0" in captured
+    assert "Temperature drift detected." in captured
+
+
+def test_default_worker_interval_reads_monitoring_config() -> None:
+    config = AppConfig(
+        profiles={},
+        targets={},
+        monitoring_profiles={
+            "cp2k_aimd_default": MonitoringProfile(name="cp2k_aimd_default", polling={"interval_seconds": 45})
+        },
+    )
+
+    assert _default_worker_interval(config) == 45.0

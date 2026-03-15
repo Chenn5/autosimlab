@@ -785,6 +785,7 @@ class CP2KWorkflowAdapter:
         validate_generated_inputs(spec.target, software=self.name, local_dir=inputs_dir, input_file=copied_input)
         input_text = (inputs_dir / copied_input).read_text(encoding="utf-8", errors="replace")
         aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
+        monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
         manifest = {
             "input_source": str(input_dir),
             "inputs": sorted(_relative_files(inputs_dir)),
@@ -823,6 +824,9 @@ class CP2KWorkflowAdapter:
                 target_steps=aimd_metadata["target_steps"],
                 health_state="queued",
                 health_message="Waiting for submission approval.",
+                monitor_profile=monitor_profile,
+                ensemble=str(aimd_metadata.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(aimd_metadata.get("temperature_target_k")),
             ),
             created_at=created_at,
             updated_at=created_at,
@@ -853,14 +857,20 @@ class CP2KWorkflowAdapter:
     def monitor_live_progress(self, run: RunRecord, repo: RunRepository, broker: NetBroker) -> RunRecord:
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = run.status
+        live["monitor_profile"] = live.get("monitor_profile") or ("cp2k_aimd_default" if live.get("is_aimd") else None)
         if run.input_file:
             input_path = Path(run.inputs_dir) / run.input_file
             if input_path.exists():
                 metadata = _parse_cp2k_aimd_metadata(input_path.read_text(encoding="utf-8", errors="replace"))
                 if metadata["is_aimd"]:
                     live["is_aimd"] = True
-                    if live.get("target_steps") is None:
+                    live["monitor_profile"] = "cp2k_aimd_default"
+                    if live.get("target_steps") is None and metadata.get("target_steps") is not None:
                         live["target_steps"] = metadata["target_steps"]
+                    if metadata.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
+                        live["temperature_target_k"] = metadata["temperature_target_k"]
+                    if metadata.get("ensemble") and metadata["ensemble"] != "unknown":
+                        live["ensemble"] = metadata["ensemble"]
         if not live.get("is_aimd"):
             live["health_message"] = "No live progress yet."
             run.live_monitor = live
@@ -891,10 +901,18 @@ class CP2KWorkflowAdapter:
                     live,
                     health_state="warning",
                     health_message=f"Could not refresh live outputs: {detail}",
+                    recommendation="inspect_or_stop",
+                    reasons=[f"Could not refresh live outputs: {detail}"],
                     remote_files=remote_files,
                 )
 
-        snapshot = _parse_cp2k_live_snapshot(Path(run.raw_results_dir))
+        rules = _resolve_cp2k_aimd_monitoring_rules(broker.config, str(live.get("monitor_profile") or "cp2k_aimd_default"))
+        snapshot = _parse_cp2k_live_snapshot(
+            Path(run.raw_results_dir),
+            scf_warn_window_steps=_safe_int(rules["physics"].get("scf_warn_count_window")),
+            scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
+            fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
+        )
         now = _utcnow()
         step_advanced = False
         previous_step = int(live.get("current_step") or 0)
@@ -948,39 +966,50 @@ class CP2KWorkflowAdapter:
         live["energy_file_path"] = snapshot["energy_file_path"]
         live["main_output_path"] = snapshot["main_output_path"]
         live["stdout_path"] = snapshot["stdout_path"]
+        live["temperature_current_k"] = snapshot["temperature_current_k"]
+        live["energy_current_au"] = snapshot["energy_current_au"]
+        live["total_energy_drift_recent"] = snapshot["total_energy_drift_recent"]
+        live["scf_warning_count_recent"] = snapshot["scf_warning_count_recent"]
         if latest_metric and live.get("last_step_duration_seconds") is None:
             live["last_step_duration_seconds"] = latest_metric.duration_seconds
-        observed_step = _safe_int(live.get("current_step"))
-
-        warnings = snapshot["warnings"]
-        if warnings:
-            health_state = "warning"
-            health_message = warnings[0]
-        elif observed_step > 0:
-            if _live_monitor_is_stalled(live, now):
-                health_state = "stalled"
-                health_message = "No new ionic step has been observed for longer than the monitoring threshold."
-            else:
-                health_state = "healthy"
-                health_message = f"Observed ionic step {observed_step}."
-        else:
-            health_state = "no_output_yet"
-            health_message = "Scheduler is running but no parseable AIMD progress has been observed yet."
-
         previous_health = str(live.get("health_state") or "")
         previous_message = str(live.get("health_message") or "")
-        live["health_state"] = health_state
-        live["health_message"] = health_message
+        previous_recommendation = str(live.get("recommendation") or "")
+        previous_reasons = list(live.get("reasons") or [])
+
+        snapshot["scheduler_state"] = run.status
+        snapshot["ppn"] = int(run.ppn or 0)
+        decision = evaluate_cp2k_aimd_health(live, metrics[-20:], snapshot, rules, now_iso=now)
+        live["health_state"] = decision["health_state"]
+        live["recommendation"] = decision["recommendation"]
+        live["reasons"] = decision["reasons"]
+        live["health_message"] = decision["health_message"]
+        live["estimated_remaining_seconds"] = decision["estimated_remaining_seconds"]
+        live["estimated_total_runtime_seconds"] = decision["estimated_total_runtime_seconds"]
+        live["estimated_core_hours"] = decision["estimated_core_hours"]
+        live["temperature_current_k"] = decision["temperature_current_k"]
+        live["energy_current_au"] = decision["energy_current_au"]
+        live["total_energy_drift_recent"] = decision["total_energy_drift_recent"]
+        live["scf_warning_count_recent"] = decision["scf_warning_count_recent"]
         run.live_monitor = live
         run.updated_at = now
         repo.update_run(run)
-        if health_state in {"warning", "stalled"} and (health_state != previous_health or health_message != previous_message):
+        if live["health_state"] in {"warning", "stalled", "failed"} and (
+            live["health_state"] != previous_health
+            or live["health_message"] != previous_message
+            or str(live.get("recommendation") or "") != previous_recommendation
+            or list(live.get("reasons") or []) != previous_reasons
+        ):
             repo.add_event(
                 run.run_id,
                 event_type="run.monitor_warning",
                 status=run.status,
-                message=health_message,
-                payload={"health_state": health_state},
+                message=live["health_message"],
+                payload={
+                    "health_state": live["health_state"],
+                    "recommendation": live.get("recommendation"),
+                    "reasons": live.get("reasons") or [],
+                },
             )
         elif step_advanced:
             # progress event already emitted above
@@ -995,23 +1024,38 @@ class CP2KWorkflowAdapter:
         *,
         health_state: str,
         health_message: str,
+        recommendation: str | None = None,
+        reasons: list[str] | None = None,
         remote_files: dict[str, dict[str, Any]],
     ) -> RunRecord:
         previous_health = str(live.get("health_state") or "")
         previous_message = str(live.get("health_message") or "")
+        previous_recommendation = str(live.get("recommendation") or "")
+        previous_reasons = list(live.get("reasons") or [])
         live["remote_files"] = remote_files
         live["health_state"] = health_state
         live["health_message"] = health_message
+        live["recommendation"] = recommendation or ("inspect_or_stop" if health_state in {"warning", "stalled"} else "continue")
+        live["reasons"] = reasons or [health_message]
         run.live_monitor = live
         run.updated_at = _utcnow()
         repo.update_run(run)
-        if health_state != previous_health or health_message != previous_message:
+        if (
+            health_state != previous_health
+            or health_message != previous_message
+            or str(live.get("recommendation") or "") != previous_recommendation
+            or list(live.get("reasons") or []) != previous_reasons
+        ):
             repo.add_event(
                 run.run_id,
                 event_type="run.monitor_warning",
                 status=run.status,
                 message=health_message,
-                payload={"health_state": health_state},
+                payload={
+                    "health_state": health_state,
+                    "recommendation": live.get("recommendation"),
+                    "reasons": live.get("reasons") or [],
+                },
             )
         return run
 
@@ -1349,14 +1393,21 @@ class AutomationService:
             if status.state == "queued":
                 next_status = "queued"
                 run.last_error = None
+                live["running_started_at"] = None
                 live["health_state"] = "queued"
                 live["health_message"] = "Job is queued in the scheduler."
+                live["recommendation"] = None
+                live["reasons"] = []
             elif status.state == "running":
                 next_status = "running"
                 run.last_error = None
+                # Track the scheduler start time so no-output grace can be evaluated reliably.
+                live["running_started_at"] = live.get("running_started_at") or _utcnow()
                 if live.get("health_state") in {"queued", "running", "", None}:
                     live["health_state"] = "running"
                     live["health_message"] = "Job is running; waiting for parseable AIMD progress."
+                    live["recommendation"] = None
+                    live["reasons"] = []
             elif status.state == "completed":
                 next_status = "postprocessing"
                 run.last_error = None
@@ -1364,8 +1415,10 @@ class AutomationService:
             elif status.state in {"failed", "unknown"}:
                 next_status = "stalled"
                 run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
-                live["health_state"] = "stalled"
-                live["health_message"] = run.last_error
+                live["health_state"] = "failed" if status.state == "failed" else "stalled"
+                live["recommendation"] = "stop_and_debug" if status.state == "failed" else "inspect_or_stop"
+                live["reasons"] = [run.last_error]
+                live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
             run.live_monitor = live
             if next_status != run.status:
                 run.status = next_status
@@ -1398,19 +1451,32 @@ class AutomationService:
                 live = _normalize_live_monitor(run.live_monitor)
                 previous_health = str(live.get("health_state") or "")
                 previous_message = str(live.get("health_message") or "")
+                previous_recommendation = str(live.get("recommendation") or "")
+                previous_reasons = list(live.get("reasons") or [])
                 live["scheduler_state"] = run.status
                 live["health_state"] = "warning"
-                live["health_message"] = f"Live monitor failed: {exc}"
+                live["recommendation"] = "inspect_or_stop"
+                live["reasons"] = [f"Live monitor failed: {exc}"]
+                live["health_message"] = _derive_health_message(live["recommendation"], live["reasons"])
                 run.live_monitor = live
                 run.updated_at = _utcnow()
                 self.repo.update_run(run)
-                if live["health_state"] != previous_health or live["health_message"] != previous_message:
+                if (
+                    live["health_state"] != previous_health
+                    or live["health_message"] != previous_message
+                    or str(live.get("recommendation") or "") != previous_recommendation
+                    or list(live.get("reasons") or []) != previous_reasons
+                ):
                     self.repo.add_event(
                         run.run_id,
                         event_type="run.monitor_warning",
                         status=run.status,
                         message=live["health_message"],
-                        payload={"health_state": "warning"},
+                        payload={
+                            "health_state": "warning",
+                            "recommendation": live.get("recommendation"),
+                            "reasons": live.get("reasons") or [],
+                        },
                     )
                 updated.append(run)
         return updated
@@ -1612,8 +1678,11 @@ class AutomationService:
         run.last_error = None
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = "queued"
+        live["running_started_at"] = None
         live["health_state"] = "queued"
         live["health_message"] = "Job is queued in the scheduler."
+        live["recommendation"] = None
+        live["reasons"] = []
         run.live_monitor = live
         self.repo.update_run(run)
         return run
@@ -1893,11 +1962,16 @@ def _initial_live_monitor(
     target_steps: int | None,
     health_state: str,
     health_message: str,
+    monitor_profile: str | None = None,
+    ensemble: str = "unknown",
+    temperature_target_k: float | None = None,
 ) -> dict[str, Any]:
     return {
         "scheduler_state": scheduler_state,
         "health_state": health_state,
         "health_message": health_message,
+        "recommendation": None,
+        "reasons": [],
         "progress_source": None,
         "target_steps": target_steps,
         "current_step": None,
@@ -1906,11 +1980,21 @@ def _initial_live_monitor(
         "average_step_duration_seconds": None,
         "last_progress_at": None,
         "last_output_update_at": None,
+        "running_started_at": None,
         "estimated_remaining_seconds": None,
+        "estimated_total_runtime_seconds": None,
+        "estimated_core_hours": None,
         "stdout_path": None,
         "main_output_path": None,
         "energy_file_path": None,
         "is_aimd": bool(is_aimd),
+        "ensemble": ensemble,
+        "temperature_target_k": temperature_target_k,
+        "temperature_current_k": None,
+        "energy_current_au": None,
+        "total_energy_drift_recent": None,
+        "scf_warning_count_recent": 0,
+        "monitor_profile": monitor_profile,
         "remote_files": {},
     }
 
@@ -1925,36 +2009,145 @@ def _normalize_live_monitor(payload: dict[str, Any] | None) -> dict[str, Any]:
     )
     for key, value in (payload or {}).items():
         base[key] = value
+    if not isinstance(base.get("reasons"), list):
+        base["reasons"] = []
     return base
 
 
 def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
-    in_motion = False
-    in_md = False
     target_steps: int | None = None
+    temperature_target_k: float | None = None
+    explicit_ensemble: str | None = None
+    thermostat_hint = False
+    barostat_hint = False
+    section_stack: list[str] = []
+    is_aimd = False
     for raw_line in text.splitlines():
         line = re.split(r"[!#]", raw_line, 1)[0].strip()
         if not line:
             continue
         upper = line.upper()
-        if upper.startswith("&MOTION"):
-            in_motion = True
+        if upper.startswith("&END"):
+            parts = upper.split()
+            end_section = parts[1] if len(parts) > 1 else ""
+            if section_stack:
+                if end_section and end_section in section_stack:
+                    while section_stack:
+                        item = section_stack.pop()
+                        if item == end_section:
+                            break
+                else:
+                    section_stack.pop()
             continue
-        if in_motion and upper.startswith("&END") and "MOTION" in upper:
-            in_md = False
-            in_motion = False
+        if upper.startswith("&"):
+            section = upper[1:].split()[0]
+            section_stack.append(section)
+            if section == "MD" and "MOTION" in section_stack:
+                is_aimd = True
+            if "MD" in section_stack:
+                if section in {"THERMOSTAT", "TEMP_CONTROL"}:
+                    thermostat_hint = True
+                if section in {"BAROSTAT", "BAROSTAT_THERMOSTAT", "FLEXIBLE_CELL", "CELL", "CELL_REF"}:
+                    barostat_hint = True
             continue
-        if in_motion and upper.startswith("&MD"):
-            in_md = True
+        in_md = "MOTION" in section_stack and "MD" in section_stack
+        if not in_md:
             continue
-        if in_md and upper.startswith("&END") and "MD" in upper:
-            in_md = False
-            continue
-        if in_motion and in_md and upper.startswith("STEPS"):
-            match = re.search(r"\bSTEPS\s+(\d+)", upper)
+        is_aimd = True
+        if upper.startswith("STEPS"):
+            match = re.search(r"\bSTEPS\s+([+-]?\d+)", upper)
             if match:
                 target_steps = int(match.group(1))
-    return {"is_aimd": in_motion or in_md or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)), "target_steps": target_steps}
+            continue
+        if upper.startswith("TEMPERATURE"):
+            match = re.search(r"\bTEMPERATURE\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
+            if match:
+                temperature_target_k = _safe_float(match.group(1).replace("D", "E"))
+            continue
+        if upper.startswith("ENSEMBLE"):
+            explicit_ensemble = upper.split(None, 1)[1] if " " in upper else ""
+        if "THERMOSTAT" in upper or upper.startswith("TEMP_CONTROL"):
+            thermostat_hint = True
+        if upper.startswith("PRESSURE") or "BAROSTAT" in upper or "FLEXIBLE_CELL" in upper:
+            barostat_hint = True
+
+    ensemble = "unknown"
+    explicit = explicit_ensemble or ""
+    if is_aimd:
+        if "NPT" in explicit or barostat_hint:
+            ensemble = "npt"
+        elif "NVT" in explicit or thermostat_hint:
+            ensemble = "nvt"
+        elif "NVE" in explicit or explicit == "" or not thermostat_hint:
+            ensemble = "nve"
+
+    return {
+        "is_aimd": is_aimd or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)),
+        "target_steps": target_steps,
+        "temperature_target_k": temperature_target_k,
+        "ensemble": ensemble,
+    }
+
+
+def _default_cp2k_aimd_monitoring_rules() -> dict[str, Any]:
+    return {
+        "polling": {
+            "interval_seconds": 60,
+            "no_output_grace_seconds": 600,
+            "stalled_min_seconds": 1800,
+            "stalled_vs_avg_step_multiplier": 10.0,
+        },
+        "progress": {
+            "step_slow_warn_ratio": 2.0,
+            "step_slow_severe_ratio": 4.0,
+        },
+        "physics": {
+            "temperature_target_from_input": True,
+            "temperature_warn_fraction": 0.1,
+            "temperature_warn_abs_floor_k": 25.0,
+            "temperature_severe_fraction": 0.2,
+            "temperature_severe_abs_floor_k": 50.0,
+            "scf_warn_count_window": 10,
+            "scf_warn_count_threshold": 2,
+            "scf_severe_count_window": 10,
+            "scf_severe_count_threshold": 5,
+            "use_total_energy_drift_for_alerts_when": "nve_only",
+            "total_energy_drift_warn_per_1000_steps": 0.01,
+            "total_energy_drift_severe_per_1000_steps": 0.05,
+        },
+        "cost": {
+            "eta_warn_hours": 24.0,
+            "eta_severe_hours": 72.0,
+            "total_walltime_warn_hours": 48.0,
+            "total_walltime_severe_hours": 120.0,
+            "core_hours_warn": 3000.0,
+            "core_hours_severe": 10000.0,
+        },
+        "fatal_patterns": [
+            "abort",
+            "error while loading shared libraries",
+            "mpi_abort",
+            "mpirun noticed that process rank",
+            "pbs: job killed",
+            "slurmstepd: error",
+        ],
+    }
+
+
+def _resolve_cp2k_aimd_monitoring_rules(config: Any, profile_name: str = "cp2k_aimd_default") -> dict[str, Any]:
+    rules = _default_cp2k_aimd_monitoring_rules()
+    profiles = getattr(config, "monitoring_profiles", {}) or {}
+    profile = profiles.get(profile_name)
+    if profile is None:
+        return rules
+    rules["polling"].update(getattr(profile, "polling", {}) or {})
+    rules["progress"].update(getattr(profile, "progress", {}) or {})
+    rules["physics"].update(getattr(profile, "physics", {}) or {})
+    rules["cost"].update(getattr(profile, "cost", {}) or {})
+    fatal_patterns = getattr(profile, "fatal_patterns", None)
+    if fatal_patterns:
+        rules["fatal_patterns"] = [str(item) for item in fatal_patterns]
+    return rules
 
 
 def _probe_remote_monitor_files(
@@ -2038,73 +2231,104 @@ def _remote_files_last_update(remote_files: dict[str, dict[str, Any]]) -> str | 
     return dt.datetime.fromtimestamp(last_epoch, tz=dt.timezone.utc).isoformat()
 
 
-def _parse_cp2k_live_snapshot(raw_dir: Path) -> dict[str, Any]:
+def _parse_cp2k_live_snapshot(
+    raw_dir: Path,
+    *,
+    scf_warn_window_steps: int,
+    scf_severe_window_steps: int,
+    fatal_patterns: list[str],
+) -> dict[str, Any]:
     ener_files = sorted(path for path in raw_dir.rglob("*.ener") if path.is_file() and path.stat().st_size > 0)
+    main_outputs = _cp2k_main_output_files(raw_dir)
+    stdout_files = _cp2k_stdout_files(raw_dir)
+    text_paths = list(dict.fromkeys([*main_outputs, *stdout_files]))
+    primary_output = main_outputs[0] if main_outputs else (stdout_files[0] if stdout_files else None)
+    current_step: int | None = None
+    progress_source: str | None = None
+    temperature_current_k: float | None = None
+    energy_current_au: float | None = None
+    total_energy_drift_recent: float | None = None
+    energy_path: str | None = None
+
     if ener_files:
-        step_index, step_energy, step_temperature = _parse_cp2k_ener_file(ener_files[0])
-        warnings = _collect_warning_messages([ener_files[0], *_candidate_output_files(raw_dir)])
-        return {
-            "progress_source": "ener",
-            "current_step": step_index,
-            "step_energy": step_energy,
-            "step_temperature": step_temperature,
-            "energy_file_path": str(ener_files[0]),
-            "main_output_path": _first_path_str(path for path in raw_dir.rglob("*.out") if path.is_file()),
-            "stdout_path": _first_path_str(path for path in raw_dir.rglob("*.o*") if path.is_file()),
-            "warnings": warnings,
-        }
-    outputs = _candidate_output_files(raw_dir)
-    if outputs:
-        text = outputs[0].read_text(encoding="utf-8", errors="replace")
+        ener_summary = _parse_cp2k_ener_summary(ener_files[0])
+        current_step = ener_summary["current_step"]
+        temperature_current_k = ener_summary["temperature_current_k"]
+        energy_current_au = ener_summary["energy_current_au"]
+        total_energy_drift_recent = ener_summary["total_energy_drift_recent"]
+        energy_path = str(ener_files[0])
+        progress_source = "ener"
+    elif primary_output is not None:
+        text = primary_output.read_text(encoding="utf-8", errors="replace")
         current_step = _parse_cp2k_output_step(text)
-        warnings = _collect_warning_messages(outputs)
-        is_stdout = bool(re.search(r"\.o\d+$", outputs[0].name))
-        return {
-            "progress_source": "stdout" if is_stdout else "main_output",
-            "current_step": current_step,
-            "step_energy": None,
-            "step_temperature": None,
-            "energy_file_path": None,
-            "main_output_path": str(outputs[0]) if outputs[0].suffix == ".out" else None,
-            "stdout_path": str(outputs[0]) if outputs[0].suffix != ".out" else None,
-            "warnings": warnings,
-        }
+        progress_source = "main_output" if primary_output.suffix == ".out" else "stdout"
+
+    warn_window = max(1, int(scf_warn_window_steps or 1))
+    severe_window = max(1, int(scf_severe_window_steps or 1))
+    recent_window = max(warn_window, severe_window)
+    primary_text = primary_output.read_text(encoding="utf-8", errors="replace") if primary_output is not None else ""
+
     return {
-        "progress_source": None,
-        "current_step": None,
-        "step_energy": None,
-        "step_temperature": None,
-        "energy_file_path": None,
-        "main_output_path": None,
-        "stdout_path": None,
-        "warnings": [],
+        "progress_source": progress_source,
+        "current_step": current_step,
+        "step_energy": energy_current_au,
+        "step_temperature": temperature_current_k,
+        "temperature_current_k": temperature_current_k,
+        "energy_current_au": energy_current_au,
+        "total_energy_drift_recent": total_energy_drift_recent,
+        "total_energy_drift_window_steps": ener_summary["total_energy_drift_window_steps"] if ener_files else None,
+        "energy_file_path": energy_path,
+        "main_output_path": str(main_outputs[0]) if main_outputs else None,
+        "stdout_path": str(stdout_files[0]) if stdout_files else None,
+        "fatal_reasons": _collect_fatal_messages(text_paths, fatal_patterns),
+        "scf_warning_count_warn_window": _count_recent_scf_warnings(primary_text, warn_window),
+        "scf_warning_count_severe_window": _count_recent_scf_warnings(primary_text, severe_window),
+        "scf_warning_count_recent": _count_recent_scf_warnings(primary_text, recent_window),
+        "has_parseable_output": bool(ener_files or text_paths),
     }
 
 
-def _candidate_output_files(raw_dir: Path) -> list[Path]:
-    outputs = sorted(path for path in raw_dir.rglob("*.out") if path.is_file() and path.stat().st_size > 0)
-    if outputs:
-        return outputs
-    return sorted(path for path in raw_dir.rglob("*.o*") if path.is_file() and path.stat().st_size > 0)
+def _cp2k_main_output_files(raw_dir: Path) -> list[Path]:
+    return sorted(path for path in raw_dir.rglob("*.out") if path.is_file() and path.stat().st_size > 0)
 
 
-def _parse_cp2k_ener_file(path: Path) -> tuple[int | None, float | None, float | None]:
-    last_step: int | None = None
-    last_energy: float | None = None
-    last_temperature: float | None = None
-    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        parts = stripped.split()
-        if not parts or not parts[0].lstrip("+-").isdigit():
-            continue
-        last_step = _safe_int(parts[0])
-        if len(parts) > 3:
-            last_temperature = _safe_float(parts[3])
-        if len(parts) > 4:
-            last_energy = _safe_float(parts[4])
-    return last_step, last_energy, last_temperature
+def _cp2k_stdout_files(raw_dir: Path) -> list[Path]:
+    return sorted(
+        path
+        for path in raw_dir.rglob("*")
+        if path.is_file() and path.stat().st_size > 0 and re.search(r"\.o\d+$", path.name)
+    )
+
+
+def _parse_cp2k_ener_summary(path: Path) -> dict[str, Any]:
+    series = _parse_cp2k_ener_series(path)
+    if not series:
+        return {
+            "current_step": None,
+            "temperature_current_k": None,
+            "energy_current_au": None,
+            "total_energy_drift_recent": None,
+        }
+    current_step = int(series[-1]["step_index"])
+    temperature_current_k = _last_non_nan(series, "temperature")
+    energy_current_au = _last_non_nan(series, "energy")
+    energy_window = [item for item in series[-1000:] if item["energy"] == item["energy"]]
+    total_energy_drift_recent: float | None = None
+    total_energy_drift_window_steps: int | None = None
+    if len(energy_window) >= 2:
+        first = energy_window[0]
+        last = energy_window[-1]
+        span = last["step_index"] - first["step_index"]
+        if span > 0:
+            total_energy_drift_window_steps = int(span)
+            total_energy_drift_recent = (last["energy"] - first["energy"]) / span * 1000.0
+    return {
+        "current_step": current_step,
+        "temperature_current_k": temperature_current_k,
+        "energy_current_au": energy_current_au,
+        "total_energy_drift_recent": total_energy_drift_recent,
+        "total_energy_drift_window_steps": total_energy_drift_window_steps,
+    }
 
 
 def _parse_cp2k_ener_series(path: Path) -> list[dict[str, float]]:
@@ -2127,6 +2351,14 @@ def _parse_cp2k_ener_series(path: Path) -> list[dict[str, float]]:
             }
         )
     return series
+
+
+def _last_non_nan(series: list[dict[str, float]], key: str) -> float | None:
+    for point in reversed(series):
+        value = point.get(key)
+        if value is not None and value == value:
+            return float(value)
+    return None
 
 
 def _load_cp2k_live_curves(run: RunRecord, *, max_points: int = 400) -> dict[str, Any]:
@@ -2178,17 +2410,61 @@ def _parse_cp2k_output_step(text: str) -> int | None:
     return max(matches) if matches else None
 
 
-def _collect_warning_messages(paths: list[Path]) -> list[str]:
-    warnings: list[str] = []
+def _count_recent_scf_warnings(text: str, window_steps: int) -> int:
+    if not text:
+        return 0
+    markers = _find_cp2k_step_markers(text)
+    if markers:
+        blocks: list[str] = []
+        for index, (_, start) in enumerate(markers):
+            end = markers[index + 1][1] if index + 1 < len(markers) else len(text)
+            blocks.append(text[start:end])
+        return sum(block.count("SCF run NOT converged") for block in blocks[-window_steps:])
+    tail = "\n".join(text.splitlines()[-4000:])
+    return tail.count("SCF run NOT converged")
+
+
+def _find_cp2k_step_markers(text: str) -> list[tuple[int, int]]:
+    patterns = [
+        r"\bSTEP NUMBER\s+(\d+)",
+        r"\bMD\|\s+Step number\s+(\d+)",
+        r"\bSTEP NO\.\s+(\d+)",
+        r"\bInformations at step\s+(\d+)",
+    ]
+    found: dict[int, tuple[int, int]] = {}
+    for pattern in patterns:
+        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
+            found[match.start()] = (int(match.group(1)), match.start())
+    return [found[key] for key in sorted(found)]
+
+
+def _collect_fatal_messages(paths: list[Path], fatal_patterns: list[str]) -> list[str]:
+    reasons: list[str] = []
+    seen = set()
     for path in paths:
         text = path.read_text(encoding="utf-8", errors="replace")
-        if "SCF run NOT converged" in text and "SCF did not converge" not in warnings:
-            warnings.append("SCF did not converge")
-        if "ABORT" in text and "CP2K reported an abort" not in warnings:
-            warnings.append("CP2K reported an abort")
-        if "error while loading shared libraries" in text and "CP2K binary failed to load required shared libraries" not in warnings:
-            warnings.append("CP2K binary failed to load required shared libraries")
-    return warnings
+        lowered = text.lower()
+        for pattern in fatal_patterns:
+            needle = str(pattern).strip().lower()
+            if not needle or needle not in lowered:
+                continue
+            message = _fatal_pattern_reason(needle)
+            if message not in seen:
+                reasons.append(message)
+                seen.add(message)
+    return reasons
+
+
+def _fatal_pattern_reason(pattern: str) -> str:
+    if "shared librar" in pattern:
+        return "CP2K binary failed to load required shared libraries."
+    if "mpi" in pattern:
+        return "MPI runtime reported a fatal error."
+    if "slurm" in pattern or "pbs" in pattern or "scheduler" in pattern:
+        return "Scheduler output reports a fatal job failure."
+    if "abort" in pattern:
+        return "CP2K reported an abort."
+    return f"Matched fatal pattern: {pattern}"
 
 
 def _progress_percent(current_step: Any, target_steps: Any) -> float | None:
@@ -2208,14 +2484,203 @@ def _estimate_remaining_seconds(target_steps: Any, current_step: Any, average_st
     return remaining_steps * average_step_duration
 
 
-def _live_monitor_is_stalled(live: dict[str, Any], now_iso: str) -> bool:
-    last_progress_at = live.get("last_progress_at")
-    if not last_progress_at:
-        return False
-    average = _safe_float(live.get("average_step_duration_seconds"))
-    threshold = max((10 * average) if average and average > 0 else 0, 1800.0)
-    elapsed = (_parse_timestamp(now_iso) - _parse_timestamp(str(last_progress_at))).total_seconds()
-    return elapsed > threshold
+def evaluate_cp2k_aimd_health(
+    live_monitor: dict[str, Any],
+    recent_steps: list[RunStepMetric],
+    output_snapshot: dict[str, Any],
+    rules: dict[str, Any],
+    *,
+    now_iso: str,
+) -> dict[str, Any]:
+    polling = rules.get("polling", {})
+    progress_rules = rules.get("progress", {})
+    physics = rules.get("physics", {})
+    cost = rules.get("cost", {})
+    live = _normalize_live_monitor(live_monitor)
+
+    current_step = _safe_int(output_snapshot.get("current_step") or live.get("current_step"))
+    average_step_duration = _safe_float(live.get("average_step_duration_seconds"))
+    last_step_duration = _safe_float(live.get("last_step_duration_seconds"))
+    target_steps = _safe_int(live.get("target_steps"))
+    estimated_remaining_seconds = _estimate_remaining_seconds(target_steps, current_step, average_step_duration)
+    estimated_total_runtime_seconds = (
+        average_step_duration * target_steps if average_step_duration is not None and target_steps > 0 else None
+    )
+    ppn = max(0, _safe_int(output_snapshot.get("ppn")))
+    estimated_core_hours = (
+        estimated_total_runtime_seconds * ppn / 3600.0 if estimated_total_runtime_seconds is not None and ppn > 0 else None
+    )
+
+    reasons: list[str] = []
+    issue_levels: list[str] = []
+    issue_categories: set[str] = set()
+
+    def add_issue(level: str, reason: str, *, category: str) -> None:
+        if reason in reasons:
+            return
+        reasons.append(reason)
+        issue_levels.append(level)
+        issue_categories.add(category)
+
+    scheduler_state = str(output_snapshot.get("scheduler_state") or live.get("scheduler_state") or "").lower()
+    scheduler_detail = str(output_snapshot.get("scheduler_detail") or "").strip()
+    if scheduler_state == "failed":
+        add_issue("warning", scheduler_detail or "Scheduler reported a fatal job failure.", category="output")
+        decision = "failed"
+    else:
+        decision = "healthy"
+
+    fatal_reasons = [str(item) for item in output_snapshot.get("fatal_reasons", []) if str(item).strip()]
+    if fatal_reasons:
+        for reason in fatal_reasons:
+            add_issue("warning", reason, category="output")
+        decision = "failed"
+
+    running_started_at = str(live.get("running_started_at") or now_iso)
+    has_parseable_output = bool(output_snapshot.get("has_parseable_output"))
+    if decision != "failed" and current_step > 0:
+        stalled_threshold = max(
+            _safe_float(polling.get("stalled_min_seconds")) or 0.0,
+            (average_step_duration or 0.0) * (_safe_float(polling.get("stalled_vs_avg_step_multiplier")) or 0.0),
+        )
+        last_progress_at = live.get("last_progress_at")
+        if last_progress_at and stalled_threshold > 0:
+            elapsed_since_last_progress = (_parse_timestamp(now_iso) - _parse_timestamp(str(last_progress_at))).total_seconds()
+            if elapsed_since_last_progress > stalled_threshold:
+                add_issue("warning", "No new ionic step has been observed for longer than the stall threshold.", category="output")
+                decision = "stalled"
+
+    if decision == "healthy" and current_step <= 0:
+        no_output_elapsed = (_parse_timestamp(now_iso) - _parse_timestamp(running_started_at)).total_seconds()
+        no_output_grace = _safe_float(polling.get("no_output_grace_seconds")) or 0.0
+        if no_output_elapsed > no_output_grace:
+            message = (
+                "Live output files exist but no ionic step has been parsed within the output grace window."
+                if has_parseable_output
+                else "Scheduler is running but no parseable AIMD output has appeared within the output grace window."
+            )
+            add_issue("warning", message, category="output")
+            decision = "warning"
+        else:
+            message = (
+                "Live output files exist but no ionic step has been parsed yet."
+                if has_parseable_output
+                else "Scheduler is running but no parseable AIMD output has appeared yet."
+            )
+            reasons.append(message)
+            decision = "no_output_yet"
+
+    if decision == "healthy":
+        warn_ratio = _safe_float(progress_rules.get("step_slow_warn_ratio")) or 0.0
+        severe_ratio = _safe_float(progress_rules.get("step_slow_severe_ratio")) or 0.0
+        if (
+            last_step_duration is not None
+            and average_step_duration is not None
+            and average_step_duration > 0
+            and last_step_duration > 0
+        ):
+            ratio = last_step_duration / average_step_duration
+            if severe_ratio > 0 and ratio >= severe_ratio:
+                add_issue("warning", "The latest ionic step is much slower than the recent average.", category="progress")
+            elif warn_ratio > 0 and ratio >= warn_ratio:
+                add_issue("watch", "The latest ionic step is slower than the recent average.", category="progress")
+
+        temperature_target_k = _safe_float(live.get("temperature_target_k"))
+        temperature_current_k = _safe_float(output_snapshot.get("temperature_current_k"))
+        if bool(physics.get("temperature_target_from_input", True)) and temperature_target_k is not None and temperature_current_k is not None:
+            delta = abs(temperature_current_k - temperature_target_k)
+            warn_limit = max(
+                temperature_target_k * (_safe_float(physics.get("temperature_warn_fraction")) or 0.0),
+                _safe_float(physics.get("temperature_warn_abs_floor_k")) or 0.0,
+            )
+            severe_limit = max(
+                temperature_target_k * (_safe_float(physics.get("temperature_severe_fraction")) or 0.0),
+                _safe_float(physics.get("temperature_severe_abs_floor_k")) or 0.0,
+            )
+            if severe_limit > 0 and delta >= severe_limit:
+                add_issue("warning", "The current temperature deviates strongly from the target temperature.", category="physics")
+            elif warn_limit > 0 and delta >= warn_limit:
+                add_issue("watch", "The current temperature is drifting away from the target temperature.", category="physics")
+
+        scf_warn_count = _safe_int(output_snapshot.get("scf_warning_count_warn_window"))
+        scf_severe_count = _safe_int(output_snapshot.get("scf_warning_count_severe_window"))
+        if scf_severe_count >= _safe_int(physics.get("scf_severe_count_threshold")) > 0:
+            add_issue("warning", "Recent ionic steps contain too many SCF convergence warnings.", category="physics")
+        elif scf_warn_count >= _safe_int(physics.get("scf_warn_count_threshold")) > 0:
+            add_issue("watch", "Recent ionic steps contain repeated SCF convergence warnings.", category="physics")
+
+        energy_drift_recent = _safe_float(output_snapshot.get("total_energy_drift_recent"))
+        energy_drift_window_steps = _safe_int(output_snapshot.get("total_energy_drift_window_steps"))
+        ensemble = str(live.get("ensemble") or "unknown").lower()
+        drift_mode = str(physics.get("use_total_energy_drift_for_alerts_when") or "nve_only").lower()
+        drift_enabled = drift_mode == "always" or (drift_mode == "nve_only" and ensemble == "nve")
+        if drift_enabled and energy_drift_recent is not None and energy_drift_window_steps >= 10:
+            drift_abs = abs(energy_drift_recent)
+            if drift_abs >= (_safe_float(physics.get("total_energy_drift_severe_per_1000_steps")) or float("inf")):
+                add_issue("warning", "Recent total energy drift is too large for this run.", category="physics")
+            elif drift_abs >= (_safe_float(physics.get("total_energy_drift_warn_per_1000_steps")) or float("inf")):
+                add_issue("watch", "Recent total energy drift is increasing.", category="physics")
+
+        eta_hours = (estimated_remaining_seconds / 3600.0) if estimated_remaining_seconds is not None else None
+        total_runtime_hours = (estimated_total_runtime_seconds / 3600.0) if estimated_total_runtime_seconds is not None else None
+        if eta_hours is not None:
+            if eta_hours >= (_safe_float(cost.get("eta_severe_hours")) or float("inf")):
+                add_issue("warning", "The remaining ETA is in the severe cost range.", category="cost")
+            elif eta_hours >= (_safe_float(cost.get("eta_warn_hours")) or float("inf")):
+                add_issue("watch", "The remaining ETA is in the warning cost range.", category="cost")
+        if total_runtime_hours is not None:
+            if total_runtime_hours >= (_safe_float(cost.get("total_walltime_severe_hours")) or float("inf")):
+                add_issue("warning", "The predicted total runtime is in the severe cost range.", category="cost")
+            elif total_runtime_hours >= (_safe_float(cost.get("total_walltime_warn_hours")) or float("inf")):
+                add_issue("watch", "The predicted total runtime is in the warning cost range.", category="cost")
+        if estimated_core_hours is not None:
+            if estimated_core_hours >= (_safe_float(cost.get("core_hours_severe")) or float("inf")):
+                add_issue("warning", "The predicted core-hours are in the severe cost range.", category="cost")
+            elif estimated_core_hours >= (_safe_float(cost.get("core_hours_warn")) or float("inf")):
+                add_issue("watch", "The predicted core-hours are in the warning cost range.", category="cost")
+
+        if issue_levels:
+            decision = "warning" if "warning" in issue_levels else "watch"
+        else:
+            reasons.append("AIMD ionic steps are progressing normally.")
+            decision = "healthy"
+
+    recommendation = _recommendation_for_health_state(decision, issue_categories)
+    return {
+        "health_state": decision,
+        "recommendation": recommendation,
+        "reasons": reasons,
+        "temperature_current_k": _safe_float(output_snapshot.get("temperature_current_k")),
+        "energy_current_au": _safe_float(output_snapshot.get("energy_current_au")),
+        "total_energy_drift_recent": _safe_float(output_snapshot.get("total_energy_drift_recent")),
+        "scf_warning_count_recent": _safe_int(output_snapshot.get("scf_warning_count_recent")),
+        "estimated_remaining_seconds": estimated_remaining_seconds,
+        "estimated_total_runtime_seconds": estimated_total_runtime_seconds,
+        "estimated_core_hours": estimated_core_hours,
+        "health_message": _derive_health_message(recommendation, reasons),
+    }
+
+
+def _recommendation_for_health_state(health_state: str, issue_categories: set[str]) -> str:
+    if health_state == "failed":
+        return "stop_and_debug"
+    if health_state == "stalled":
+        return "inspect_or_stop"
+    if health_state == "warning":
+        return "consider_adjust" if issue_categories and issue_categories <= {"cost"} else "inspect_or_stop"
+    if health_state == "watch":
+        return "continue_watch"
+    if health_state == "no_output_yet":
+        return "continue_watch"
+    return "continue"
+
+
+def _derive_health_message(recommendation: str | None, reasons: list[str]) -> str:
+    if not reasons:
+        return "No live progress yet."
+    if not recommendation:
+        return reasons[0]
+    return f"{recommendation.replace('_', ' ')} · {reasons[0]}"
 
 
 def _first_path_str(items) -> str | None:

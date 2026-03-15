@@ -6,12 +6,13 @@ from typing import Any
 
 import yaml
 
-from .models import AppConfig, Probe, Profile, Target, TargetAccount, normalize_task_profiles
+from .models import AppConfig, MonitoringProfile, Probe, Profile, Target, TargetAccount, normalize_task_profiles
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROFILES_PATH = PROJECT_ROOT / "config" / "net" / "profiles.yaml"
 DEFAULT_TARGETS_PATH = PROJECT_ROOT / "config" / "net" / "targets.yaml"
+DEFAULT_MONITORING_PATH = PROJECT_ROOT / "config" / "net" / "monitoring.yaml"
 
 
 def _expand_value(value: Any, *, preserve_keys: set[str] | None = None) -> Any:
@@ -55,9 +56,11 @@ def _parse_probes(raw: list[dict[str, Any]] | None) -> list[Probe]:
 def load_config(
     profiles_path: Path | None = None,
     targets_path: Path | None = None,
+    monitoring_path: Path | None = None,
 ) -> AppConfig:
     profiles_yaml = _load_yaml(profiles_path or DEFAULT_PROFILES_PATH)
     targets_yaml = _load_yaml(targets_path or DEFAULT_TARGETS_PATH, preserve_keys={"submit_root"})
+    monitoring_yaml = _load_yaml(monitoring_path or DEFAULT_MONITORING_PATH)
 
     profiles: dict[str, Profile] = {}
     for name, raw in profiles_yaml.get("profiles", {}).items():
@@ -116,4 +119,15 @@ def load_config(
         )
         targets[name] = target
 
-    return AppConfig(profiles=profiles, targets=targets)
+    monitoring_profiles: dict[str, MonitoringProfile] = {}
+    for name, raw in monitoring_yaml.get("profiles", {}).items():
+        monitoring_profiles[name] = MonitoringProfile(
+            name=name,
+            polling=dict(raw.get("polling", {})),
+            progress=dict(raw.get("progress", {})),
+            physics=dict(raw.get("physics", {})),
+            cost=dict(raw.get("cost", {})),
+            fatal_patterns=[str(item) for item in raw.get("fatal_patterns", [])],
+        )
+
+    return AppConfig(profiles=profiles, targets=targets, monitoring_profiles=monitoring_profiles)

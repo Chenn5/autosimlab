@@ -115,15 +115,29 @@ class Target:
 
 
 @dataclass
+class MonitoringProfile:
+    name: str
+    polling: dict[str, Any] = field(default_factory=dict)
+    progress: dict[str, Any] = field(default_factory=dict)
+    physics: dict[str, Any] = field(default_factory=dict)
+    cost: dict[str, Any] = field(default_factory=dict)
+    fatal_patterns: list[str] = field(default_factory=list)
+
+
+@dataclass
 class AppConfig:
     profiles: dict[str, Profile]
     targets: dict[str, Target]
+    monitoring_profiles: dict[str, MonitoringProfile] = field(default_factory=dict)
 
     def profile(self, name: str) -> Profile:
         return self.profiles[name]
 
     def target(self, name: str) -> Target:
         return self.targets[name]
+
+    def monitoring_profile(self, name: str) -> MonitoringProfile:
+        return self.monitoring_profiles[name]
 
 
 @dataclass

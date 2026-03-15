@@ -120,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
     worker_parser = subparsers.add_parser("worker")
     worker_parser.add_argument("--json", action="store_true")
     worker_parser.add_argument("--once", action="store_true")
-    worker_parser.add_argument("--interval", type=float, default=30.0)
+    worker_parser.add_argument("--interval", type=float, default=None)
 
     return parser
 
@@ -259,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.command == "worker":
+        interval = args.interval if args.interval is not None else _default_worker_interval(config)
         if args.once:
             result = automation.worker_once()
             if json_output:
@@ -270,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if json_output:
             parser.error("worker loop does not support --json without --once")
-        print(f"Starting automation worker (interval={args.interval:.1f}s)")
+        print(f"Starting automation worker (interval={interval:.1f}s)")
         while True:
             try:
                 result = automation.worker_once()
@@ -278,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
                       f"downloaded={len(result['downloaded'])} analyzed={len(result['analyzed'])} reported={len(result['reported'])}")
             except Exception as exc:
                 print(f"[worker] {exc}")
-            time.sleep(args.interval)
+            time.sleep(interval)
 
     ensure = broker.ensure(args.target)
     if not ensure.ok:
@@ -486,7 +487,8 @@ def _print_run_list(runs: list[dict[str, object]]) -> None:
 
 def _print_run_detail(detail: dict[str, object]) -> None:
     run = detail["run"]
-    print(f"Run: {run['run_id']}")
+    print("Basic Status")
+    print(f"  run_id: {run['run_id']}")
     print(f"  status: {run['status']}")
     print(f"  software: {run['software']}")
     print(f"  target: {run['target']}")
@@ -494,30 +496,35 @@ def _print_run_detail(detail: dict[str, object]) -> None:
     print(f"  ppn: {run.get('ppn') or '-'}")
     print(f"  job_id: {run.get('job_id') or '-'}")
     print(f"  remote_dir: {run.get('remote_dir') or '-'}")
+    approvals = detail.get("approvals") or []
+    pending = next((item for item in approvals if item.get("status") == "pending"), None)
+    print(f"  approval: {pending['action'] if pending else '-'}")
     live = detail.get("live_monitor") or {}
     if live:
         print("Live Monitor")
         print(f"  scheduler_state: {live.get('scheduler_state') or '-'}")
         print(f"  health: {live.get('health_state') or '-'}")
         print(f"  health_message: {live.get('health_message') or '-'}")
+        print(f"  ensemble: {live.get('ensemble') or '-'}")
         print(f"  current_step: {live.get('current_step') or '-'} / {live.get('target_steps') or '-'}")
         print(f"  progress: {live.get('progress_percent') or '-'}")
         print(f"  last_step_time: {live.get('last_step_duration_seconds') or '-'}")
         print(f"  average_step_time: {live.get('average_step_duration_seconds') or '-'}")
         print(f"  last_progress_at: {live.get('last_progress_at') or '-'}")
         print(f"  eta_seconds: {live.get('estimated_remaining_seconds') or '-'}")
-    print("Events")
-    events = detail.get("events") or []
-    if not events:
-        print("  -")
-    for event in events:
-        print(f"  {event['created_at']}  {event['event_type']}  {event['message']}")
-    print("Approvals")
-    approvals = detail.get("approvals") or []
-    if not approvals:
-        print("  -")
-    for item in approvals:
-        print(f"  {item['action']}  {item['status']}  {item['created_at']}")
+        print(f"  temperature_current_k: {live.get('temperature_current_k') or '-'}")
+        print(f"  temperature_target_k: {live.get('temperature_target_k') or '-'}")
+        print(f"  estimated_total_runtime_seconds: {live.get('estimated_total_runtime_seconds') or '-'}")
+        print(f"  estimated_core_hours: {live.get('estimated_core_hours') or '-'}")
+    print("Decision Summary")
+    print(f"  recommendation: {live.get('recommendation') or '-'}")
+    reasons = live.get("reasons") or []
+    if not reasons:
+        print("  reasons: -")
+    else:
+        print("  reasons:")
+        for reason in reasons:
+            print(f"    - {reason}")
     print("Recent Ionic Steps")
     step_metrics = detail.get("step_metrics") or []
     if not step_metrics:
@@ -528,3 +535,20 @@ def _print_run_detail(detail: dict[str, object]) -> None:
             f"energy={item.get('step_energy') or '-'} temp={item.get('step_temperature') or '-'} "
             f"at={item['observed_at']}"
         )
+    print("Recent Events")
+    events = detail.get("events") or []
+    if not events:
+        print("  -")
+    for event in events[-8:]:
+        print(f"  {event['created_at']}  {event['event_type']}  {event['message']}")
+
+
+def _default_worker_interval(config) -> float:
+    profiles = getattr(config, "monitoring_profiles", {}) or {}
+    profile = profiles.get("cp2k_aimd_default")
+    polling = getattr(profile, "polling", {}) if profile is not None else {}
+    try:
+        value = float(polling.get("interval_seconds", 30.0))
+    except Exception:
+        value = 30.0
+    return value if value > 0 else 30.0

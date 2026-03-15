@@ -1028,6 +1028,41 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    function recommendationLabel(value) {
+      const labels = {
+        continue: "继续跑",
+        continue_watch: "继续观察",
+        consider_adjust: "考虑减配",
+        inspect_or_stop: "应立即检查",
+        stop_and_debug: "停止并排障",
+      };
+      return labels[value] || value || "-";
+    }
+
+    function decisionBannerStyle(state) {
+      const palette = {
+        healthy: {bg: "rgba(34, 197, 94, 0.12)", border: "#16a34a", text: "#dcfce7"},
+        watch: {bg: "rgba(59, 130, 246, 0.12)", border: "#facc15", text: "#fef3c7"},
+        warning: {bg: "rgba(249, 115, 22, 0.14)", border: "#f97316", text: "#ffedd5"},
+        stalled: {bg: "rgba(239, 68, 68, 0.14)", border: "#ef4444", text: "#fee2e2"},
+        failed: {bg: "rgba(127, 29, 29, 0.3)", border: "#7f1d1d", text: "#fecaca"},
+      };
+      return palette[state] || {bg: "rgba(148, 163, 184, 0.12)", border: "#64748b", text: "#e2e8f0"};
+    }
+
+    function formatSeconds(value) {
+      if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "-";
+      const seconds = Number(value);
+      if (seconds >= 3600) return `${(seconds / 3600).toFixed(1)} h`;
+      if (seconds >= 60) return `${(seconds / 60).toFixed(1)} min`;
+      return `${seconds.toFixed(0)} s`;
+    }
+
+    function formatNumeric(value, digits = 2) {
+      if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "-";
+      return Number(value).toFixed(digits);
+    }
+
     function renderRunDetail(detail) {
       const run = detail.run;
       const shownStatus = displayRunStatus(run.status);
@@ -1050,14 +1085,33 @@ DASHBOARD_HTML = """<!doctype html>
       const reportText = detail.report_text ? `<pre style="white-space:pre-wrap; font-size:13px; line-height:1.6">${escapeHtml(detail.report_text)}</pre>` : "<div class='muted'>No report drafted yet.</div>";
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
+      const reasons = Array.isArray(live.reasons) ? live.reasons : [];
+      const bannerStyle = decisionBannerStyle(live.health_state);
+      const decisionBanner = live.health_state ? `
+        <div style="margin:14px 0 18px; padding:16px 18px; border-radius:16px; border:1px solid ${bannerStyle.border}; background:${bannerStyle.bg}; color:${bannerStyle.text}">
+          <div style="font-size:12px; letter-spacing:0.08em; text-transform:uppercase; opacity:0.8">Decision Banner</div>
+          <div style="font-size:24px; font-weight:700; margin-top:4px">${escapeHtml(recommendationLabel(live.recommendation))}</div>
+          <div style="margin-top:6px; font-size:13px">Health: ${escapeHtml(live.health_state || "-")}${live.health_message ? ` · ${escapeHtml(live.health_message)}` : ""}</div>
+        </div>
+      ` : "";
+      const reasonsHtml = reasons.length
+        ? reasons.map(item => `<div style="margin-bottom:6px">• ${escapeHtml(String(item))}</div>`).join("")
+        : "<div class='muted'>No structured reasons yet.</div>";
       const liveHtml = live && Object.keys(live).length ? `
+        <div class="form-group"><span class="form-label">Recommendation</span><div>${escapeHtml(recommendationLabel(live.recommendation))}</div></div>
+        <div class="form-group"><span class="form-label">Reasons</span><div>${reasonsHtml}</div></div>
+        <div class="form-group"><span class="form-label">Ensemble</span><div>${escapeHtml(String(live.ensemble || "-").toUpperCase())}</div></div>
         <div class="form-group"><span class="form-label">Current Step</span><div>${escapeHtml(String(live.current_step || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Target Steps</span><div>${escapeHtml(String(live.target_steps || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Progress %</span><div>${escapeHtml(String(live.progress_percent || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Last Step Time</span><div>${escapeHtml(String(live.last_step_duration_seconds || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Average Step Time</span><div>${escapeHtml(String(live.average_step_duration_seconds || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Last Progress At</span><div>${escapeHtml(live.last_progress_at || "-")}</div></div>
-        <div class="form-group"><span class="form-label">ETA</span><div>${escapeHtml(String(live.estimated_remaining_seconds || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">ETA</span><div>${escapeHtml(formatSeconds(live.estimated_remaining_seconds))}</div></div>
+        <div class="form-group"><span class="form-label">Current Temperature / Target</span><div>${escapeHtml(`${formatNumeric(live.temperature_current_k)} / ${formatNumeric(live.temperature_target_k)}`)}</div></div>
+        <div class="form-group"><span class="form-label">Energy (a.u.)</span><div>${escapeHtml(formatNumeric(live.energy_current_au, 6))}</div></div>
+        <div class="form-group"><span class="form-label">Estimated Total Runtime</span><div>${escapeHtml(formatSeconds(live.estimated_total_runtime_seconds))}</div></div>
+        <div class="form-group"><span class="form-label">Estimated Core Hours</span><div>${escapeHtml(formatNumeric(live.estimated_core_hours, 1))}</div></div>
         <div class="form-group"><span class="form-label">Health</span><div>${escapeHtml(`${live.health_state || "-"}${live.health_message ? " · " + live.health_message : ""}`)}</div></div>
       ` : `<div class="muted">No live progress yet.</div>`;
       const stepRows = stepMetrics.map(item => `
@@ -1093,6 +1147,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group"><span class="form-label">Approvals</span><div>${pending ? escapeHtml(`Pending ${pending.action}`) : "None pending"}</div></div>
         <div class="submit-actions">${actionButtons.join(" ") || "<span class='muted'>No actions available.</span>"}</div>
         <div class="form-group"><span class="form-label">AIMD Live Monitor</span><div>${liveHtml}</div></div>
+        ${decisionBanner}
         <div class="form-group"><span class="form-label">Live Curves</span><div>${energyChart}${tempChart}</div></div>
         <div class="form-group"><span class="form-label">Recent Ionic Steps</span><div>${stepTable}</div></div>
         <div class="form-group"><span class="form-label">Artifacts</span><div>${artifactLinks}</div></div>

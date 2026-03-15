@@ -1,0 +1,37 @@
+profiles:
+  cp2k_aimd_default:
+    polling:
+      interval_seconds: 60
+      no_output_grace_seconds: 600
+      stalled_min_seconds: 1800
+      stalled_vs_avg_step_multiplier: 10
+    progress:
+      step_slow_warn_ratio: 2.0
+      step_slow_severe_ratio: 4.0
+    physics:
+      temperature_target_from_input: true
+      temperature_warn_fraction: 0.1
+      temperature_warn_abs_floor_k: 25
+      temperature_severe_fraction: 0.2
+      temperature_severe_abs_floor_k: 50
+      scf_warn_count_window: 10
+      scf_warn_count_threshold: 2
+      scf_severe_count_window: 10
+      scf_severe_count_threshold: 5
+      use_total_energy_drift_for_alerts_when: nve_only
+      total_energy_drift_warn_per_1000_steps: 0.01
+      total_energy_drift_severe_per_1000_steps: 0.05
+    cost:
+      eta_warn_hours: 24
+      eta_severe_hours: 72
+      total_walltime_warn_hours: 48
+      total_walltime_severe_hours: 120
+      core_hours_warn: 3000
+      core_hours_severe: 10000
+    fatal_patterns:
+      - abort
+      - error while loading shared libraries
+      - mpi_abort
+      - mpirun noticed that process rank
+      - pbs: job killed
+      - slurmstepd: error

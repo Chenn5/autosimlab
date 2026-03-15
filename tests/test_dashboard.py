@@ -443,7 +443,19 @@ class FakeAutomation:
             "events": [{"event_id": 1, "created_at": "2026-03-14T00:00:00+00:00", "event_type": "run.created", "message": "Created"}],
             "approvals": [{"approval_id": 1, "action": "submit", "status": "pending", "created_at": "2026-03-14T00:00:00+00:00"}],
             "artifacts": [],
-            "live_monitor": {"scheduler_state": "running", "health_state": "healthy", "current_step": 3, "target_steps": 10},
+            "live_monitor": {
+                "scheduler_state": "running",
+                "health_state": "watch",
+                "recommendation": "continue_watch",
+                "reasons": ["Recent ionic steps contain repeated SCF convergence warnings."],
+                "ensemble": "nvt",
+                "temperature_target_k": 300.0,
+                "temperature_current_k": 325.0,
+                "estimated_total_runtime_seconds": 7200.0,
+                "estimated_core_hours": 128.0,
+                "current_step": 3,
+                "target_steps": 10,
+            },
             "step_metrics": [{"metric_id": 1, "step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
             "report_text": "# Draft",
         }
@@ -505,6 +517,9 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["run"]["run_id"] == "run-1"
+        assert payload["live_monitor"]["recommendation"] == "continue_watch"
+        assert payload["live_monitor"]["reasons"] == ["Recent ionic steps contain repeated SCF convergence warnings."]
+        assert payload["live_monitor"]["ensemble"] == "nvt"
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request(

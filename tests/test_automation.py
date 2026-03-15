@@ -154,6 +154,197 @@ def _write_input_dir(tmp_path: Path) -> Path:
     return input_dir
 
 
+def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
+    nvt = automation_module._parse_cp2k_aimd_metadata(
+        "\n".join(
+            [
+                "&MOTION",
+                "  &MD",
+                "    STEPS 100",
+                "    TEMPERATURE 450",
+                "    &THERMOSTAT",
+                "    &END THERMOSTAT",
+                "  &END MD",
+                "&END MOTION",
+            ]
+        )
+    )
+    npt = automation_module._parse_cp2k_aimd_metadata(
+        "\n".join(
+            [
+                "&MOTION",
+                "  &MD",
+                "    ENSEMBLE NPT_I",
+                "    PRESSURE 1.0",
+                "  &END MD",
+                "&END MOTION",
+            ]
+        )
+    )
+    nve = automation_module._parse_cp2k_aimd_metadata(
+        "\n".join(
+            [
+                "&MOTION",
+                "  &MD",
+                "    STEPS 20",
+                "  &END MD",
+                "&END MOTION",
+            ]
+        )
+    )
+    unknown = automation_module._parse_cp2k_aimd_metadata("&GLOBAL\n  PROJECT SiC\n&END GLOBAL\n")
+
+    assert nvt["is_aimd"] is True
+    assert nvt["target_steps"] == 100
+    assert nvt["temperature_target_k"] == 450.0
+    assert nvt["ensemble"] == "nvt"
+    assert npt["ensemble"] == "npt"
+    assert nve["ensemble"] == "nve"
+    assert unknown["is_aimd"] is False
+    assert unknown["ensemble"] == "unknown"
+
+
+def test_evaluate_cp2k_aimd_health_handles_fatal_and_no_output_grace() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    fatal_live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=20,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nve",
+    )
+    fatal_live["current_step"] = 4
+    fatal_live["average_step_duration_seconds"] = 60.0
+    fatal_live["last_step_duration_seconds"] = 60.0
+    fatal_live["last_progress_at"] = "2026-03-15T00:04:00+00:00"
+    fatal = automation_module.evaluate_cp2k_aimd_health(
+        fatal_live,
+        [],
+        {
+            "current_step": 4,
+            "has_parseable_output": True,
+            "fatal_reasons": ["CP2K reported an abort."],
+            "ppn": 64,
+        },
+        rules,
+        now_iso="2026-03-15T00:05:00+00:00",
+    )
+
+    no_output_live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=20,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nve",
+    )
+    no_output_live["running_started_at"] = "2026-03-15T00:00:00+00:00"
+    early = automation_module.evaluate_cp2k_aimd_health(
+        no_output_live,
+        [],
+        {"current_step": None, "has_parseable_output": False, "fatal_reasons": [], "ppn": 64},
+        rules,
+        now_iso="2026-03-15T00:05:00+00:00",
+    )
+    late = automation_module.evaluate_cp2k_aimd_health(
+        no_output_live,
+        [],
+        {"current_step": None, "has_parseable_output": False, "fatal_reasons": [], "ppn": 64},
+        rules,
+        now_iso="2026-03-15T00:20:30+00:00",
+    )
+
+    assert fatal["health_state"] == "failed"
+    assert fatal["recommendation"] == "stop_and_debug"
+    assert fatal["reasons"][0] == "CP2K reported an abort."
+    assert early["health_state"] == "no_output_yet"
+    assert early["recommendation"] == "continue_watch"
+    assert late["health_state"] == "warning"
+    assert late["recommendation"] == "inspect_or_stop"
+
+
+def test_evaluate_cp2k_aimd_health_uses_cost_only_warning_and_nve_drift() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nve",
+    )
+    live["current_step"] = 10
+    live["average_step_duration_seconds"] = 3600.0
+    live["last_step_duration_seconds"] = 3600.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+    cost_only = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 10,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "temperature_current_k": None,
+            "scf_warning_count_warn_window": 0,
+            "scf_warning_count_severe_window": 0,
+            "scf_warning_count_recent": 0,
+            "ppn": 64,
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 60.0
+    nve_drift = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 20,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "temperature_current_k": None,
+            "scf_warning_count_warn_window": 0,
+            "scf_warning_count_severe_window": 0,
+            "scf_warning_count_recent": 0,
+            "total_energy_drift_recent": 0.2,
+            "total_energy_drift_window_steps": 20,
+            "ppn": 64,
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+    live["ensemble"] = "nvt"
+    nvt_same_drift = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 20,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "temperature_current_k": None,
+            "scf_warning_count_warn_window": 0,
+            "scf_warning_count_severe_window": 0,
+            "scf_warning_count_recent": 0,
+            "total_energy_drift_recent": 0.2,
+            "total_energy_drift_window_steps": 20,
+            "ppn": 64,
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    assert cost_only["health_state"] == "warning"
+    assert cost_only["recommendation"] == "consider_adjust"
+    assert nve_drift["health_state"] == "warning"
+    assert nve_drift["recommendation"] == "inspect_or_stop"
+    assert nvt_same_drift["health_state"] == "healthy"
+
+
 def test_cp2k_automation_flow_creates_report_and_completes(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -257,6 +448,8 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     [run] = service.monitor_live_runs(run.run_id)
     assert run.live_monitor["current_step"] == 3
     assert run.live_monitor["health_state"] == "healthy"
+    assert run.live_monitor["recommendation"] == "continue"
+    assert run.live_monitor["ensemble"] == "nve"
     assert run.live_monitor["progress_percent"] == 30.0
 
     run.live_monitor["last_progress_at"] = "2026-03-15T00:01:00+00:00"
@@ -269,11 +462,40 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert run.live_monitor["average_step_duration_seconds"] == 60.0
     assert run.live_monitor["last_step_duration_seconds"] == 60.0
     assert run.live_monitor["estimated_remaining_seconds"] == 300.0
+    assert run.live_monitor["estimated_total_runtime_seconds"] == 600.0
+    assert run.live_monitor["estimated_core_hours"] == 10.666666666666666
     detail = service.get_run_detail(run.run_id)
     assert detail["live_curves"]["energy_points"][-1]["value"] == -12.0
     assert detail["live_curves"]["temperature_points"][-1]["value"] == 304.0
     assert detail["step_metrics"][0]["step_index"] == 5
     assert detail["step_metrics"][1]["step_index"] == 4
+    assert detail["live_monitor"]["recommendation"] == "continue"
+    assert detail["live_monitor"]["reasons"] == ["AIMD ionic steps are progressing normally."]
+
+
+def test_cp2k_live_monitor_no_output_after_grace_becomes_warning(tmp_path: Path, monkeypatch) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    monkeypatch.setattr(automation_module, "_utcnow", lambda: "2026-03-15T00:00:00+00:00")
+    service.poll_runs(run.run_id)
+    monkeypatch.setattr(automation_module, "_utcnow", lambda: "2026-03-15T00:20:30+00:00")
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["health_state"] == "warning"
+    assert run.live_monitor["recommendation"] == "inspect_or_stop"
+    assert "grace window" in run.live_monitor["reasons"][0]
 
 
 def test_cp2k_live_monitor_marks_stalled_when_no_step_progress_for_too_long(tmp_path: Path, monkeypatch) -> None:

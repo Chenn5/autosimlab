@@ -51,9 +51,28 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
         encoding="utf-8",
     )
 
-    config = load_config(profiles_path=profiles_path, targets_path=targets_path)
+    monitoring_path = tmp_path / "monitoring.yaml"
+    monitoring_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "cp2k_aimd_default": {
+                        "polling": {"interval_seconds": 45},
+                        "progress": {"step_slow_warn_ratio": 2.5},
+                        "physics": {"use_total_energy_drift_for_alerts_when": "nve_only"},
+                        "cost": {"eta_warn_hours": 12},
+                        "fatal_patterns": ["abort"],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    config = load_config(profiles_path=profiles_path, targets_path=targets_path, monitoring_path=monitoring_path)
     clash = config.profile("clash")
     target = config.target("clusterA")
+    monitor = config.monitoring_profile("cp2k_aimd_default")
     assert clash.source_config_path == home / "source.yaml"
     assert clash.managed_config_path == home / "managed.yaml"
     assert target.scheduler == "pbs"
@@ -61,3 +80,6 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
     assert target.task_profiles["default"] == "any"
     assert target.task_profiles["cp2k"] == "cpu_fullnode_flexible"
     assert target.task_profiles["gpumd"] == "gpu_fullnode"
+    assert monitor.polling["interval_seconds"] == 45
+    assert monitor.physics["use_total_energy_drift_for_alerts_when"] == "nve_only"
+    assert monitor.fatal_patterns == ["abort"]
