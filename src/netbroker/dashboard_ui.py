@@ -271,6 +271,39 @@ DASHBOARD_HTML = """<!doctype html>
       margin-bottom: 20px;
       border-bottom: 1px solid var(--glass-border);
       padding-bottom: 16px;
+      cursor: pointer;
+      user-select: none;
+      transition: opacity 0.2s;
+    }
+    .panel-head:hover {
+      opacity: 0.8;
+    }
+    .panel-title-area {
+      flex: 1;
+    }
+    .panel-controls {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .collapse-icon {
+      font-size: 14px;
+      color: var(--text-muted);
+      transition: transform 0.3s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.05);
+    }
+    .panel.collapsed .collapse-icon {
+      transform: rotate(-90deg);
+    }
+    .panel.collapsed .panel-body {
+      display: none;
     }
 
     .panel-kicker {
@@ -461,6 +494,8 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="toolbar-row">
           <button id="refreshButton" class="button">⟳ 刷新快照</button>
           <button id="autoButton" class="button">自动刷新：开启</button>
+          <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
+          <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.add('collapsed'))" class="button">全部折叠</button>
         </div>
         <div class="toolbar-row">
           <span id="statusPill" class="status-pill">{{INITIAL_STATUS}}</span>
@@ -478,171 +513,194 @@ DASHBOARD_HTML = """<!doctype html>
       <main class="content">
         <!-- Overview -->
         <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Overview</div>
               <h2 id="overviewTitle">{{INITIAL_OVERVIEW_TITLE}}</h2>
             </div>
-            <div id="overviewMeta" class="muted" style="font-size: 13px">{{INITIAL_OVERVIEW_META}}</div>
+            <div class="panel-controls">
+              <div id="overviewMeta" class="muted" style="font-size: 13px">{{INITIAL_OVERVIEW_META}}</div>
+              <div class="collapse-icon">▼</div>
+            </div>
           </div>
-          <div class="summary-grid" id="summaryGrid"></div>
+          <div class="panel-body">
+            <div class="summary-grid" id="summaryGrid"></div>
+          </div>
+        </section>
+
+        <section class="glass-panel panel">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
+              <div class="panel-kicker">Automation</div>
+              <h2>Runs</h2>
+            </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+          </div>
+          <div class="panel-body">
+            <div class="submit-grid">
+              <div class="data-card">
+                <div id="runList" class="bucket-body">No runs yet.</div>
+              </div>
+              <div class="data-card">
+                <div class="form-grid-inner" id="runDetail"></div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- Nodes -->
         <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Node Resources</div>
               <h2>Hardware Availability</h2>
             </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
-          <div class="bucket-grid" id="bucketGrid"></div>
+          <div class="panel-body">
+            <div class="bucket-grid" id="bucketGrid"></div>
+          </div>
         </section>
 
         <!-- Decisions -->
         <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Dispatch Decisions</div>
               <h2>Recommendations</h2>
             </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
-          <div class="recommend-grid" id="recommendGrid"></div>
+          <div class="panel-body">
+            <div class="recommend-grid" id="recommendGrid"></div>
+          </div>
         </section>
 
         <!-- Upload & Submit -->
-        <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+        <section class="glass-panel panel collapsed">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Direct Submit</div>
               <h2>Upload Directory & Submit</h2>
             </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
-          <div class="submit-grid">
-            <div class="data-card">
-              <div class="form-grid-inner">
-                <div class="form-group">
-                  <span class="form-label">本地任务目录</span>
-                  <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
+          <div class="panel-body">
+            <div class="submit-grid">
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">本地任务目录</span>
+                    <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">任务名 (可选)</span>
+                    <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">任务画像</span>
+                    <select id="taskProfileSelect" class="input-control"></select>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">提交队列</span>
+                    <select id="queueSelect" class="input-control"></select>
+                  </div>
+                  <div class="submit-actions">
+                    <button id="submitButton" class="button primary">上传并提交</button>
+                    <span id="submitStatus" class="status-pill">等待任务目录</span>
+                  </div>
+                  <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` 或 `job.slurm`</div>
                 </div>
-                <div class="form-group">
-                  <span class="form-label">任务名 (可选)</span>
-                  <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
-                </div>
-                <div class="form-group">
-                  <span class="form-label">任务画像</span>
-                  <select id="taskProfileSelect" class="input-control"></select>
-                </div>
-                <div class="form-group">
-                  <span class="form-label">提交队列</span>
-                  <select id="queueSelect" class="input-control"></select>
-                </div>
-                <div class="submit-actions">
-                  <button id="submitButton" class="button primary">上传并提交</button>
-                  <span id="submitStatus" class="status-pill">等待任务目录</span>
-                </div>
-                <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` 或 `job.slurm`</div>
               </div>
-            </div>
-            <div class="data-card">
-              <div class="form-grid-inner" id="submitPreviewGrid"></div>
-              <div id="submitResult" class="submit-result hidden"></div>
+              <div class="data-card">
+                <div class="form-grid-inner" id="submitPreviewGrid"></div>
+                <div id="submitResult" class="submit-result hidden"></div>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- Template Submit -->
-        <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+        <section class="glass-panel panel collapsed">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Template Generator</div>
               <h2>Auto-Generate PBS Script</h2>
             </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
-          <div class="submit-grid">
-            <div class="data-card">
-              <div class="form-grid-inner">
-                <div class="form-group">
-                  <span class="form-label">软件模板</span>
-                  <select id="templateSoftwareSelect" class="input-control"></select>
+          <div class="panel-body">
+            <div class="submit-grid">
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">软件模板</span>
+                    <select id="templateSoftwareSelect" class="input-control"></select>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">本地输入目录</span>
+                    <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">任务名 (可选)</span>
+                    <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">主输入文件</span>
+                    <select id="templateInputFileSelect" class="input-control"></select>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">提交队列</span>
+                    <select id="templateQueueSelect" class="input-control"></select>
+                  </div>
+                  <div class="submit-actions">
+                      <div class="form-group" style="flex: 1">
+                      <span class="form-label">PPN</span>
+                      <input id="templatePpnInput" class="input-control" type="number" min="1" step="1">
+                      </div>
+                      <div class="form-group" style="flex: 2">
+                      <span class="form-label">Walltime</span>
+                      <input id="templateWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
+                      </div>
+                  </div>
+                  <div class="submit-actions">
+                    <button id="templateSubmitButton" class="button primary">生成脚本并提交</button>
+                    <span id="templateSubmitStatus" class="status-pill">等待模板选择</span>
+                  </div>
+                  <div id="templateNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
                 </div>
-                <div class="form-group">
-                  <span class="form-label">本地输入目录</span>
-                  <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
-                </div>
-                <div class="form-group">
-                  <span class="form-label">任务名 (可选)</span>
-                  <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
-                </div>
-                <div class="form-group">
-                  <span class="form-label">主输入文件</span>
-                  <select id="templateInputFileSelect" class="input-control"></select>
-                </div>
-                <div class="form-group">
-                  <span class="form-label">提交队列</span>
-                  <select id="templateQueueSelect" class="input-control"></select>
-                </div>
-                <div class="submit-actions">
-                    <div class="form-group" style="flex: 1">
-                    <span class="form-label">PPN</span>
-                    <input id="templatePpnInput" class="input-control" type="number" min="1" step="1">
-                    </div>
-                    <div class="form-group" style="flex: 2">
-                    <span class="form-label">Walltime</span>
-                    <input id="templateWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
-                    </div>
-                </div>
-                <div class="submit-actions">
-                  <button id="templateSubmitButton" class="button primary">生成脚本并提交</button>
-                  <span id="templateSubmitStatus" class="status-pill">等待模板选择</span>
-                </div>
-                <div id="templateNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
               </div>
-            </div>
-            <div class="data-card">
-              <div class="form-grid-inner" id="templatePreviewGrid"></div>
-              <div id="templateSubmitResult" class="submit-result hidden"></div>
+              <div class="data-card">
+                <div class="form-grid-inner" id="templatePreviewGrid"></div>
+                <div id="templateSubmitResult" class="submit-result hidden"></div>
+              </div>
             </div>
           </div>
         </section>
 
         <!-- Queue Details -->
-        <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
+        <section class="glass-panel panel collapsed">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
               <div class="panel-kicker">Inspector</div>
               <h2>Queue Details</h2>
             </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>队列</th>
-                  <th>类型</th>
-                  <th>作业</th>
-                  <th>节点</th>
-                  <th>成员节点</th>
-                </tr>
-              </thead>
-              <tbody id="queueTable"></tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="glass-panel panel">
-          <div class="panel-head">
-            <div>
-              <div class="panel-kicker">Automation</div>
-              <h2>Runs</h2>
-            </div>
-          </div>
-          <div class="submit-grid">
-            <div class="data-card">
-              <div id="runList" class="bucket-body">No runs yet.</div>
-            </div>
-            <div class="data-card">
-              <div class="form-grid-inner" id="runDetail"></div>
+          <div class="panel-body">
+            <div class="table-container">
+              <table>
+                <thead>
+                  <tr>
+                    <th>队列</th>
+                    <th>类型</th>
+                    <th>作业</th>
+                    <th>节点</th>
+                    <th>成员节点</th>
+                  </tr>
+                </thead>
+                <tbody id="queueTable"></tbody>
+              </table>
             </div>
           </div>
         </section>

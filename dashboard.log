@@ -1,0 +1,16 @@
+Traceback (most recent call last):
+  File "/Users/chenn/Document2/project_mix_anion/scripts/hpcctl", line 16, in <module>
+    raise SystemExit(main())
+  File "/Users/chenn/Document2/project_mix_anion/src/netbroker/hpcctl.py", line 139, in main
+    return run_dashboard_server(
+  File "/Users/chenn/Document2/project_mix_anion/src/netbroker/dashboard.py", line 600, in run_dashboard_server
+    server = ThreadingHTTPServer((host, port), create_dashboard_handler(service))
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 452, in __init__
+    self.server_bind()
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/http/server.py", line 138, in server_bind
+    socketserver.TCPServer.server_bind(self)
+  File "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/lib/python3.9/socketserver.py", line 466, in server_bind
+    self.socket.bind(self.server_address)
+OSError: [Errno 48] Address already in use
+
+ERROR conda.cli.main_run:execute(127): `conda run python3 scripts/hpcctl dashboard` failed. (See above for error)
