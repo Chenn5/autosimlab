@@ -51,7 +51,7 @@ class DummyAutomation:
         return [{"run_id": "run-1", "status": "queued", "software": "cp2k", "target": "zstu_grjin", "job_id": "123"}]
 
     def worker_once(self):
-        return {"submitted": ["run-1"], "polled": [], "monitored": [], "downloaded": [], "analyzed": [], "reported": []}
+        return {"submitted": ["run-1"], "polled": [], "monitored": []}
 
     def get_run_detail(self, run_id: str):
         return {
@@ -66,7 +66,6 @@ class DummyAutomation:
                 "remote_dir": "/remote/run-1",
             },
             "approvals": [],
-            "events": [{"created_at": "2026-03-14T00:00:00+00:00", "event_type": "run.monitor_warning", "message": "inspect_or_stop"}],
             "step_metrics": [{"step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
             "live_monitor": {
                 "scheduler_state": "running",

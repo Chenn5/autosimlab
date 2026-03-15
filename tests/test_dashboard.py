@@ -440,9 +440,7 @@ class FakeAutomation:
     def get_run_detail(self, run_id: str):
         return {
             "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123"},
-            "events": [{"event_id": 1, "created_at": "2026-03-14T00:00:00+00:00", "event_type": "run.created", "message": "Created"}],
             "approvals": [{"approval_id": 1, "action": "submit", "status": "pending", "created_at": "2026-03-14T00:00:00+00:00"}],
-            "artifacts": [],
             "live_monitor": {
                 "scheduler_state": "running",
                 "health_state": "watch",
@@ -457,7 +455,6 @@ class FakeAutomation:
                 "target_steps": 10,
             },
             "step_metrics": [{"metric_id": 1, "step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
-            "report_text": "# Draft",
         }
 
     def approve(self, run_id: str, *, action: str, note: str | None = None):
@@ -492,10 +489,6 @@ class FakeAutomation:
         record = self.approve(run_id, action="submit", note=note)
         record.status = "cancelled"
         return record
-
-    def open_artifact(self, run_id: str, artifact_id: int):
-        raise RuntimeError("No artifacts in fake automation")
-
 
 def test_dashboard_run_endpoints_return_payloads() -> None:
     service = DashboardService(FakeBroker(_config()))

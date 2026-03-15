@@ -143,6 +143,7 @@ def _write_input_dir(tmp_path: Path) -> Path:
                 "&END GLOBAL",
                 "&MOTION",
                 "  &MD",
+                "    TIMESTEP [fs] 0.5",
                 "    STEPS 10",
                 "  &END MD",
                 "&END MOTION",
@@ -161,6 +162,7 @@ def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
                 "&MOTION",
                 "  &MD",
                 "    STEPS 100",
+                "    TIMESTEP [fs] 0.5",
                 "    TEMPERATURE 450",
                 "    &THERMOSTAT",
                 "    &END THERMOSTAT",
@@ -197,6 +199,7 @@ def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
     assert nvt["is_aimd"] is True
     assert nvt["target_steps"] == 100
     assert nvt["temperature_target_k"] == 450.0
+    assert nvt["timestep_fs"] == 0.5
     assert nvt["ensemble"] == "nvt"
     assert npt["ensemble"] == "npt"
     assert nve["ensemble"] == "nve"
@@ -345,7 +348,7 @@ def test_evaluate_cp2k_aimd_health_uses_cost_only_warning_and_nve_drift() -> Non
     assert nvt_same_drift["health_state"] == "healthy"
 
 
-def test_cp2k_automation_flow_creates_report_and_completes(tmp_path: Path) -> None:
+def test_cp2k_automation_flow_completes_without_postprocessing(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
     service = AutomationService(broker, repo=repo)
@@ -369,52 +372,7 @@ def test_cp2k_automation_flow_creates_report_and_completes(tmp_path: Path) -> No
 
     broker.runner.job_state = "F"
     [run] = service.poll_runs(run.run_id)
-    assert run.status == "postprocessing"
-
-    [run] = service.download_runs(run.run_id)
-    assert "SiC.out" in run.manifest["raw_results"]
-
-    [run] = service.analyze_runs(run.run_id)
-    assert run.analysis["success"] is True
-    assert run.analysis["final_energy"] == -12.2
-
-    [run] = service.draft_reports(run.run_id)
-    assert run.status == "awaiting_report_approval"
-    report_path = Path(run.report_dir) / "report.md"
-    assert report_path.exists()
-    assert "Run Summary" in report_path.read_text(encoding="utf-8")
-
-    run = service.approve(run.run_id, action="finalize-report")
     assert run.status == "completed"
-
-
-def test_download_failure_moves_run_into_download_failed(tmp_path: Path) -> None:
-    broker = FakeBroker(tmp_path)
-    broker.runner.fetch_output = False
-    repo = RunRepository(tmp_path / "runs.sqlite3")
-    service = AutomationService(broker, repo=repo)
-    input_dir = _write_input_dir(tmp_path)
-
-    run = service.create_run(
-        RunSpec(
-            software="cp2k",
-            target="zstu_grjin",
-            input_dir=str(input_dir),
-            task_profile="cp2k",
-        )
-    )
-    run = service.approve(run.run_id, action="submit")
-    broker.runner.job_state = "F"
-    service.poll_runs(run.run_id)
-
-    try:
-        service.download_runs(run.run_id)
-    except RuntimeError:
-        failed = repo.get_run(run.run_id)
-        assert failed.status == "download_failed"
-        assert "does not contain any CP2K output-like file" in (failed.last_error or "")
-    else:
-        raise AssertionError("Expected download failure")
 
 
 def test_worker_lease_prevents_double_acquire(tmp_path: Path) -> None:
@@ -450,6 +408,9 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert run.live_monitor["health_state"] == "healthy"
     assert run.live_monitor["recommendation"] == "continue"
     assert run.live_monitor["ensemble"] == "nve"
+    assert run.live_monitor["timestep_fs"] == 0.5
+    assert run.live_monitor["simulated_time_current_fs"] == 1.5
+    assert run.live_monitor["simulated_time_target_fs"] == 5.0
     assert run.live_monitor["progress_percent"] == 30.0
 
     run.live_monitor["last_progress_at"] = "2026-03-15T00:01:00+00:00"
@@ -555,10 +516,9 @@ def test_worker_once_monitors_running_run_without_postprocessing(tmp_path: Path,
     refreshed = repo.get_run(run.run_id)
     assert refreshed.status == "running"
     assert result["monitored"] == [run.run_id]
-    assert result["downloaded"] == []
 
 
-def test_worker_once_does_not_auto_generate_report_for_completed_run(tmp_path: Path) -> None:
+def test_worker_once_leaves_completed_run_completed(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
     service = AutomationService(broker, repo=repo)
@@ -578,7 +538,5 @@ def test_worker_once_does_not_auto_generate_report_for_completed_run(tmp_path: P
 
     result = service.worker_once()
     refreshed = repo.get_run(run.run_id)
-    assert refreshed.status == "postprocessing"
-    assert result["downloaded"] == []
-    assert result["analyzed"] == []
-    assert result["reported"] == []
+    assert refreshed.status == "completed"
+    assert set(result) == {"submitted", "polled", "monitored"}

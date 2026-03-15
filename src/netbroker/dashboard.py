@@ -3,7 +3,6 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
-import mimetypes
 import re
 import shutil
 import tempfile
@@ -333,22 +332,6 @@ class DashboardService:
     def cancel_run(self, run_id: str, *, note: str | None) -> dict[str, Any]:
         return {"run": asdict(self.automation.cancel(run_id, note=note))}
 
-    def artifact_response(self, run_id: str, artifact_id: int) -> tuple[bytes, str]:
-        artifact = self.automation.open_artifact(run_id, artifact_id)
-        path = Path(artifact.path)
-        if not path.exists() or not path.is_file():
-            raise FileNotFoundError(f"Artifact file not found: {path}")
-        content = path.read_bytes()
-        mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-        if path.suffix.lower() in {".md", ".txt", ".json", ".svg"}:
-            mime = {
-                ".md": "text/markdown; charset=utf-8",
-                ".txt": "text/plain; charset=utf-8",
-                ".json": "application/json; charset=utf-8",
-                ".svg": "image/svg+xml",
-            }.get(path.suffix.lower(), mime)
-        return content, mime
-
 
 def create_dashboard_handler(service: DashboardService):
     class Handler(BaseHTTPRequestHandler):
@@ -388,18 +371,6 @@ def create_dashboard_handler(service: DashboardService):
             if path == "/api/runs":
                 try:
                     self._send_json(service.list_runs())
-                except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
-                return
-
-            if path.startswith("/api/runs/") and "/artifacts/" in path:
-                remainder = path[len("/api/runs/") :].strip("/")
-                run_id, _, artifact_id_text = remainder.partition("/artifacts/")
-                try:
-                    content, content_type = service.artifact_response(unquote(run_id), int(artifact_id_text))
-                    self._send_bytes(content, content_type=content_type)
-                except FileNotFoundError:
-                    self._send_json({"error": "Artifact not found"}, status=HTTPStatus.NOT_FOUND)
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -521,14 +492,6 @@ def create_dashboard_handler(service: DashboardService):
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
-
-        def _send_bytes(self, payload: bytes, *, content_type: str, status: HTTPStatus = HTTPStatus.OK) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
 
     return Handler
 

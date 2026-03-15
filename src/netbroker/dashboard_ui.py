@@ -781,23 +781,18 @@ DASHBOARD_HTML = """<!doctype html>
       return fallback ? String(fallback) : "";
     };
     const displayRunStatus = (status) => {
-      if (["running", "postprocessing", "awaiting_report_approval"].includes(status)) return "running";
       return status;
     };
     const runPriority = (status) => {
       if (status === "running") return 0;
-      if (status === "postprocessing") return 1;
-      if (status === "awaiting_report_approval") return 2;
-      if (status === "queued") return 3;
-      if (status === "submitting") return 4;
-      if (status === "awaiting_submit_approval") return 5;
-      if (status === "awaiting_retry_approval") return 6;
-      if (status === "stalled") return 7;
-      if (status === "submit_failed") return 8;
-      if (status === "download_failed") return 9;
-      if (status === "analysis_failed") return 10;
-      if (status === "completed") return 11;
-      if (status === "cancelled") return 12;
+      if (status === "queued") return 1;
+      if (status === "submitting") return 2;
+      if (status === "awaiting_submit_approval") return 3;
+      if (status === "awaiting_retry_approval") return 4;
+      if (status === "stalled") return 5;
+      if (status === "submit_failed") return 6;
+      if (status === "completed") return 7;
+      if (status === "cancelled") return 8;
       return 99;
     };
     const taskGroupKey = (run) => `${run.target}::${run.software}::${run.job_name || ""}::${run.input_dir || ""}`;
@@ -1009,9 +1004,13 @@ DASHBOARD_HTML = """<!doctype html>
       const html = state.runs.map(run => {
         const active = run.run_id === state.selectedRunId ? " active" : "";
         const attemptsLabel = run.task_attempts > 1 ? ` • ${run.task_attempts} attempts` : "";
+        const timestepFs = run.live_monitor && run.live_monitor.timestep_fs !== null && run.live_monitor.timestep_fs !== undefined
+          ? `${formatNumeric(run.live_monitor.timestep_fs, 3)} fs`
+          : "-";
         return `<button class="target-card${active}" onclick="selectRun('${escapeHtml(run.run_id)}')" style="width:100%; margin-bottom:10px; text-align:left">
           <div class="target-name">${escapeHtml(run.job_name || run.run_id)}</div>
           <div class="target-meta">${escapeHtml(run.software.toUpperCase())} • ${escapeHtml(displayRunStatus(run.status))} • ${escapeHtml(run.queue || "-")}${escapeHtml(attemptsLabel)}</div>
+          <div class="target-meta">time step ${escapeHtml(timestepFs)}</div>
         </button>`;
       }).join("");
       updateElementHTML(els.runList, html);
@@ -1063,6 +1062,29 @@ DASHBOARD_HTML = """<!doctype html>
       return Number(value).toFixed(digits);
     }
 
+    function formatSimulationTimeFs(value) {
+      if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "-";
+      const fs = Number(value);
+      if (fs >= 1000) return `${(fs / 1000).toFixed(2)} ps`;
+      return `${fs.toFixed(1)} fs`;
+    }
+
+    function renderProgressBar(label, fraction, primary, secondary, color) {
+      const percent = Math.max(0, Math.min(100, Number.isFinite(fraction) ? fraction * 100 : 0));
+      return `
+        <div class="form-group">
+          <span class="form-label">${escapeHtml(label)}</span>
+          <div style="display:flex; justify-content:space-between; gap:12px; margin-bottom:8px; font-size:13px">
+            <strong>${escapeHtml(primary || "-")}</strong>
+            <span class="muted">${escapeHtml(secondary || "-")}</span>
+          </div>
+          <div style="height:10px; border-radius:999px; background:rgba(148, 163, 184, 0.18); overflow:hidden">
+            <div style="height:100%; width:${percent.toFixed(2)}%; background:${color}; border-radius:999px"></div>
+          </div>
+        </div>
+      `;
+    }
+
     function renderRunDetail(detail) {
       const run = detail.run;
       const shownStatus = displayRunStatus(run.status);
@@ -1070,19 +1092,11 @@ DASHBOARD_HTML = """<!doctype html>
       const stepMetrics = detail.step_metrics || [];
       const curves = detail.live_curves || {};
       const approvals = detail.approvals || [];
-      const artifacts = detail.artifacts || [];
-      const events = detail.events || [];
       const pending = approvals.find(item => item.status === "pending");
-      const figures = artifacts.filter(item => item.kind === "figure");
-      const report = artifacts.find(item => item.kind === "report");
       const actionButtons = [];
       if (pending?.action === "submit") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','submit')">批准提交</button>`);
       if (pending?.action === "retry") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','retry')">批准重试</button>`);
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" onclick="cancelRun('${escapeHtml(run.run_id)}')">取消任务</button>`);
-      const artifactLinks = artifacts.map(item => `<a href="${escapeHtml(item.url)}" target="_blank">${escapeHtml(item.label)}</a>`).join("<br>") || "-";
-      const figureHtml = figures.map(item => `<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.label)}" style="max-width:100%; border-radius:14px; border:1px solid rgba(255,255,255,0.08); margin-top:10px;">`).join("");
-      const eventsHtml = events.slice(-8).reverse().map(item => `<div style="margin-bottom:8px"><strong>${escapeHtml(item.event_type)}</strong><div class="muted" style="font-size:12px">${escapeHtml(item.created_at)}</div><div>${escapeHtml(item.message)}</div></div>`).join("") || "<div class='muted'>No events.</div>";
-      const reportText = detail.report_text ? `<pre style="white-space:pre-wrap; font-size:13px; line-height:1.6">${escapeHtml(detail.report_text)}</pre>` : "<div class='muted'>No report drafted yet.</div>";
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
       const reasons = Array.isArray(live.reasons) ? live.reasons : [];
@@ -1097,20 +1111,32 @@ DASHBOARD_HTML = """<!doctype html>
       const reasonsHtml = reasons.length
         ? reasons.map(item => `<div style="margin-bottom:6px">• ${escapeHtml(String(item))}</div>`).join("")
         : "<div class='muted'>No structured reasons yet.</div>";
+      const stepFraction = Number(live.progress_percent || 0) / 100;
+      const stepPrimary = `${live.current_step || "-"} / ${live.target_steps || "-"} steps`;
+      const stepSecondary = live.timestep_fs
+        ? `${formatSimulationTimeFs(live.simulated_time_current_fs)} / ${formatSimulationTimeFs(live.simulated_time_target_fs)}`
+        : `${formatNumeric(live.progress_percent, 1)}%`;
+      const runtimeTotal = Number(live.estimated_total_runtime_seconds || 0);
+      const runtimeRemaining = Number(live.estimated_remaining_seconds || 0);
+      const runtimeElapsed = runtimeTotal > 0 ? Math.max(runtimeTotal - runtimeRemaining, 0) : null;
+      const runtimeFraction = runtimeTotal > 0 ? runtimeElapsed / runtimeTotal : 0;
+      const runtimePrimary = runtimeTotal > 0
+        ? `${formatSeconds(runtimeElapsed)} / ${formatSeconds(runtimeTotal)}`
+        : "-";
+      const runtimeSecondary = runtimeTotal > 0
+        ? `ETA ${formatSeconds(live.estimated_remaining_seconds)}`
+        : "ETA -";
       const liveHtml = live && Object.keys(live).length ? `
         <div class="form-group"><span class="form-label">Recommendation</span><div>${escapeHtml(recommendationLabel(live.recommendation))}</div></div>
         <div class="form-group"><span class="form-label">Reasons</span><div>${reasonsHtml}</div></div>
         <div class="form-group"><span class="form-label">Ensemble</span><div>${escapeHtml(String(live.ensemble || "-").toUpperCase())}</div></div>
-        <div class="form-group"><span class="form-label">Current Step</span><div>${escapeHtml(String(live.current_step || "-"))}</div></div>
-        <div class="form-group"><span class="form-label">Target Steps</span><div>${escapeHtml(String(live.target_steps || "-"))}</div></div>
-        <div class="form-group"><span class="form-label">Progress %</span><div>${escapeHtml(String(live.progress_percent || "-"))}</div></div>
+        ${renderProgressBar("Step Progress", stepFraction, stepPrimary, stepSecondary, "#0f766e")}
+        ${renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a")}
         <div class="form-group"><span class="form-label">Last Step Time</span><div>${escapeHtml(String(live.last_step_duration_seconds || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Average Step Time</span><div>${escapeHtml(String(live.average_step_duration_seconds || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Last Progress At</span><div>${escapeHtml(live.last_progress_at || "-")}</div></div>
-        <div class="form-group"><span class="form-label">ETA</span><div>${escapeHtml(formatSeconds(live.estimated_remaining_seconds))}</div></div>
         <div class="form-group"><span class="form-label">Current Temperature / Target</span><div>${escapeHtml(`${formatNumeric(live.temperature_current_k)} / ${formatNumeric(live.temperature_target_k)}`)}</div></div>
         <div class="form-group"><span class="form-label">Energy (a.u.)</span><div>${escapeHtml(formatNumeric(live.energy_current_au, 6))}</div></div>
-        <div class="form-group"><span class="form-label">Estimated Total Runtime</span><div>${escapeHtml(formatSeconds(live.estimated_total_runtime_seconds))}</div></div>
         <div class="form-group"><span class="form-label">Estimated Core Hours</span><div>${escapeHtml(formatNumeric(live.estimated_core_hours, 1))}</div></div>
         <div class="form-group"><span class="form-label">Health</span><div>${escapeHtml(`${live.health_state || "-"}${live.health_message ? " · " + live.health_message : ""}`)}</div></div>
       ` : `<div class="muted">No live progress yet.</div>`;
@@ -1150,10 +1176,6 @@ DASHBOARD_HTML = """<!doctype html>
         ${decisionBanner}
         <div class="form-group"><span class="form-label">Live Curves</span><div>${energyChart}${tempChart}</div></div>
         <div class="form-group"><span class="form-label">Recent Ionic Steps</span><div>${stepTable}</div></div>
-        <div class="form-group"><span class="form-label">Artifacts</span><div>${artifactLinks}</div></div>
-        <div class="form-group"><span class="form-label">Recent Events</span><div>${eventsHtml}</div></div>
-        <div class="form-group"><span class="form-label">Report Preview</span><div>${reportText}</div></div>
-        <div class="form-group"><span class="form-label">Figure Preview</span><div>${figureHtml || "<div class='muted'>No figures yet.</div>"}</div></div>
       `;
       updateElementHTML(els.runDetail, html);
     }

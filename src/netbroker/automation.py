@@ -33,18 +33,14 @@ RUN_STATUS_VALUES = frozenset(
         "submitting",
         "queued",
         "running",
-        "postprocessing",
-        "awaiting_report_approval",
         "completed",
         "submit_failed",
         "stalled",
-        "download_failed",
-        "analysis_failed",
         "awaiting_retry_approval",
         "cancelled",
     }
 )
-APPROVAL_ACTION_VALUES = frozenset({"submit", "retry", "finalize-report"})
+APPROVAL_ACTION_VALUES = frozenset({"submit", "retry"})
 APPROVAL_STATUS_VALUES = frozenset({"pending", "approved", "rejected"})
 REMOTE_STATUS_MARKER = "__NETBROKER_JOB_STATE__:"
 
@@ -112,17 +108,6 @@ class RunEvent:
 
 
 @dataclass
-class ArtifactRecord:
-    artifact_id: int
-    run_id: str
-    kind: str
-    path: str
-    label: str
-    metadata: dict[str, Any]
-    created_at: str
-
-
-@dataclass
 class ApprovalRequest:
     approval_id: int
     run_id: str
@@ -153,19 +138,6 @@ class SchedulerJobStatus:
     raw_state: str
     found: bool = True
     detail: str | None = None
-
-
-@dataclass
-class AnalysisResult:
-    recipe: str
-    success: bool
-    output_file: str | None
-    program_ended: bool
-    final_energy: float | None
-    energy_series: list[float]
-    warnings: list[str]
-    summary: str
-    figure_paths: list[str] = field(default_factory=list)
 
 
 class RunRepository:
@@ -237,32 +209,6 @@ class RunRepository:
                   resolved_note TEXT,
                   created_at TEXT NOT NULL,
                   resolved_at TEXT
-                );
-                CREATE TABLE IF NOT EXISTS artifacts (
-                  artifact_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  run_id TEXT NOT NULL,
-                  kind TEXT NOT NULL,
-                  path TEXT NOT NULL,
-                  label TEXT NOT NULL,
-                  metadata_json TEXT NOT NULL,
-                  created_at TEXT NOT NULL,
-                  UNIQUE(run_id, path)
-                );
-                CREATE TABLE IF NOT EXISTS analysis_jobs (
-                  analysis_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  run_id TEXT NOT NULL,
-                  status TEXT NOT NULL,
-                  error TEXT,
-                  created_at TEXT NOT NULL,
-                  updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS report_drafts (
-                  report_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                  run_id TEXT NOT NULL,
-                  status TEXT NOT NULL,
-                  path TEXT NOT NULL,
-                  created_at TEXT NOT NULL,
-                  updated_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS worker_leases (
                   lease_name TEXT PRIMARY KEY,
@@ -537,44 +483,6 @@ class RunRepository:
             ).fetchall()
         return [_approval_from_row(row) for row in rows]
 
-    def upsert_artifact(
-        self,
-        run_id: str,
-        *,
-        kind: str,
-        path: str,
-        label: str,
-        metadata: dict[str, Any] | None = None,
-    ) -> ArtifactRecord:
-        created_at = _utcnow()
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO artifacts (run_id, kind, path, label, metadata_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(run_id, path) DO UPDATE SET
-                  kind = excluded.kind,
-                  label = excluded.label,
-                  metadata_json = excluded.metadata_json
-                """,
-                (run_id, kind, path, label, _dump_json(metadata or {}), created_at),
-            )
-            row = conn.execute(
-                "SELECT * FROM artifacts WHERE run_id = ? AND path = ?",
-                (run_id, path),
-            ).fetchone()
-        if row is None:
-            raise RuntimeError(f"Could not load artifact {path!r} for run {run_id}")
-        return _artifact_from_row(row)
-
-    def list_artifacts(self, run_id: str) -> list[ArtifactRecord]:
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM artifacts WHERE run_id = ? ORDER BY artifact_id ASC",
-                (run_id,),
-            ).fetchall()
-        return [_artifact_from_row(row) for row in rows]
-
     def upsert_step_metric(
         self,
         run_id: str,
@@ -625,54 +533,6 @@ class RunRepository:
         if descending:
             return metrics
         return metrics
-
-    def upsert_analysis_job(self, run_id: str, *, status: str, error: str | None = None) -> None:
-        now = _utcnow()
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT analysis_id FROM analysis_jobs WHERE run_id = ? ORDER BY analysis_id DESC LIMIT 1",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                conn.execute(
-                    """
-                    INSERT INTO analysis_jobs (run_id, status, error, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (run_id, status, error, now, now),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE analysis_jobs SET status = ?, error = ?, updated_at = ?
-                    WHERE analysis_id = ?
-                    """,
-                    (status, error, now, int(row["analysis_id"])),
-                )
-
-    def upsert_report_draft(self, run_id: str, *, status: str, path: str) -> None:
-        now = _utcnow()
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT report_id FROM report_drafts WHERE run_id = ? ORDER BY report_id DESC LIMIT 1",
-                (run_id,),
-            ).fetchone()
-            if row is None:
-                conn.execute(
-                    """
-                    INSERT INTO report_drafts (run_id, status, path, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (run_id, status, path, now, now),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE report_drafts SET status = ?, path = ?, updated_at = ?
-                    WHERE report_id = ?
-                    """,
-                    (status, path, now, int(row["report_id"])),
-                )
 
     def acquire_worker_lease(self, *, lease_name: str, owner_id: str, ttl_seconds: int) -> bool:
         now = _utcnow()
@@ -827,6 +687,7 @@ class CP2KWorkflowAdapter:
                 monitor_profile=monitor_profile,
                 ensemble=str(aimd_metadata.get("ensemble") or "unknown"),
                 temperature_target_k=_safe_float(aimd_metadata.get("temperature_target_k")),
+                timestep_fs=_safe_float(aimd_metadata.get("timestep_fs")),
             ),
             created_at=created_at,
             updated_at=created_at,
@@ -869,6 +730,8 @@ class CP2KWorkflowAdapter:
                         live["target_steps"] = metadata["target_steps"]
                     if metadata.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
                         live["temperature_target_k"] = metadata["temperature_target_k"]
+                    if metadata.get("timestep_fs") is not None and live.get("timestep_fs") is None:
+                        live["timestep_fs"] = metadata["timestep_fs"]
                     if metadata.get("ensemble") and metadata["ensemble"] != "unknown":
                         live["ensemble"] = metadata["ensemble"]
         if not live.get("is_aimd"):
@@ -956,6 +819,11 @@ class CP2KWorkflowAdapter:
         live["progress_source"] = snapshot["progress_source"]
         live["current_step"] = current_step or previous_step or None
         live["progress_percent"] = _progress_percent(live.get("current_step"), live.get("target_steps"))
+        timestep_fs = _safe_float(live.get("timestep_fs"))
+        current_step_value = _safe_int(live.get("current_step"))
+        target_steps_value = _safe_int(live.get("target_steps"))
+        live["simulated_time_current_fs"] = (current_step_value * timestep_fs) if current_step_value > 0 and timestep_fs else None
+        live["simulated_time_target_fs"] = (target_steps_value * timestep_fs) if target_steps_value > 0 and timestep_fs else None
         live["average_step_duration_seconds"] = average_duration
         live["estimated_remaining_seconds"] = _estimate_remaining_seconds(
             live.get("target_steps"),
@@ -1074,115 +942,6 @@ class CP2KWorkflowAdapter:
             input_file=run.input_file,
         )
 
-    def analyze_outputs(self, run: RunRecord, repo: RunRepository) -> AnalysisResult:
-        raw_dir = Path(run.raw_results_dir)
-        outputs = sorted(path for path in raw_dir.rglob("*.out") if path.is_file() and path.stat().st_size > 0)
-        if not outputs:
-            outputs = sorted(path for path in raw_dir.rglob("*.o*") if path.is_file() and path.stat().st_size > 0)
-        output_file = outputs[0] if outputs else None
-        if output_file is None:
-            raise RuntimeError("No CP2K output (*.out or PBS stdout) was downloaded")
-
-        text = output_file.read_text(encoding="utf-8", errors="replace")
-        energies = [
-            float(match.group(1))
-            for match in re.finditer(
-                r"ENERGY\|.*?:\s+(-?\d+(?:\.\d+)?(?:[Ee][+-]?\d+)?)",
-                text,
-            )
-        ]
-        final_energy = energies[-1] if energies else None
-        program_ended = "PROGRAM ENDED AT" in text or "PROGRAM STOPPED IN" in text
-        warnings: list[str] = []
-        if "SCF run NOT converged" in text:
-            warnings.append("SCF did not converge")
-        if "ABORT" in text:
-            warnings.append("CP2K reported an abort")
-        if "error while loading shared libraries" in text:
-            warnings.append("CP2K binary failed to load required shared libraries")
-        success = program_ended and not warnings
-        summary = (
-            "CP2K run completed and produced a parseable output."
-            if success
-            else "CP2K run finished with warnings or incomplete output."
-        )
-
-        parsed_path = Path(run.parsed_dir) / "analysis.json"
-        figure_path = Path(run.figures_dir) / "energy-summary.svg"
-        analysis = AnalysisResult(
-            recipe=run.analysis_recipe,
-            success=success,
-            output_file=str(output_file),
-            program_ended=program_ended,
-            final_energy=final_energy,
-            energy_series=energies,
-            warnings=warnings,
-            summary=summary,
-            figure_paths=[str(figure_path)],
-        )
-        parsed_payload = asdict(analysis)
-        ensure_parent(parsed_path)
-        parsed_path.write_text(_dump_json(parsed_payload, pretty=True), encoding="utf-8")
-        _write_energy_svg(figure_path, energies, final_energy)
-        repo.upsert_artifact(run.run_id, kind="parsed", path=str(parsed_path), label="analysis.json")
-        repo.upsert_artifact(run.run_id, kind="figure", path=str(figure_path), label="Energy Summary")
-        return analysis
-
-    def draft_report(self, run: RunRecord, analysis: AnalysisResult, repo: RunRepository) -> str:
-        report_path = Path(run.report_dir) / "report.md"
-        figure_refs = []
-        for path in analysis.figure_paths:
-            rel = os.path.relpath(path, run.report_dir)
-            figure_refs.append(f"![{Path(path).stem}]({rel})")
-
-        warnings_text = "\n".join(f"- {item}" for item in analysis.warnings) if analysis.warnings else "- None"
-        final_energy = f"{analysis.final_energy:.12f}" if analysis.final_energy is not None else "N/A"
-        content = "\n".join(
-            [
-                f"# Run Report: {run.job_name}",
-                "",
-                "## Run Summary",
-                "",
-                f"- Run ID: `{run.run_id}`",
-                f"- Software: `{run.software}`",
-                f"- Target: `{run.target}`",
-                f"- Scheduler: `{run.scheduler}`",
-                f"- Queue: `{run.queue or '-'}`",
-                f"- PPN: `{run.ppn or '-'}`",
-                f"- Job ID: `{run.job_id or '-'}`",
-                f"- Remote Dir: `{run.remote_dir or '-'}`",
-                f"- Success: `{analysis.success}`",
-                "",
-                "## Inputs",
-                "",
-                f"- Main input file: `{run.input_file or '-'}`",
-                f"- Analysis recipe: `{run.analysis_recipe}`",
-                "",
-                "## Key Results",
-                "",
-                f"- Program ended cleanly: `{analysis.program_ended}`",
-                f"- Final total energy: `{final_energy}`",
-                f"- Number of energy points: `{len(analysis.energy_series)}`",
-                "",
-                "## Warnings",
-                "",
-                warnings_text,
-                "",
-                "## Figures",
-                "",
-                *(figure_refs or ["No figures were generated."]),
-                "",
-                "## Suggested Next Steps",
-                "",
-                "- Review warnings before trusting downstream interpretation.",
-                "- If this run is acceptable, approve report finalization to mark it completed.",
-            ]
-        )
-        ensure_parent(report_path)
-        report_path.write_text(content, encoding="utf-8")
-        repo.upsert_artifact(run.run_id, kind="report", path=str(report_path), label="Markdown Report")
-        return str(report_path)
-
     def _monitor_fetch_patterns(self, remote_files: dict[str, dict[str, Any]]) -> list[str]:
         names = set(remote_files.keys())
         if any(name.endswith(".ener") for name in names):
@@ -1234,30 +993,14 @@ class AutomationService:
 
     def get_run_detail(self, run_id: str) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
-        report_path = Path(run.report_dir) / "report.md"
-        report_text = report_path.read_text(encoding="utf-8") if report_path.exists() else None
         live_curves = _load_cp2k_live_curves(run)
-        artifacts = []
-        for artifact in self.repo.list_artifacts(run_id):
-            payload = asdict(artifact)
-            payload["url"] = f"/api/runs/{run_id}/artifacts/{artifact.artifact_id}"
-            artifacts.append(payload)
         return {
             "run": self._serialize_run(run),
-            "events": [asdict(event) for event in self.repo.list_events(run_id)],
             "approvals": [asdict(item) for item in self.repo.list_approvals(run_id)],
-            "artifacts": artifacts,
             "live_monitor": run.live_monitor,
             "step_metrics": [asdict(item) for item in self.repo.list_step_metrics(run_id, limit=20, descending=True)],
             "live_curves": live_curves,
-            "report_text": report_text,
         }
-
-    def open_artifact(self, run_id: str, artifact_id: int) -> ArtifactRecord:
-        for artifact in self.repo.list_artifacts(run_id):
-            if artifact.artifact_id == artifact_id:
-                return artifact
-        raise RuntimeError(f"Unknown artifact {artifact_id} for run {run_id}")
 
     def approve(self, run_id: str, *, action: str, note: str | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
@@ -1278,19 +1021,6 @@ class AutomationService:
             run.last_error = None
             self.repo.update_run(run)
             return self.process_submit(run_id)
-        if action == "finalize-report":
-            run.status = "completed"
-            run.updated_at = _utcnow()
-            self.repo.update_run(run)
-            self.repo.add_event(
-                run_id,
-                event_type="report.finalized",
-                status=run.status,
-                message="Marked run completed after report approval",
-                payload={},
-            )
-            self.repo.upsert_report_draft(run_id, status="finalized", path=str(Path(run.report_dir) / "report.md"))
-            return run
         raise RuntimeError(f"Unsupported approval action: {action}")
 
     def cancel(self, run_id: str, *, note: str | None = None) -> RunRecord:
@@ -1311,7 +1041,7 @@ class AutomationService:
 
     def request_retry(self, run_id: str, *, note: str | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
-        if run.status not in {"submit_failed", "stalled", "download_failed", "analysis_failed"}:
+        if run.status not in {"submit_failed", "stalled"}:
             raise RuntimeError(f"Run {run_id} is not in a retryable state")
         latest = self.repo.get_latest_approval(run_id, "retry")
         if latest is None or latest.status != "pending":
@@ -1409,9 +1139,11 @@ class AutomationService:
                     live["recommendation"] = None
                     live["reasons"] = []
             elif status.state == "completed":
-                next_status = "postprocessing"
+                next_status = "completed"
                 run.last_error = None
-                live["health_message"] = "Scheduler marked the job completed; waiting for postprocessing."
+                live["health_message"] = "Scheduler marked the job completed."
+                live["recommendation"] = "continue"
+                live["reasons"] = ["Scheduler marked the job completed."]
             elif status.state in {"failed", "unknown"}:
                 next_status = "stalled"
                 run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
@@ -1481,154 +1213,6 @@ class AutomationService:
                 updated.append(run)
         return updated
 
-    def download_runs(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["postprocessing"])
-        updated: list[RunRecord] = []
-        for run in runs:
-            if not run.remote_dir:
-                continue
-            try:
-                try:
-                    ensured = self.broker.ensure(run.target)
-                    if not ensured.ok:
-                        self.repo.add_event(
-                            run.run_id,
-                            event_type="run.ensure_warning",
-                            status=run.status,
-                            message=ensured.message or f"Pre-download ensure was not ready for {run.target}",
-                            payload={},
-                        )
-                except Exception as exc:
-                    self.repo.add_event(
-                        run.run_id,
-                        event_type="run.ensure_warning",
-                        status=run.status,
-                        message=str(exc),
-                        payload={},
-                    )
-                raw_dir = Path(run.raw_results_dir)
-                raw_dir.mkdir(parents=True, exist_ok=True)
-                command = self.broker.build_fetch_command(
-                    run.target,
-                    remote_path=f"{run.remote_dir}/",
-                    local_path=f"{raw_dir}/",
-                    account=run.account,
-                    includes=self._workflow_for(run.software).download_patterns,
-                )
-                result = self.broker.runner.run(command)
-                if result.returncode != 0:
-                    detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
-                    raise RuntimeError(detail)
-                files = sorted(_relative_files(raw_dir))
-                output_like = [path for path in files if path.endswith(".out") or re.search(r"\.o\d+$", path)]
-                if not output_like:
-                    raise RuntimeError("Downloaded result set does not contain any CP2K output-like file")
-                run.manifest["raw_results"] = files
-                run.updated_at = _utcnow()
-                self.repo.update_run(run)
-                for item in files:
-                    self.repo.upsert_artifact(
-                        run.run_id,
-                        kind="raw",
-                        path=str(raw_dir / item),
-                        label=item,
-                    )
-                self.repo.add_event(
-                    run.run_id,
-                    event_type="run.downloaded",
-                    status=run.status,
-                    message="Downloaded remote result files",
-                    payload={"count": len(files)},
-                )
-                updated.append(run)
-            except Exception as exc:
-                run.status = "download_failed"
-                run.last_error = str(exc)
-                run.updated_at = _utcnow()
-                self.repo.update_run(run)
-                self.repo.add_event(
-                    run.run_id,
-                    event_type="run.download_failed",
-                    status=run.status,
-                    message=str(exc),
-                    payload={},
-                )
-                if run_id:
-                    raise
-        return updated
-
-    def analyze_runs(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["postprocessing"])
-        updated: list[RunRecord] = []
-        for run in runs:
-            if run.analysis:
-                updated.append(run)
-                continue
-            try:
-                workflow = self._workflow_for(run.software)
-                self.repo.upsert_analysis_job(run.run_id, status="running")
-                analysis = workflow.analyze_outputs(run, self.repo)
-                run.analysis = asdict(analysis)
-                run.updated_at = _utcnow()
-                self.repo.update_run(run)
-                self.repo.upsert_analysis_job(run.run_id, status="completed")
-                self.repo.add_event(
-                    run.run_id,
-                    event_type="run.analyzed",
-                    status=run.status,
-                    message="Completed automated analysis",
-                    payload={"success": analysis.success},
-                )
-                updated.append(run)
-            except Exception as exc:
-                self.repo.upsert_analysis_job(run.run_id, status="failed", error=str(exc))
-                run.status = "analysis_failed"
-                run.last_error = str(exc)
-                run.updated_at = _utcnow()
-                self.repo.update_run(run)
-                self.repo.add_event(
-                    run.run_id,
-                    event_type="run.analysis_failed",
-                    status=run.status,
-                    message=str(exc),
-                    payload={},
-                )
-                if run_id:
-                    raise
-        return updated
-
-    def draft_reports(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["postprocessing"])
-        updated: list[RunRecord] = []
-        for run in runs:
-            if not run.analysis:
-                continue
-            latest = self.repo.get_latest_approval(run.run_id, "finalize-report")
-            if latest is not None and latest.status == "pending":
-                updated.append(run)
-                continue
-            workflow = self._workflow_for(run.software)
-            analysis = AnalysisResult(**run.analysis)
-            report_path = workflow.draft_report(run, analysis, self.repo)
-            self.repo.upsert_report_draft(run.run_id, status="pending", path=report_path)
-            self.repo.create_approval_request(
-                run.run_id,
-                action="finalize-report",
-                note="Report is ready for review and finalization.",
-            )
-            run.status = "awaiting_report_approval"
-            run.updated_at = _utcnow()
-            self.repo.update_run(run)
-            self.repo.add_event(
-                run.run_id,
-                event_type="report.drafted",
-                status=run.status,
-                message="Generated report draft",
-                payload={"path": report_path},
-            )
-            updated.append(run)
-        return updated
-
     def worker_once(self) -> dict[str, Any]:
         lease_name = "default-worker"
         if not self.repo.acquire_worker_lease(lease_name=lease_name, owner_id=self._worker_owner, ttl_seconds=90):
@@ -1644,17 +1228,11 @@ class AutomationService:
                     continue
             polled = [run.run_id for run in self.poll_runs()]
             monitored = [run.run_id for run in self.monitor_live_runs()]
-            downloaded: list[str] = []
-            analyzed: list[str] = []
-            reported: list[str] = []
             self.repo.heartbeat_worker_lease(lease_name=lease_name, owner_id=self._worker_owner)
             return {
                 "submitted": submitted,
                 "polled": polled,
                 "monitored": monitored,
-                "downloaded": downloaded,
-                "analyzed": analyzed,
-                "reported": reported,
             }
         finally:
             self.repo.release_worker_lease(lease_name=lease_name, owner_id=self._worker_owner)
@@ -1709,9 +1287,6 @@ class AutomationService:
 
     def _serialize_run(self, run: RunRecord) -> dict[str, Any]:
         payload = asdict(run)
-        payload["approvals"] = [asdict(item) for item in self.repo.list_approvals(run.run_id)]
-        payload["artifacts"] = [asdict(item) for item in self.repo.list_artifacts(run.run_id)]
-        payload["step_metrics"] = [asdict(item) for item in self.repo.list_step_metrics(run.run_id, limit=20, descending=True)]
         return payload
 
 
@@ -1846,18 +1421,6 @@ def _map_slurm_state(raw_state: str) -> str:
     return "unknown"
 
 
-def _artifact_from_row(row: sqlite3.Row) -> ArtifactRecord:
-    return ArtifactRecord(
-        artifact_id=int(row["artifact_id"]),
-        run_id=str(row["run_id"]),
-        kind=str(row["kind"]),
-        path=str(row["path"]),
-        label=str(row["label"]),
-        metadata=_load_json(row["metadata_json"]),
-        created_at=str(row["created_at"]),
-    )
-
-
 def _approval_from_row(row: sqlite3.Row) -> ApprovalRequest:
     return ApprovalRequest(
         approval_id=int(row["approval_id"]),
@@ -1965,6 +1528,7 @@ def _initial_live_monitor(
     monitor_profile: str | None = None,
     ensemble: str = "unknown",
     temperature_target_k: float | None = None,
+    timestep_fs: float | None = None,
 ) -> dict[str, Any]:
     return {
         "scheduler_state": scheduler_state,
@@ -1976,6 +1540,9 @@ def _initial_live_monitor(
         "target_steps": target_steps,
         "current_step": None,
         "progress_percent": 0.0 if target_steps else None,
+        "timestep_fs": timestep_fs,
+        "simulated_time_current_fs": None,
+        "simulated_time_target_fs": (target_steps * timestep_fs) if target_steps and timestep_fs else None,
         "last_step_duration_seconds": None,
         "average_step_duration_seconds": None,
         "last_progress_at": None,
@@ -2017,6 +1584,7 @@ def _normalize_live_monitor(payload: dict[str, Any] | None) -> dict[str, Any]:
 def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
     target_steps: int | None = None
     temperature_target_k: float | None = None
+    timestep_fs: float | None = None
     explicit_ensemble: str | None = None
     thermostat_hint = False
     barostat_hint = False
@@ -2064,6 +1632,9 @@ def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
             if match:
                 temperature_target_k = _safe_float(match.group(1).replace("D", "E"))
             continue
+        if upper.startswith("TIMESTEP"):
+            timestep_fs = _parse_cp2k_timestep_fs(upper)
+            continue
         if upper.startswith("ENSEMBLE"):
             explicit_ensemble = upper.split(None, 1)[1] if " " in upper else ""
         if "THERMOSTAT" in upper or upper.startswith("TEMP_CONTROL"):
@@ -2085,8 +1656,31 @@ def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
         "is_aimd": is_aimd or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)),
         "target_steps": target_steps,
         "temperature_target_k": temperature_target_k,
+        "timestep_fs": timestep_fs,
         "ensemble": ensemble,
     }
+
+
+def _parse_cp2k_timestep_fs(line: str) -> float | None:
+    match = re.search(r"\bTIMESTEP(?:\s+\[([A-Z]+)\])?\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", line)
+    if not match:
+        return None
+    unit = (match.group(1) or "FS").strip().upper()
+    value = _safe_float(match.group(2).replace("D", "E"))
+    if value is None:
+        return None
+    factors = {
+        "FS": 1.0,
+        "FEMTOSECONDS": 1.0,
+        "PS": 1000.0,
+        "PICOSECONDS": 1000.0,
+        "AS": 0.001,
+        "ATTOSECONDS": 0.001,
+    }
+    factor = factors.get(unit)
+    if factor is None:
+        return None
+    return value * factor
 
 
 def _default_cp2k_aimd_monitoring_rules() -> dict[str, Any]:
@@ -2725,49 +2319,3 @@ def _relative_files(root: Path) -> list[str]:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     ]
-
-
-def _write_energy_svg(path: Path, energies: list[float], final_energy: float | None) -> None:
-    ensure_parent(path)
-    width = 640
-    height = 360
-    if not energies:
-        svg = "\n".join(
-            [
-                f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-                '<rect width="100%" height="100%" fill="#f7f4ea"/>',
-                '<text x="40" y="80" font-family="Georgia, serif" font-size="24" fill="#2f241f">CP2K Energy Summary</text>',
-                '<text x="40" y="130" font-family="Georgia, serif" font-size="18" fill="#5a4a42">No energy series was detected.</text>',
-                "</svg>",
-            ]
-        )
-        path.write_text(svg, encoding="utf-8")
-        return
-
-    padding_left = 70
-    padding_top = 40
-    chart_width = width - 110
-    chart_height = height - 110
-    minimum = min(energies)
-    maximum = max(energies)
-    span = maximum - minimum or 1.0
-    points: list[str] = []
-    for index, value in enumerate(energies):
-        x = padding_left + (chart_width * index / max(len(energies) - 1, 1))
-        y = padding_top + chart_height - ((value - minimum) / span * chart_height)
-        points.append(f"{x:.2f},{y:.2f}")
-    final_text = f"{final_energy:.12f}" if final_energy is not None else "N/A"
-    svg = "\n".join(
-        [
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">',
-            '<rect width="100%" height="100%" fill="#f7f4ea"/>',
-            f'<text x="{padding_left}" y="24" font-family="Georgia, serif" font-size="20" fill="#2f241f">CP2K Energy Trajectory</text>',
-            f'<line x1="{padding_left}" y1="{padding_top + chart_height}" x2="{padding_left + chart_width}" y2="{padding_top + chart_height}" stroke="#6b5a52" stroke-width="2"/>',
-            f'<line x1="{padding_left}" y1="{padding_top}" x2="{padding_left}" y2="{padding_top + chart_height}" stroke="#6b5a52" stroke-width="2"/>',
-            f'<polyline fill="none" stroke="#0f766e" stroke-width="3" points="{" ".join(points)}"/>',
-            f'<text x="{padding_left}" y="{height - 32}" font-family="Georgia, serif" font-size="14" fill="#5a4a42">steps: {len(energies)}</text>',
-            f'<text x="{padding_left + 180}" y="{height - 32}" font-family="Georgia, serif" font-size="14" fill="#5a4a42">final energy: {final_text}</text>',
-            "</svg>",
-        ]
-    )
-    path.write_text(svg, encoding="utf-8")

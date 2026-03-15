@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_approve = run_subparsers.add_parser("approve")
     run_approve.add_argument("--json", action="store_true")
     run_approve.add_argument("run_id")
-    run_approve.add_argument("--action", required=True, choices=["submit", "retry", "finalize-report"])
+    run_approve.add_argument("--action", required=True, choices=["submit", "retry"])
     run_approve.add_argument("--note", default=None)
 
     run_cancel = run_subparsers.add_parser("cancel")
@@ -104,18 +104,6 @@ def build_parser() -> argparse.ArgumentParser:
     run_poll = run_subparsers.add_parser("poll")
     run_poll.add_argument("--json", action="store_true")
     run_poll.add_argument("run_id", nargs="?")
-
-    run_download = run_subparsers.add_parser("download")
-    run_download.add_argument("--json", action="store_true")
-    run_download.add_argument("run_id", nargs="?")
-
-    run_analyze = run_subparsers.add_parser("analyze")
-    run_analyze.add_argument("--json", action="store_true")
-    run_analyze.add_argument("run_id", nargs="?")
-
-    run_report = run_subparsers.add_parser("report")
-    run_report.add_argument("--json", action="store_true")
-    run_report.add_argument("run_id", nargs="?")
 
     worker_parser = subparsers.add_parser("worker")
     worker_parser.add_argument("--json", action="store_true")
@@ -234,27 +222,6 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 _print_run_statuses(runs, title="Polled Runs")
             return 0
-        if args.run_command == "download":
-            runs = automation.download_runs(args.run_id)
-            if run_json:
-                print(dumps_pretty({"runs": runs}))
-            else:
-                _print_run_statuses(runs, title="Downloaded Runs")
-            return 0
-        if args.run_command == "analyze":
-            runs = automation.analyze_runs(args.run_id)
-            if run_json:
-                print(dumps_pretty({"runs": runs}))
-            else:
-                _print_run_statuses(runs, title="Analyzed Runs")
-            return 0
-        if args.run_command == "report":
-            runs = automation.draft_reports(args.run_id)
-            if run_json:
-                print(dumps_pretty({"runs": runs}))
-            else:
-                _print_run_statuses(runs, title="Report Drafts")
-            return 0
         parser.error(f"Unknown run subcommand: {args.run_command}")
         return 2
 
@@ -266,7 +233,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(dumps_pretty(result))
             else:
                 print("Worker completed one automation pass.")
-                for key in ("submitted", "polled", "monitored", "downloaded", "analyzed", "reported"):
+                for key in ("submitted", "polled", "monitored"):
                     print(f"  {key:10}: {', '.join(result[key]) or '-'}")
             return 0
         if json_output:
@@ -275,8 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         while True:
             try:
                 result = automation.worker_once()
-                print(f"[worker] submitted={len(result['submitted'])} polled={len(result['polled'])} monitored={len(result['monitored'])} "
-                      f"downloaded={len(result['downloaded'])} analyzed={len(result['analyzed'])} reported={len(result['reported'])}")
+                print(f"[worker] submitted={len(result['submitted'])} polled={len(result['polled'])} monitored={len(result['monitored'])}")
             except Exception as exc:
                 print(f"[worker] {exc}")
             time.sleep(interval)
@@ -535,12 +501,6 @@ def _print_run_detail(detail: dict[str, object]) -> None:
             f"energy={item.get('step_energy') or '-'} temp={item.get('step_temperature') or '-'} "
             f"at={item['observed_at']}"
         )
-    print("Recent Events")
-    events = detail.get("events") or []
-    if not events:
-        print("  -")
-    for event in events[-8:]:
-        print(f"  {event['created_at']}  {event['event_type']}  {event['message']}")
 
 
 def _default_worker_interval(config) -> float:
