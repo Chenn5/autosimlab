@@ -650,16 +650,25 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
-        <!-- Resource Inspector -->
+        <!-- Resource Planner -->
         <section class="glass-panel panel">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
-              <div class="panel-kicker">Resource Inspector</div>
-              <h2>Nodes & Queues</h2>
+              <div class="panel-kicker">Resource Planner</div>
+              <h2>Recommendations, Nodes & Queues</h2>
             </div>
             <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
           <div class="panel-body">
+            <div class="data-card" style="margin-bottom: 16px;">
+              <div class="form-grid-inner" style="margin-bottom: 8px;">
+                <div class="form-group">
+                  <span class="form-label">Dispatch Decisions</span>
+                  <div class="muted">先看当前推荐和 fallback，再往下看节点与队列细节，判断是否需要手动改队列。</div>
+                </div>
+              </div>
+              <div class="recommend-grid" id="recommendGrid"></div>
+            </div>
             <div class="data-card" style="margin-bottom: 16px;">
               <div class="form-grid-inner" style="margin-bottom: 8px;">
                 <div class="form-group">
@@ -691,20 +700,6 @@ DASHBOARD_HTML = """<!doctype html>
                 </table>
               </div>
             </div>
-          </div>
-        </section>
-
-        <!-- Decisions -->
-        <section class="glass-panel panel">
-          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
-            <div class="panel-title-area">
-              <div class="panel-kicker">Dispatch Decisions</div>
-              <h2>Recommendations</h2>
-            </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
-          </div>
-          <div class="panel-body">
-            <div class="recommend-grid" id="recommendGrid"></div>
           </div>
         </section>
 
