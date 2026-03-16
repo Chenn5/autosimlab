@@ -6,14 +6,19 @@ import json
 import re
 import shutil
 import tempfile
+import threading
+import time
 import webbrowser
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from typing import Any
+import errno
+import urllib.error
+import urllib.request
 from urllib.parse import quote, unquote
 
 from .automation import AutomationService
@@ -45,6 +50,46 @@ class DashboardRequestError(RuntimeError):
     def __init__(self, message: str, *, status: HTTPStatus) -> None:
         super().__init__(message)
         self.status = status
+
+
+@dataclass
+class DashboardSessionController:
+    heartbeat_interval_seconds: float = 2.0
+    heartbeat_timeout_seconds: float = 20.0
+    disconnect_grace_seconds: float = 5.0
+    startup_timeout_seconds: float = 60.0
+    started_at: float = field(default_factory=time.monotonic)
+    last_heartbeat_at: float | None = None
+    disconnect_requested_at: float | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def record_heartbeat(self, *, now: float | None = None) -> None:
+        stamp = time.monotonic() if now is None else now
+        with self._lock:
+            self.last_heartbeat_at = stamp
+            self.disconnect_requested_at = None
+
+    def note_disconnect(self, *, now: float | None = None) -> None:
+        stamp = time.monotonic() if now is None else now
+        with self._lock:
+            if self.last_heartbeat_at is not None:
+                self.disconnect_requested_at = stamp
+
+    def should_stop(self, *, now: float | None = None) -> bool:
+        stamp = time.monotonic() if now is None else now
+        with self._lock:
+            if self.last_heartbeat_at is None:
+                return (stamp - self.started_at) >= self.startup_timeout_seconds
+            if self.disconnect_requested_at is not None:
+                return (stamp - self.disconnect_requested_at) >= self.disconnect_grace_seconds
+            return (stamp - self.last_heartbeat_at) >= self.heartbeat_timeout_seconds
+
+    def bootstrap_script(self) -> str:
+        heartbeat_ms = max(int(self.heartbeat_interval_seconds * 1000), 1000)
+        return (
+            "window.__NETBROKER_SESSION_ENABLED = true;"
+            f"window.__NETBROKER_SESSION_HEARTBEAT_MS = {heartbeat_ms};"
+        )
 
 
 from .dashboard_ui import DASHBOARD_HTML
@@ -333,7 +378,7 @@ class DashboardService:
         return {"run": asdict(self.automation.cancel(run_id, note=note))}
 
 
-def create_dashboard_handler(service: DashboardService):
+def create_dashboard_handler(service: DashboardService, session_controller: DashboardSessionController | None = None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
@@ -348,7 +393,7 @@ def create_dashboard_handler(service: DashboardService):
                                 break
                     except Exception:
                         requested_target = None
-                self._send_html(render_dashboard_html(service, requested_target))
+                self._send_html(render_dashboard_html(service, requested_target, session_controller=session_controller))
                 return
 
             if path == "/api/targets":
@@ -387,6 +432,24 @@ def create_dashboard_handler(service: DashboardService):
 
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
+            if path == "/api/session/heartbeat":
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                if session_controller is None:
+                    self._send_json({"error": "Session auto-stop is not enabled"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                session_controller.record_heartbeat()
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/session/disconnect":
+                _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                if session_controller is None:
+                    self._send_json({"error": "Session auto-stop is not enabled"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                session_controller.note_disconnect()
+                self._send_json({"ok": True})
+                return
+
             if path.startswith("/api/targets/") and path.endswith("/submit"):
                 encoded_name = path[len("/api/targets/") : -len("/submit")].strip("/")
                 target_name = unquote(encoded_name)
@@ -496,7 +559,12 @@ def create_dashboard_handler(service: DashboardService):
     return Handler
 
 
-def render_dashboard_html(service: DashboardService, focus_target: str | None) -> str:
+def render_dashboard_html(
+    service: DashboardService,
+    focus_target: str | None,
+    *,
+    session_controller: DashboardSessionController | None = None,
+) -> str:
     targets = service.list_targets()
     target_name = focus_target if focus_target and any(item["name"] == focus_target for item in targets) else None
     if target_name is None and targets:
@@ -545,6 +613,7 @@ def render_dashboard_html(service: DashboardService, focus_target: str | None) -
         "{{INITIAL_RECOMMENDATIONS}}": recommendations,
         "{{INITIAL_SUBMISSION_BAR}}": submission_bar,
         "{{INITIAL_QUEUE_TABLE}}": queue_table,
+        "{{SESSION_BOOTSTRAP}}": session_controller.bootstrap_script() if session_controller else "window.__NETBROKER_SESSION_ENABLED = false;",
     }
     for key, value in replacements.items():
         html = html.replace(key, value)
@@ -558,16 +627,30 @@ def run_dashboard_server(
     port: int = 8787,
     open_browser: bool = False,
     focus_target: str | None = None,
+    session_controller: DashboardSessionController | None = None,
+    reuse_existing: bool = False,
 ) -> int:
     service = DashboardService(broker)
-    server = ThreadingHTTPServer((host, port), create_dashboard_handler(service))
-    url = f"http://{host}:{server.server_address[1]}"
+    try:
+        server = ThreadingHTTPServer((host, port), create_dashboard_handler(service, session_controller=session_controller))
+    except OSError as exc:
+        if reuse_existing and exc.errno == errno.EADDRINUSE and dashboard_is_alive(host, port):
+            url = dashboard_url(host, port)
+            print(f"Dashboard already listening on {url}")
+            if open_browser:
+                webbrowser.open(dashboard_browser_url(host, port, focus_target=focus_target))
+            return 0
+        raise
+    url = dashboard_url(host, server.server_address[1])
     print(f"Dashboard listening on {url}")
+    if session_controller is not None:
+        threading.Thread(
+            target=_watch_dashboard_session,
+            args=(server, session_controller),
+            daemon=True,
+        ).start()
     if open_browser:
-        browser_url = url
-        if focus_target:
-            browser_url = f"{url}/?target={quote(focus_target)}"
-        webbrowser.open(browser_url)
+        webbrowser.open(dashboard_browser_url(host, server.server_address[1], focus_target=focus_target))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -575,6 +658,38 @@ def run_dashboard_server(
     finally:
         server.server_close()
     return 0
+
+
+def dashboard_url(host: str = "127.0.0.1", port: int = 8787) -> str:
+    return f"http://{host}:{port}"
+
+
+def dashboard_browser_url(host: str = "127.0.0.1", port: int = 8787, *, focus_target: str | None = None) -> str:
+    browser_host = "127.0.0.1" if host in {"0.0.0.0", "::"} else host
+    base_url = dashboard_url(browser_host, port)
+    if focus_target:
+        return f"{base_url}/?target={quote(focus_target)}"
+    return f"{base_url}/"
+
+
+def dashboard_is_alive(host: str = "127.0.0.1", port: int = 8787, *, timeout: float = 1.0) -> bool:
+    status_url = f"{dashboard_browser_url(host, port).rstrip('/')}/api/targets"
+    request = urllib.request.Request(status_url, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return 200 <= response.status < 300
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+
+
+def _watch_dashboard_session(server: ThreadingHTTPServer, session_controller: DashboardSessionController) -> None:
+    interval = min(max(session_controller.heartbeat_interval_seconds, 1.0), 5.0)
+    while True:
+        time.sleep(interval)
+        if session_controller.should_stop():
+            print("Dashboard session ended; stopping server.")
+            server.shutdown()
+            return
 
 
 def _recommendation_for(items: list[dict[str, Any]] | list[Any], resource: str) -> Any:

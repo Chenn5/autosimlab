@@ -709,6 +709,8 @@ DASHBOARD_HTML = """<!doctype html>
   </div>
 
   <script>
+    {{SESSION_BOOTSTRAP}}
+
     // Targeted DOM updates to prevent focus/state destruction on auto-refresh
     const updateElementHTML = (el, newHtml) => { if (el && el.innerHTML !== newHtml) { el.innerHTML = newHtml; } };
     const updateElementText = (el, newText) => { if (el && el.textContent !== newText) { el.textContent = newText; } };
@@ -725,6 +727,13 @@ DASHBOARD_HTML = """<!doctype html>
       templatePpnDirty: false,
       runs: [],
       selectedRunId: null,
+    };
+
+    const sessionState = {
+      enabled: Boolean(window.__NETBROKER_SESSION_ENABLED),
+      timer: null,
+      heartbeatMs: Number(window.__NETBROKER_SESSION_HEARTBEAT_MS || 2000),
+      disconnectSent: false,
     };
 
     // DOM Elements
@@ -780,6 +789,53 @@ DASHBOARD_HTML = """<!doctype html>
       if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
       return fallback ? String(fallback) : "";
     };
+
+    async function sendSessionHeartbeat() {
+      if (!sessionState.enabled) return;
+      try {
+        await fetch("/api/session/heartbeat", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}",
+          keepalive: true,
+        });
+        sessionState.disconnectSent = false;
+      } catch (err) {
+        // Browser close detection is best-effort; ignore transient heartbeat failures.
+      }
+    }
+
+    function sendSessionDisconnect() {
+      if (!sessionState.enabled || sessionState.disconnectSent) return;
+      sessionState.disconnectSent = true;
+      try {
+        if (navigator.sendBeacon) {
+          const payload = new Blob(["{}"], {type: "application/json"});
+          navigator.sendBeacon("/api/session/disconnect", payload);
+          return;
+        }
+      } catch (err) {
+        // Fall through to fetch keepalive below.
+      }
+      fetch("/api/session/disconnect", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: "{}",
+        keepalive: true,
+      }).catch(() => {});
+    }
+
+    function startSessionHeartbeat() {
+      if (!sessionState.enabled) return;
+      sendSessionHeartbeat();
+      if (sessionState.timer) clearInterval(sessionState.timer);
+      sessionState.timer = setInterval(sendSessionHeartbeat, Math.max(sessionState.heartbeatMs, 1000));
+    }
+
+    function stopSessionHeartbeat() {
+      if (sessionState.timer) clearInterval(sessionState.timer);
+      sessionState.timer = null;
+    }
     const displayRunStatus = (status) => {
       return status;
     };
@@ -1446,8 +1502,21 @@ DASHBOARD_HTML = """<!doctype html>
     els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
+    window.addEventListener("beforeunload", sendSessionDisconnect);
+    window.addEventListener("pagehide", () => {
+      stopSessionHeartbeat();
+      sendSessionDisconnect();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (!sessionState.enabled) return;
+      if (document.visibilityState === "visible") {
+        sendSessionHeartbeat();
+        if (!sessionState.timer) startSessionHeartbeat();
+      }
+    });
 
     // Boot
+    startSessionHeartbeat();
     loadTargets().then(() => {
         loadSnapshot();
         if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);

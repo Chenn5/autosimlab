@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .automation import AutomationService, RunSpec
 from .config import load_config
-from .dashboard import run_dashboard_server
+from .dashboard import DashboardSessionController, run_dashboard_server
 from .orchestrator import NetBroker
 from .scheduler import QueueInfo, SchedulerSnapshot, build_task_profile_recommendations
 from .system import dumps_pretty
@@ -52,6 +52,16 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard_parser.add_argument("--host", default="127.0.0.1")
     dashboard_parser.add_argument("--port", type=int, default=8787)
     dashboard_parser.add_argument("--open", action="store_true")
+
+    dashboard_session_parser = subparsers.add_parser("dashboard-session")
+    dashboard_session_parser.add_argument("--host", default="127.0.0.1")
+    dashboard_session_parser.add_argument("--port", type=int, default=8787)
+    dashboard_session_parser.add_argument("--open", action="store_true")
+    dashboard_session_parser.add_argument("--focus-target", default=None)
+    dashboard_session_parser.add_argument("--heartbeat-interval", type=float, default=2.0)
+    dashboard_session_parser.add_argument("--heartbeat-timeout", type=float, default=20.0)
+    dashboard_session_parser.add_argument("--disconnect-grace", type=float, default=5.0)
+    dashboard_session_parser.add_argument("--startup-timeout", type=float, default=60.0)
 
     prepare_parser = subparsers.add_parser("prepare-submit")
     prepare_parser.add_argument("--json", action="store_true")
@@ -117,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     json_output = bool(getattr(args, "json", False))
+
     config = load_config(profiles_path=args.profiles, targets_path=args.targets)
     broker = NetBroker(config=config)
     automation = AutomationService(broker)
@@ -129,6 +140,23 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             port=args.port,
             open_browser=bool(args.open),
+        )
+
+    if args.command == "dashboard-session":
+        if json_output:
+            parser.error("dashboard-session does not support --json")
+        return run_dashboard_server(
+            broker=broker,
+            host=args.host,
+            port=args.port,
+            open_browser=bool(args.open),
+            focus_target=args.focus_target,
+            session_controller=DashboardSessionController(
+                heartbeat_interval_seconds=args.heartbeat_interval,
+                heartbeat_timeout_seconds=args.heartbeat_timeout,
+                disconnect_grace_seconds=args.disconnect_grace,
+                startup_timeout_seconds=args.startup_timeout,
+            ),
         )
 
     if args.command == "prepare-submit":

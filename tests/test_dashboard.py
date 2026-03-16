@@ -10,7 +10,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.dashboard import DashboardService, create_dashboard_handler
+from netbroker.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler
 from netbroker.models import AppConfig, EnsureResult, Profile, SubmissionResult, Target
 from netbroker.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
@@ -224,6 +224,66 @@ def test_dashboard_post_submit_endpoint_returns_job_id() -> None:
         assert payload["job_id"] == "777"
         assert payload["queue"] == "gpu"
         assert payload["task_profile"] == "gpumd"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_session_controller_stops_after_disconnect_grace() -> None:
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=2.0,
+        heartbeat_timeout_seconds=20.0,
+        disconnect_grace_seconds=5.0,
+        startup_timeout_seconds=60.0,
+        started_at=0.0,
+    )
+
+    controller.record_heartbeat(now=1.0)
+    assert controller.should_stop(now=4.0) is False
+
+    controller.note_disconnect(now=10.0)
+    assert controller.should_stop(now=14.9) is False
+    assert controller.should_stop(now=15.1) is True
+
+
+def test_session_controller_stops_when_no_client_connects() -> None:
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=2.0,
+        heartbeat_timeout_seconds=20.0,
+        disconnect_grace_seconds=5.0,
+        startup_timeout_seconds=30.0,
+        started_at=0.0,
+    )
+
+    assert controller.should_stop(now=29.0) is False
+    assert controller.should_stop(now=30.1) is True
+
+
+def test_dashboard_session_endpoints_update_controller() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=2.0,
+        heartbeat_timeout_seconds=20.0,
+        disconnect_grace_seconds=5.0,
+        startup_timeout_seconds=60.0,
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service, controller))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("POST", "/api/session/heartbeat", body=b"{}", headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        assert response.status == 200
+        response.read()
+        assert controller.last_heartbeat_at is not None
+
+        conn.request("POST", "/api/session/disconnect", body=b"{}", headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        assert response.status == 200
+        response.read()
+        assert controller.disconnect_requested_at is not None
     finally:
         server.shutdown()
         server.server_close()

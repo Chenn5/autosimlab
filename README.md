@@ -63,6 +63,21 @@ python3 scripts/hpcctl dashboard --open
 ```
 
 默认地址是 `http://127.0.0.1:8787`。
+如果你想要“打开网页后用完即停”的会话模式，也可以直接运行：
+
+```bash
+python3 scripts/hpcctl dashboard-session --open
+```
+
+这个命令会：
+
+- 启动一个 dashboard 会话
+- 自动打开浏览器
+- 当页面关闭后一小会儿自动停止服务
+
+如果你更想“点击一下就开”，也可以直接双击仓库根目录里的 `launch_dashboard.command`。
+原来的 `python3 scripts/hpcctl dashboard --open` 前台启动方式会继续保留。
+
 这个看板会展示：
 
 - 有哪些队列 / 分区

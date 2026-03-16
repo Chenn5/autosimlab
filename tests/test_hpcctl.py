@@ -155,3 +155,12 @@ def test_parser_accepts_prepare_submit_command() -> None:
     assert args.command == "prepare-submit"
     assert args.target == "gengzi"
     assert args.open is True
+
+
+def test_parser_accepts_dashboard_session_command() -> None:
+    parser = build_parser()
+    args = parser.parse_args(["dashboard-session", "--open", "--focus-target", "gengzi"])
+    assert args.command == "dashboard-session"
+    assert args.focus_target == "gengzi"
+    assert args.open is True
+    assert args.port == 8787
