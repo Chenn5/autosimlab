@@ -1,5 +1,7 @@
 import json
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import yaml
@@ -102,6 +104,77 @@ def test_state_store_migrates_legacy_app_support_file(tmp_path: Path, monkeypatc
     assert migrated_path == tmp_path / "autosimlab" / "state.json"
     assert migrated_path.exists()
     assert store.load()["last_target"]["target"] == "alpha"
+
+
+def test_state_store_recovers_from_corrupt_json(tmp_path: Path, capsys) -> None:
+    path = tmp_path / "state.json"
+    path.write_text('{\n  "last_target": {\n    "target": "alpha"\n  }\n}\n}\n', encoding="utf-8")
+    store = StateStore(path=path)
+
+    assert store.load() == {}
+    assert not path.exists()
+    backups = list(tmp_path.glob("state.json.corrupt-*"))
+    assert len(backups) == 1
+    captured = capsys.readouterr()
+    assert "Corrupt state file detected" in captured.err
+    assert str(backups[0]) in captured.err
+
+    store.save({"last_target": {"target": "beta"}})
+    assert store.load()["last_target"]["target"] == "beta"
+
+
+def test_state_store_save_stays_valid_under_concurrent_writes(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "state.json"
+    long_store = StateStore(path=path)
+    short_store = StateStore(path=path)
+    barrier = threading.Barrier(2)
+    original_dump = json.dumps
+
+    def slow_dump(payload, handle, *, indent=None, ensure_ascii=True, **kwargs):
+        text = original_dump(payload, indent=indent, ensure_ascii=ensure_ascii, **kwargs)
+        midpoint = max(1, len(text) // 2)
+        handle.write(text[:midpoint])
+        handle.flush()
+        barrier.wait(timeout=2.0)
+        if payload["last_target"]["target"] == "short":
+            time.sleep(0.02)
+        handle.write(text[midpoint:])
+
+    monkeypatch.setattr("autosimlab.runtime.json.dump", slow_dump)
+
+    long_payload = {
+        "last_target": {
+            "target": "a-much-longer-target-name",
+            "profile": "easyconnect",
+            "candidate_utuns": ["utun4", "utun6"],
+        }
+    }
+    short_payload = {
+        "last_target": {
+            "target": "short",
+            "profile": "vpn",
+            "candidate_utuns": ["utun6"],
+        }
+    }
+
+    errors: list[BaseException] = []
+
+    def writer(store: StateStore, payload: dict[str, object]) -> None:
+        try:
+            store.save(payload)
+        except BaseException as exc:  # pragma: no cover - defensive capture for thread failures
+            errors.append(exc)
+
+    first = threading.Thread(target=writer, args=(long_store, long_payload))
+    second = threading.Thread(target=writer, args=(short_store, short_payload))
+    first.start()
+    second.start()
+    first.join()
+    second.join()
+
+    assert not errors
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    assert payload == long_payload or payload == short_payload
 
 
 def test_run_repository_migrates_legacy_database_file(tmp_path: Path, monkeypatch) -> None:

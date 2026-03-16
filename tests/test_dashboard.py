@@ -1633,3 +1633,30 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+def test_dashboard_internal_errors_are_printed_to_terminal(capsys) -> None:
+    service = DashboardService(FakeBroker(_config()))
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("snapshot exploded")
+
+    service.target_payload = boom
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/targets/alpha/snapshot")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 500
+        assert payload["error"] == "snapshot exploded"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    captured = capsys.readouterr()
+    assert "GET /api/targets/alpha/snapshot" in captured.err
+    assert "RuntimeError: snapshot exploded" in captured.err

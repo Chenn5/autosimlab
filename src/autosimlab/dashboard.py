@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import webbrowser
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
@@ -58,6 +59,12 @@ class DashboardRequestError(RuntimeError):
         super().__init__(message)
         self.status = status
         self.payload = payload or {}
+
+
+def _log_terminal_exception(context: str, exc: BaseException) -> None:
+    print(f"[autosimlab] {context}", file=sys.stderr)
+    traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    sys.stderr.flush()
 
 
 @dataclass
@@ -220,7 +227,8 @@ class DashboardService:
     def _refresh_target_payload_background(self, target_name: str) -> None:
         try:
             self._refresh_target_payload(target_name)
-        except Exception:
+        except Exception as exc:
+            _log_terminal_exception(f"background target refresh failed for {target_name}", exc)
             with self._target_payload_lock:
                 self._target_payload_refreshing.discard(target_name)
 
@@ -802,7 +810,9 @@ class DashboardService:
         if callable(refresh):
             try:
                 refresh(run_id)
-            except Exception:
+            except Exception as exc:
+                label = f"run {run_id}" if run_id else "runs"
+                _log_terminal_exception(f"automation refresh failed for {label}", exc)
                 return
 
     def _serialize_run_payload(self, run: Any) -> dict[str, Any]:
@@ -836,7 +846,10 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 return
 
             if path == "/api/targets":
-                self._send_json({"targets": service.list_targets()})
+                try:
+                    self._send_json({"targets": service.list_targets()})
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/targets/") and path.endswith("/snapshot"):
@@ -848,9 +861,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 except KeyError:
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc)}, status=exc.status)
+                    self._send_dashboard_request_error(exc)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path == "/api/runs":
@@ -858,9 +871,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 try:
                     self._send_json(service.list_runs(force_refresh=force_refresh))
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/runs/"):
@@ -869,9 +882,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 try:
                     self._send_json(service.run_detail(run_id, force_refresh=force_refresh))
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
@@ -917,9 +930,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 except KeyError:
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc)}, status=exc.status)
+                    self._send_dashboard_request_error(exc)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/targets/") and path.endswith("/submit-task"):
@@ -948,9 +961,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 except KeyError:
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc)}, status=exc.status)
+                    self._send_dashboard_request_error(exc)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/targets/") and path.endswith("/submit-generated"):
@@ -978,9 +991,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 except KeyError:
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc)}, status=exc.status)
+                    self._send_dashboard_request_error(exc)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path == "/api/runs/import-remote":
@@ -1003,9 +1016,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         )
                     )
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path == "/api/runs/open-local-data":
@@ -1013,9 +1026,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
                     self._send_json(service.open_runs_local_data_dir())
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/runs/") and path.endswith("/approve"):
@@ -1031,9 +1044,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         )
                     )
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/runs/") and path.endswith("/cancel"):
@@ -1043,9 +1056,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
                     self._send_json(service.cancel_run(run_id, note=payload.get("note")))
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path.startswith("/api/runs/") and path.endswith("/delete"):
@@ -1054,9 +1067,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
                     self._send_json(service.delete_run(run_id))
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             if path == "/api/run-groups/delete":
@@ -1065,9 +1078,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
                     self._send_json(service.delete_run_group(str(payload.get("group_id") or "")))
                 except DashboardRequestError as exc:
-                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
-                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                    self._send_internal_error(exc)
                 return
 
             self._send_json({"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
@@ -1093,6 +1106,20 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()
             self.wfile.write(encoded)
+
+        def _send_internal_error(self, exc: Exception) -> None:
+            _log_terminal_exception(f"{self.command} {self.path}", exc)
+            self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        def _send_dashboard_request_error(
+            self,
+            exc: DashboardRequestError,
+            *,
+            payload: dict[str, Any] | None = None,
+        ) -> None:
+            if exc.status >= HTTPStatus.INTERNAL_SERVER_ERROR:
+                _log_terminal_exception(f"{self.command} {self.path}", exc.__cause__ or exc)
+            self._send_json({"error": str(exc), **(payload or {})}, status=exc.status)
 
     return Handler
 
@@ -1136,6 +1163,7 @@ def render_dashboard_html(
                 initial_status = "VPN 或可达性检查失败"
                 initial_last_updated = payload["ensure"].get("message") or "当前无法获取快照。"
         except Exception as exc:
+            _log_terminal_exception("dashboard initial render failed", exc)
             initial_status = "服务端首屏渲染失败"
             initial_last_updated = str(exc)
 

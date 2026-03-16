@@ -1348,6 +1348,7 @@ DASHBOARD_HTML = """<!doctype html>
         const suffix = options.forceRefresh ? "?refresh=1" : "";
         const res = await fetch(`/api/targets/${encodeURIComponent(targetName)}/snapshot${suffix}`);
         const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to load snapshot for ${targetName}`);
         if (targetName !== state.selectedTarget) return;
         clearSnapshotRetryTimer();
         renderSnapshot(payload);
@@ -2260,6 +2261,7 @@ DASHBOARD_HTML = """<!doctype html>
     async function loadTargets() {
       const res = await fetch("/api/targets");
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load targets");
       state.targets = data.targets || [];
       const currentURL = new URL(window.location.href);
       const reqTgt = currentURL.searchParams.get("target");
@@ -2419,6 +2421,9 @@ DASHBOARD_HTML = """<!doctype html>
     loadTargets().then(() => {
         loadSnapshot();
         if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
+    }).catch((err) => {
+        setStatus("Fetch Failed", "danger");
+        setClientError(String(err));
     });
   </script>
 </body>
