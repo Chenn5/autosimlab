@@ -473,6 +473,26 @@ def test_dashboard_session_endpoints_update_controller() -> None:
         thread.join(timeout=5)
 
 
+def test_watch_dashboard_session_runs_stop_hook_before_shutdown(monkeypatch) -> None:
+    controller = DashboardSessionController(heartbeat_interval_seconds=0.1)
+    events: list[str] = []
+
+    class DummyServer:
+        def shutdown(self) -> None:
+            events.append("shutdown")
+
+    monkeypatch.setattr(dashboard_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(controller, "should_stop", lambda now=None: True)
+
+    dashboard_module._watch_dashboard_session(
+        DummyServer(),
+        controller,
+        session_stop_hook=lambda: events.append("hook"),
+    )
+
+    assert events == ["hook", "shutdown"]
+
+
 def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> None:
     config = AppConfig(
         profiles={

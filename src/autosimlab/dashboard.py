@@ -21,7 +21,7 @@ from email.policy import default as email_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, Callable
 import errno
 import urllib.error
 import urllib.request
@@ -1368,6 +1368,7 @@ def run_dashboard_server(
     open_browser: bool = False,
     focus_target: str | None = None,
     session_controller: DashboardSessionController | None = None,
+    session_stop_hook: Callable[[], None] | None = None,
     reuse_existing: bool = False,
 ) -> int:
     service = DashboardService(broker)
@@ -1386,7 +1387,7 @@ def run_dashboard_server(
     if session_controller is not None:
         threading.Thread(
             target=_watch_dashboard_session,
-            args=(server, session_controller),
+            args=(server, session_controller, session_stop_hook),
             daemon=True,
         ).start()
     if open_browser:
@@ -1422,12 +1423,21 @@ def dashboard_is_alive(host: str = "127.0.0.1", port: int = 8787, *, timeout: fl
         return False
 
 
-def _watch_dashboard_session(server: ThreadingHTTPServer, session_controller: DashboardSessionController) -> None:
+def _watch_dashboard_session(
+    server: ThreadingHTTPServer,
+    session_controller: DashboardSessionController,
+    session_stop_hook: Callable[[], None] | None = None,
+) -> None:
     interval = min(max(session_controller.heartbeat_interval_seconds, 1.0), 5.0)
     while True:
         time.sleep(interval)
         if session_controller.should_stop():
             print("Dashboard session ended; stopping server.")
+            if session_stop_hook is not None:
+                try:
+                    session_stop_hook()
+                except Exception as exc:  # pragma: no cover - defensive cleanup
+                    _log_terminal_exception("Dashboard session stop hook failed.", exc)
             server.shutdown()
             return
 

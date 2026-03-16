@@ -159,8 +159,9 @@ def test_parser_accepts_prepare_submit_command() -> None:
 
 def test_parser_accepts_dashboard_session_command() -> None:
     parser = build_parser()
-    args = parser.parse_args(["dashboard-session", "--open", "--focus-target", "gengzi"])
+    args = parser.parse_args(["dashboard-session", "--open", "--focus-target", "gengzi", "--close-vpn-on-exit"])
     assert args.command == "dashboard-session"
     assert args.focus_target == "gengzi"
+    assert args.close_vpn_on_exit is True
     assert args.open is True
     assert args.port == 8787
