@@ -245,14 +245,23 @@ class DashboardService:
         ppn: str | None = None,
         walltime: str | None = None,
         input_file: str | None = None,
+        project_name: str | None = None,
+        batch_mode: str | None = None,
     ) -> dict[str, Any]:
         selected_mode = (mode or "auto").strip().lower()
+        selected_batch_mode = (batch_mode or "").strip().lower() or None
         target = self._submission_target(target_name)
-        if selected_mode == "auto":
-            return self._submit_auto_task(
+        if selected_batch_mode:
+            if selected_batch_mode != "subdirectories":
+                raise DashboardRequestError(
+                    f"Unsupported batch mode {selected_batch_mode!r}",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            return self._submit_task_batch(
                 target_name,
                 target,
                 uploads,
+                mode=selected_mode,
                 software=software,
                 queue=queue,
                 job_name=job_name,
@@ -260,21 +269,15 @@ class DashboardService:
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                project_name=project_name,
             )
-        if selected_mode == "direct":
-            return self._submit_direct_task(
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-submit-") as (local_dir, folder_name):
+            return self._submit_task_from_local_dir(
                 target_name,
                 target,
-                uploads,
-                queue=queue,
-                job_name=job_name,
-                task_profile=task_profile,
-            )
-        if selected_mode == "generated":
-            return self._submit_generated_task(
-                target_name,
-                target,
-                uploads,
+                local_dir,
+                folder_name=folder_name,
+                mode=selected_mode,
                 software=software,
                 queue=queue,
                 job_name=job_name,
@@ -282,18 +285,19 @@ class DashboardService:
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                project_name=project_name,
+                project_source=f"upload/{folder_name}",
+                input_source=f"upload/{folder_name}",
             )
-        raise DashboardRequestError(
-                f"Unsupported submission mode {selected_mode!r}",
-                status=HTTPStatus.BAD_REQUEST,
-        )
 
-    def _submit_auto_task(
+    def _submit_task_from_local_dir(
         self,
         target_name: str,
         target: Target,
-        uploads: list[dict[str, Any]],
+        local_dir: Path,
         *,
+        folder_name: str,
+        mode: str,
         software: str | None,
         queue: str | None,
         job_name: str | None,
@@ -301,8 +305,12 @@ class DashboardService:
         ppn: str | None,
         walltime: str | None,
         input_file: str | None,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        project_source: str | None = None,
+        input_source: str | None = None,
     ) -> dict[str, Any]:
-        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-submit-") as (local_dir, folder_name):
+        if mode == "auto":
             if _normalize_submit_script(target, local_dir):
                 return self._submit_direct_from_local_dir(
                     target_name,
@@ -325,7 +333,118 @@ class DashboardService:
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                project_id=project_id,
+                project_name=project_name,
+                project_source=project_source,
+                input_source=input_source,
             )
+        if mode == "direct":
+            return self._submit_direct_task(
+                target_name,
+                target,
+                [],
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                local_dir=local_dir,
+                folder_name=folder_name,
+            )
+        if mode == "generated":
+            return self._submit_generated_from_local_dir(
+                target_name,
+                target,
+                local_dir,
+                folder_name=folder_name,
+                software=software,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+                project_id=project_id,
+                project_name=project_name,
+                project_source=project_source,
+                input_source=input_source,
+            )
+        raise DashboardRequestError(
+            f"Unsupported submission mode {mode!r}",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+
+    def _submit_task_batch(
+        self,
+        target_name: str,
+        target: Target,
+        uploads: list[dict[str, Any]],
+        *,
+        mode: str,
+        software: str | None,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        input_file: str | None,
+        project_name: str | None,
+    ) -> dict[str, Any]:
+        with _materialize_uploaded_batches(uploads, temp_prefix="autosimlab-submit-batch-") as payload:
+            normalized_project_name = (project_name or "").strip() or payload["folder_name"]
+            resolved_project: dict[str, str] | None = None
+            if mode in {"auto", "generated"}:
+                resolved_project = self.automation.resolve_project_identity(
+                    project_name=normalized_project_name,
+                    project_source=f"upload/{payload['folder_name']}",
+                    default_name=payload["folder_name"],
+                )
+            submitted: list[dict[str, Any]] = []
+            skipped: list[dict[str, str]] = list(payload["skipped"])
+            for batch in payload["batches"]:
+                try:
+                    result = self._submit_task_from_local_dir(
+                        target_name,
+                        target,
+                        batch["local_dir"],
+                        folder_name=batch["folder_name"],
+                        mode=mode,
+                        software=software,
+                        queue=queue,
+                        job_name=batch["folder_name"],
+                        task_profile=task_profile,
+                        ppn=ppn,
+                        walltime=walltime,
+                        input_file=input_file,
+                        project_id=resolved_project["project_id"] if resolved_project else None,
+                        project_name=resolved_project["project_name"] if resolved_project else normalized_project_name,
+                        project_source=resolved_project["project_source"] if resolved_project else f"upload/{payload['folder_name']}",
+                        input_source=batch["input_source"],
+                    )
+                    submitted.append(
+                        {
+                            "attempt_name": batch["folder_name"],
+                            **result,
+                        }
+                    )
+                except DashboardRequestError as exc:
+                    skipped.append({"name": batch["folder_name"], "reason": str(exc)})
+            if not submitted:
+                raise DashboardRequestError(
+                    "No subdirectories could be submitted",
+                    status=HTTPStatus.BAD_REQUEST,
+                    payload={"skipped": skipped},
+                )
+            response: dict[str, Any] = {
+                "batch_mode": "subdirectories",
+                "root_folder_name": payload["folder_name"],
+                "project_name": normalized_project_name,
+                "submitted": submitted,
+                "submitted_count": len(submitted),
+                "skipped": skipped,
+            }
+            if resolved_project is not None:
+                response["project_id"] = resolved_project["project_id"]
+                response["project_source"] = resolved_project["project_source"]
+            return response
 
     def submit_uploaded_task(
         self,
@@ -335,6 +454,8 @@ class DashboardService:
         queue: str | None,
         job_name: str | None,
         task_profile: str | None,
+        project_name: str | None = None,
+        batch_mode: str | None = None,
     ) -> dict[str, Any]:
         return self.submit_task(
             target_name,
@@ -343,6 +464,8 @@ class DashboardService:
             queue=queue,
             job_name=job_name,
             task_profile=task_profile,
+            project_name=project_name,
+            batch_mode=batch_mode,
         )
 
     def submit_generated_task(
@@ -357,6 +480,8 @@ class DashboardService:
         ppn: str | None,
         walltime: str | None,
         input_file: str | None,
+        project_name: str | None = None,
+        batch_mode: str | None = None,
     ) -> dict[str, Any]:
         return self.submit_task(
             target_name,
@@ -369,6 +494,8 @@ class DashboardService:
             ppn=ppn,
             walltime=walltime,
             input_file=input_file,
+            project_name=project_name,
+            batch_mode=batch_mode,
         )
 
     def _submission_target(self, target_name: str) -> Target:
@@ -415,13 +542,25 @@ class DashboardService:
         queue: str | None,
         job_name: str | None,
         task_profile: str | None,
+        local_dir: Path | None = None,
+        folder_name: str | None = None,
     ) -> dict[str, Any]:
-        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-upload-") as (local_dir, folder_name):
+        if local_dir is not None and folder_name is not None:
             return self._submit_direct_from_local_dir(
                 target_name,
                 target,
                 local_dir,
                 folder_name=folder_name,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+            )
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-upload-") as (materialized_dir, materialized_folder_name):
+            return self._submit_direct_from_local_dir(
+                target_name,
+                target,
+                materialized_dir,
+                folder_name=materialized_folder_name,
                 queue=queue,
                 job_name=job_name,
                 task_profile=task_profile,
@@ -481,6 +620,7 @@ class DashboardService:
         ppn: str | None,
         walltime: str | None,
         input_file: str | None,
+        project_name: str | None = None,
     ) -> dict[str, Any]:
         with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-generated-") as (local_dir, folder_name):
             return self._submit_generated_from_local_dir(
@@ -495,6 +635,9 @@ class DashboardService:
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                project_name=project_name,
+                project_source=f"upload/{folder_name}",
+                input_source=f"upload/{folder_name}",
             )
 
     def _submit_generated_from_local_dir(
@@ -511,6 +654,10 @@ class DashboardService:
         ppn: str | None,
         walltime: str | None,
         input_file: str | None,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        project_source: str | None = None,
+        input_source: str | None = None,
     ) -> dict[str, Any]:
         selected_software = (software or "").strip().lower()
         if not selected_software:
@@ -588,6 +735,10 @@ class DashboardService:
                         queue=selected_queue,
                         ppn=selected_ppn,
                         walltime=selected_walltime,
+                        project_id=project_id,
+                        project_name=project_name,
+                        project_source=project_source,
+                        input_source=input_source,
                     )
                 )
                 run = self.automation.approve(run.run_id, action="submit", note="Submitted from dashboard.")
@@ -605,6 +756,8 @@ class DashboardService:
                     "walltime": run.walltime,
                     "generated_script_name": _expected_script_for_target(target),
                     "run_id": run.run_id,
+                    "project_id": run.manifest.get("project_id"),
+                    "project_name": run.manifest.get("project_name"),
                 }
             script_name, script_content = render_generated_script(
                 target_name,
@@ -925,6 +1078,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
                         task_profile=_first_field(fields, "task_profile"),
+                        project_name=_first_field(fields, "project_name"),
+                        batch_mode=_first_field(fields, "batch_mode"),
                     )
                     self._send_json(result)
                 except KeyError:
@@ -956,6 +1111,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         ppn=_first_field(fields, "ppn"),
                         walltime=_first_field(fields, "walltime"),
                         input_file=_first_field(fields, "input_file"),
+                        project_name=_first_field(fields, "project_name"),
+                        batch_mode=_first_field(fields, "batch_mode"),
                     )
                     self._send_json(result)
                 except KeyError:
@@ -986,6 +1143,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         ppn=_first_field(fields, "ppn"),
                         walltime=_first_field(fields, "walltime"),
                         input_file=_first_field(fields, "input_file"),
+                        project_name=_first_field(fields, "project_name"),
+                        batch_mode=_first_field(fields, "batch_mode"),
                     )
                     self._send_json(result)
                 except KeyError:
@@ -1352,6 +1511,76 @@ def _materialize_uploaded_directory(
                 status=HTTPStatus.BAD_REQUEST,
             )
         yield local_dir, prepared["folder_name"]
+
+
+@contextmanager
+def _materialize_uploaded_batches(
+    uploads: list[dict[str, Any]],
+    *,
+    temp_prefix: str,
+):
+    prepared = _prepare_uploaded_entries(uploads)
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for entry in prepared["entries"]:
+        relative_path = Path(entry["relative_path"])
+        if _should_exclude_upload(relative_path):
+            continue
+        if len(relative_path.parts) < 2:
+            raise DashboardRequestError(
+                "Batch subdirectory upload requires a parent folder that contains multiple top-level subdirectories.",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        group_name = relative_path.parts[0]
+        grouped.setdefault(group_name, []).append(
+            {
+                "relative_path": str(Path(*relative_path.parts[1:])),
+                "file": entry["file"],
+            }
+        )
+
+    if len(grouped) < 2:
+        raise DashboardRequestError(
+            "Batch subdirectory upload requires at least two top-level subdirectories.",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+
+    skipped: list[dict[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix=temp_prefix) as temp_root:
+        batches: list[dict[str, Any]] = []
+        for folder_name, entries in sorted(grouped.items()):
+            local_dir = Path(temp_root) / folder_name
+            local_dir.mkdir(parents=True, exist_ok=True)
+            written_count = 0
+            for entry in entries:
+                relative_path = Path(entry["relative_path"])
+                if not relative_path.parts:
+                    continue
+                destination = local_dir / relative_path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                with destination.open("wb") as handle:
+                    shutil.copyfileobj(entry["file"], handle)
+                written_count += 1
+            if written_count == 0:
+                skipped.append({"name": folder_name, "reason": "All files under this subdirectory were excluded."})
+                continue
+            batches.append(
+                {
+                    "folder_name": folder_name,
+                    "local_dir": local_dir,
+                    "input_source": f"upload/{prepared['folder_name']}/{folder_name}",
+                }
+            )
+
+        if not batches:
+            raise DashboardRequestError(
+                "All uploaded subdirectories were excluded; nothing remains to submit",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        yield {
+            "folder_name": prepared["folder_name"],
+            "batches": batches,
+            "skipped": skipped,
+        }
 
 
 def _prepare_uploaded_entries(uploads: list[dict[str, Any]]) -> dict[str, Any]:

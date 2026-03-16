@@ -59,6 +59,10 @@ class RunSpec:
     queue: str | None = None
     ppn: int | None = None
     walltime: str | None = None
+    project_id: str | None = None
+    project_name: str | None = None
+    project_source: str | None = None
+    input_source: str | None = None
 
 
 @dataclass
@@ -74,6 +78,10 @@ class ImportedRunSpec:
     queue: str | None = None
     ppn: int | None = None
     walltime: str | None = None
+    project_id: str | None = None
+    project_name: str | None = None
+    project_source: str | None = None
+    input_source: str | None = None
 
 
 @dataclass
@@ -741,8 +749,19 @@ class CP2KWorkflowAdapter:
         input_text = (inputs_dir / copied_input).read_text(encoding="utf-8", errors="replace")
         aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
         monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
+        input_source = _normalize_source_label(spec.input_source or str(input_dir)) or str(input_dir)
+        project = _resolve_project_identity(
+            repo,
+            requested_project_id=spec.project_id,
+            requested_project_name=spec.project_name,
+            default_project_name=input_dir.name,
+            project_source=spec.project_source or input_source,
+        )
         manifest = {
-            "input_source": str(input_dir),
+            "input_source": input_source,
+            "project_id": project["project_id"],
+            "project_name": project["project_name"],
+            "project_source": project["project_source"],
             "inputs": sorted(_relative_files(inputs_dir)),
         }
         created_at = _utcnow()
@@ -868,8 +887,19 @@ class CP2KWorkflowAdapter:
         input_text = (inputs_dir / imported_input).read_text(encoding="utf-8", errors="replace")
         aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
         monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
+        input_source = _normalize_source_label(spec.input_source or f"remote:{spec.remote_dir}") or f"remote:{spec.remote_dir}"
+        project = _resolve_project_identity(
+            repo,
+            requested_project_id=spec.project_id,
+            requested_project_name=spec.project_name,
+            default_project_name=Path(spec.remote_dir.rstrip("/")).name,
+            project_source=spec.project_source or input_source,
+        )
         manifest = {
-            "input_source": f"remote:{spec.remote_dir}",
+            "input_source": input_source,
+            "project_id": project["project_id"],
+            "project_name": project["project_name"],
+            "project_source": project["project_source"],
             "inputs": sorted(_relative_files(inputs_dir)),
             "imported_remote_dir": spec.remote_dir,
             "imported_job_id": spec.job_id,
@@ -1252,6 +1282,22 @@ class AutomationService:
             run = refreshed[0]
         return run
 
+    def resolve_project_identity(
+        self,
+        *,
+        project_id: str | None = None,
+        project_name: str | None = None,
+        project_source: str | None = None,
+        default_name: str,
+    ) -> dict[str, str]:
+        return _resolve_project_identity(
+            self.repo,
+            requested_project_id=project_id,
+            requested_project_name=project_name,
+            default_project_name=default_name,
+            project_source=project_source,
+        )
+
     def list_runs(
         self,
         *,
@@ -1329,13 +1375,20 @@ class AutomationService:
         return {"deleted_run_ids": [run.run_id for run in deleted]}
 
     def delete_task_group(self, group_id: str) -> dict[str, Any]:
-        members = [run for run in self.repo.list_runs() if _task_group_metadata(run)["task_group_id"] == group_id]
+        requested_group_id = group_id
+        members = [run for run in self.repo.list_runs() if _project_metadata(run)["project_id"] == group_id]
+        if not members:
+            legacy_matches = [run for run in self.repo.list_runs() if _task_group_metadata(run)["task_group_id"] == group_id]
+            if legacy_matches:
+                project_id = _project_metadata(legacy_matches[0])["project_id"]
+                members = [run for run in self.repo.list_runs() if _project_metadata(run)["project_id"] == project_id]
+                group_id = project_id
         if not members:
             raise RuntimeError(f"Unknown task group: {group_id}")
         deleted = self._delete_runs([run.run_id for run in members])
         return {
             "deleted_run_ids": [run.run_id for run in deleted],
-            "deleted_group_id": group_id,
+            "deleted_group_id": requested_group_id,
         }
 
     def refresh_runs(self, run_id: str | None = None) -> dict[str, list[str]]:
@@ -1618,7 +1671,7 @@ class AutomationService:
 
     def _serialize_run(self, run: RunRecord) -> dict[str, Any]:
         payload = asdict(run)
-        payload.update(_task_group_metadata(run))
+        payload.update(_project_metadata(run))
         return payload
 
 
@@ -1862,6 +1915,77 @@ def _build_run_id() -> str:
     return f"{stamp}-{uuid.uuid4().hex[:8]}"
 
 
+def _build_project_id() -> str:
+    return f"proj_{uuid.uuid4().hex[:12]}"
+
+
+def _normalize_project_name(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _normalize_source_label(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("remote:"):
+        return "remote:" + _trim_path_separators(text[len("remote:") :].strip())
+    return _trim_path_separators(text)
+
+
+def _project_lookup_value(run: RunRecord) -> dict[str, str]:
+    manifest = run.manifest if isinstance(run.manifest, dict) else {}
+    return {
+        "project_id": str(manifest.get("project_id") or "").strip(),
+        "project_name": _normalize_project_name(manifest.get("project_name")),
+        "project_source": _normalize_source_label(manifest.get("project_source")),
+    }
+
+
+def _resolve_project_identity(
+    repo: RunRepository,
+    *,
+    requested_project_id: str | None,
+    requested_project_name: str | None,
+    default_project_name: str,
+    project_source: str | None,
+) -> dict[str, str]:
+    normalized_source = _normalize_source_label(project_source)
+    normalized_name = _normalize_project_name(requested_project_name) or _normalize_project_name(default_project_name)
+    explicit_project_id = str(requested_project_id or "").strip()
+    if explicit_project_id:
+        return {
+            "project_id": explicit_project_id,
+            "project_name": normalized_name or explicit_project_id,
+            "project_source": normalized_source or "-",
+        }
+
+    by_name: dict[str, str] | None = None
+    by_source: dict[str, str] | None = None
+    for run in repo.list_runs():
+        lookup = _project_lookup_value(run)
+        if not by_name and normalized_name and lookup["project_name"] == normalized_name and lookup["project_id"]:
+            by_name = lookup
+        if not by_source and normalized_source and lookup["project_source"] == normalized_source and lookup["project_id"]:
+            by_source = lookup
+        if by_name and by_source:
+            break
+
+    matched = by_name or by_source
+    if matched is not None:
+        return {
+            "project_id": matched["project_id"],
+            "project_name": normalized_name or matched["project_name"] or default_project_name,
+            "project_source": normalized_source or matched["project_source"] or "-",
+        }
+
+    fallback_name = normalized_name or Path(normalized_source.removeprefix("remote:")).name or "project"
+    return {
+        "project_id": _build_project_id(),
+        "project_name": fallback_name,
+        "project_source": normalized_source or "-",
+    }
+
+
 def _scheduler_snapshot_for_run(broker: AutoSimLabBroker, target_name: str, *, account: str) -> Any:
     try:
         return broker.scheduler_snapshot(target_name, account=account)
@@ -1910,15 +2034,32 @@ def _normalize_job_name(value: str) -> str:
     return cleaned or "job"
 
 
-def _task_group_metadata(run: RunRecord) -> dict[str, Any]:
-    source = _task_group_source(run)
-    job_name = _normalize_job_name(run.job_name or "")
-    return {
-        "task_group_id": f"{run.target}::{run.software}::{job_name}::{source}",
-        "task_group_label": _task_group_label(run, source),
-        "task_group_source": source,
-        "is_imported": bool((run.manifest or {}).get("imported_remote_dir")),
+def _project_metadata(run: RunRecord) -> dict[str, Any]:
+    manifest = run.manifest if isinstance(run.manifest, dict) else {}
+    project_source = _normalize_source_label(manifest.get("project_source")) or _task_group_source(run)
+    project_name = _normalize_project_name(manifest.get("project_name")) or _task_group_label(run, project_source)
+    project_id = str(manifest.get("project_id") or "").strip() or _legacy_group_id(run)
+    legacy_source = _task_group_source(run)
+    legacy_label = _task_group_label(run, legacy_source)
+    payload = {
+        "project_id": project_id,
+        "project_name": project_name,
+        "project_source": project_source,
+        "is_imported": bool(manifest.get("imported_remote_dir")),
     }
+    payload.update(
+        {
+            # Backward-compatible aliases for older UI and tests.
+            "task_group_id": _legacy_group_id(run),
+            "task_group_label": legacy_label,
+            "task_group_source": legacy_source,
+        }
+    )
+    return payload
+
+
+def _task_group_metadata(run: RunRecord) -> dict[str, Any]:
+    return _project_metadata(run)
 
 
 def _task_group_source(run: RunRecord) -> str:
@@ -1930,7 +2071,7 @@ def _task_group_source(run: RunRecord) -> str:
         run.input_dir,
     ]
     for candidate in candidates:
-        normalized = _normalize_task_group_source(candidate)
+        normalized = _normalize_source_label(candidate)
         if normalized:
             return normalized
     return "-"
@@ -1945,12 +2086,13 @@ def _task_group_label(run: RunRecord, source: str) -> str:
 
 
 def _normalize_task_group_source(value: Any) -> str:
-    text = str(value or "").strip()
-    if not text:
-        return ""
-    if text.startswith("remote:"):
-        return "remote:" + _trim_path_separators(text[len("remote:") :].strip())
-    return _trim_path_separators(text)
+    return _normalize_source_label(value)
+
+
+def _legacy_group_id(run: RunRecord) -> str:
+    source = _task_group_source(run)
+    job_name = _normalize_job_name(run.job_name or "")
+    return f"{run.target}::{run.software}::{job_name}::{source}"
 
 
 def _trim_path_separators(value: str) -> str:

@@ -140,8 +140,8 @@ class FakeBroker:
         return ["ssh", target_name, *(extra or [])]
 
 
-def _write_input_dir(tmp_path: Path) -> Path:
-    input_dir = tmp_path / "cp2k-case"
+def _write_input_dir(tmp_path: Path, name: str = "cp2k-case") -> Path:
+    input_dir = tmp_path / name
     input_dir.mkdir()
     (input_dir / "SiC.inp").write_text(
         "\n".join(
@@ -522,6 +522,7 @@ def test_delete_task_group_removes_all_member_runs_and_workspaces(tmp_path: Path
     repo = RunRepository(tmp_path / "runs.sqlite3")
     service = AutomationService(broker, repo=repo)
     input_dir = _write_input_dir(tmp_path)
+    other_input_dir = _write_input_dir(tmp_path, "cp2k-other")
 
     first = service.create_run(
         RunSpec(
@@ -545,7 +546,7 @@ def test_delete_task_group_removes_all_member_runs_and_workspaces(tmp_path: Path
         RunSpec(
             software="cp2k",
             target="zstu_grjin",
-            input_dir=str(input_dir),
+            input_dir=str(other_input_dir),
             task_profile="cp2k",
             job_name="sic-other",
         )
@@ -562,6 +563,46 @@ def test_delete_task_group_removes_all_member_runs_and_workspaces(tmp_path: Path
     assert not Path(first.run_dir).exists()
     assert not Path(second.run_dir).exists()
     assert Path(other.run_dir).exists()
+
+
+def test_create_run_reuses_project_id_for_matching_project_name(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    first_input = _write_input_dir(tmp_path, "sic-nvt-300k")
+    second_input = _write_input_dir(tmp_path, "sic-nvt-500k")
+
+    first = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(first_input),
+            task_profile="cp2k",
+            job_name="sic-nvt-300k",
+            project_name="nengliang",
+            project_source="upload/nengliang",
+            input_source="upload/sic-nvt-300k",
+        )
+    )
+    second = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(second_input),
+            task_profile="cp2k",
+            job_name="sic-nvt-500k",
+            project_name="nengliang",
+            project_source="upload/nengliang",
+            input_source="upload/sic-nvt-500k",
+        )
+    )
+
+    runs = {item["run_id"]: item for item in service.list_runs()}
+    assert runs[first.run_id]["project_name"] == "nengliang"
+    assert runs[second.run_id]["project_name"] == "nengliang"
+    assert runs[first.run_id]["project_id"] == runs[second.run_id]["project_id"]
+    assert runs[first.run_id]["project_source"] == "upload/nengliang"
+    assert runs[second.run_id]["project_source"] == "upload/nengliang"
 
 
 def test_build_remote_job_status_command_for_slurm_is_shell_safe(tmp_path: Path) -> None:

@@ -357,6 +357,11 @@ DASHBOARD_HTML = """<!doctype html>
       border-color: rgba(245, 158, 11, 0.3);
       color: var(--warning);
     }
+    .template-chip.target-chip {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.28);
+      color: #c8f1ff;
+    }
     .template-preview {
       min-height: 280px;
       max-height: 520px;
@@ -755,6 +760,10 @@ DASHBOARD_HTML = """<!doctype html>
                       <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
                     </div>
                     <div class="form-group">
+                      <span class="form-label">项目名 (可选)</span>
+                      <input id="projectNameInput" class="input-control" type="text" list="projectNameSuggestions" placeholder="不填则默认上传目录名">
+                    </div>
+                    <div class="form-group">
                       <span class="form-label">任务画像</span>
                       <select id="taskProfileSelect" class="input-control"></select>
                     </div>
@@ -792,6 +801,10 @@ DASHBOARD_HTML = """<!doctype html>
                       <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
                     </div>
                     <div class="form-group">
+                      <span class="form-label">项目名 (可选)</span>
+                      <input id="templateProjectNameInput" class="input-control" type="text" list="projectNameSuggestions" placeholder="不填则默认上传目录名">
+                    </div>
+                    <div class="form-group">
                       <span class="form-label">主输入文件</span>
                       <select id="templateInputFileSelect" class="input-control"></select>
                     </div>
@@ -822,6 +835,7 @@ DASHBOARD_HTML = """<!doctype html>
                 </div>
               </div>
             </div>
+            <datalist id="projectNameSuggestions"></datalist>
           </div>
         </section>
 
@@ -954,6 +968,7 @@ DASHBOARD_HTML = """<!doctype html>
       templatePpnDirty: false,
       runs: [],
       runGroups: [],
+      projectNameSuggestions: [],
       localRunsDataDir: "",
       localRunsDbPath: "",
       selectedRunId: null,
@@ -1015,6 +1030,8 @@ DASHBOARD_HTML = """<!doctype html>
       
       folderInput: document.getElementById("folderInput"),
       jobNameInput: document.getElementById("jobNameInput"),
+      projectNameInput: document.getElementById("projectNameInput"),
+      projectNameSuggestions: document.getElementById("projectNameSuggestions"),
       taskProfileSelect: document.getElementById("taskProfileSelect"),
       queueSelect: document.getElementById("queueSelect"),
       submitButton: document.getElementById("submitButton"),
@@ -1025,6 +1042,7 @@ DASHBOARD_HTML = """<!doctype html>
       tSoftSelect: document.getElementById("templateSoftwareSelect"),
       tFolderInput: document.getElementById("templateFolderInput"),
       tJobNameInput: document.getElementById("templateJobNameInput"),
+      tProjectNameInput: document.getElementById("templateProjectNameInput"),
       tInputFileSelect: document.getElementById("templateInputFileSelect"),
       tQueueSelect: document.getElementById("templateQueueSelect"),
       tPpn: document.getElementById("templatePpnInput"),
@@ -1144,10 +1162,36 @@ DASHBOARD_HTML = """<!doctype html>
       const candidateStamp = String(candidate.updated_at || candidate.created_at || "");
       return candidateStamp > currentStamp ? candidate : current;
     }
-    function groupRunsByTask(runs) {
+    function updateProjectNameSuggestions(runs) {
+      const names = Array.from(new Set(
+        (runs || [])
+          .map(run => String(run.project_name || run.task_group_label || "").trim())
+          .filter(Boolean)
+      )).sort((left, right) => left.localeCompare(right));
+      state.projectNameSuggestions = names;
+      const html = names.map(name => `<option value="${escapeHtml(name)}"></option>`).join("");
+      updateElementHTML(els.projectNameSuggestions, html);
+    }
+    function detectBatchSubdirectoryUpload(files) {
+      const topDirectories = new Set();
+      let hasRootFiles = false;
+      for (const name of uploadedRelativeNames(files)) {
+        const parts = String(name).split('/').filter(Boolean);
+        if (parts.length <= 1) {
+          hasRootFiles = true;
+          continue;
+        }
+        topDirectories.add(parts[0]);
+      }
+      return {
+        enabled: !hasRootFiles && topDirectories.size > 1,
+        subdirectories: Array.from(topDirectories).sort((left, right) => left.localeCompare(right)),
+      };
+    }
+    function groupRunsByProject(runs, selectedTarget) {
       const groups = new Map();
       for (const run of runs || []) {
-        const key = run.task_group_id || `${run.target}::${run.software}::${run.run_id}`;
+        const key = run.project_id || run.task_group_id || `${run.target}::${run.software}::${run.run_id}`;
         const current = groups.get(key) || {
           group_id: key,
           representative: null,
@@ -1164,20 +1208,24 @@ DASHBOARD_HTML = """<!doctype html>
         .map(group => {
           const representative = group.representative || group.runs[0];
           const attempts = [...group.runs].sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+          const targets = Array.from(new Set(attempts.map(item => item.target).filter(Boolean)))
+            .sort((left, right) => String(left).localeCompare(String(right)));
           return {
             group_id: group.group_id,
             representative,
             runs: attempts,
             latest_stamp: group.latest_stamp,
-            task_group_label: representative.task_group_label || representative.job_name || representative.run_id,
-            task_group_source: representative.task_group_source || representative.input_dir || "-",
+            project_name: representative.project_name || representative.task_group_label || representative.job_name || representative.run_id,
+            project_source: representative.project_source || representative.task_group_source || representative.input_dir || "-",
             software: representative.software,
-            target: representative.target,
+            targets,
             status: representative.status,
             attempt_count: attempts.length,
             is_imported: attempts.some(item => Boolean(item.is_imported)),
+            contains_selected_target: !selectedTarget || attempts.some(item => item.target === selectedTarget),
           };
         })
+        .filter(group => group.contains_selected_target)
         .sort((left, right) => String(right.latest_stamp || "").localeCompare(String(left.latest_stamp || "")));
     }
     function findRun(runId) {
@@ -1655,10 +1703,10 @@ DASHBOARD_HTML = """<!doctype html>
         state.localRunsDataDir = payload.local_data_dir || "";
         state.localRunsDbPath = payload.local_runs_db || "";
         renderRunLocalDataMeta();
-        const filtered = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
-        state.runs = filtered;
-        state.runGroups = groupRunsByTask(filtered);
-        const availableRunIds = new Set(filtered.map(run => run.run_id));
+        state.runs = payload.runs || [];
+        updateProjectNameSuggestions(state.runs);
+        state.runGroups = groupRunsByProject(state.runs, state.selectedTarget);
+        const availableRunIds = new Set(state.runGroups.flatMap(group => group.runs.map(run => run.run_id)));
         if (preferredRunId && availableRunIds.has(preferredRunId)) {
           state.selectedRunId = preferredRunId;
         } else if (clearSelection) {
@@ -1693,10 +1741,11 @@ DASHBOARD_HTML = """<!doctype html>
       const html = state.runGroups.map(group => {
         const importedChip = group.is_imported ? `<span class="template-chip">imported</span>` : "";
         const attemptsChip = `<span class="template-chip">${escapeHtml(`${group.attempt_count} attempt${group.attempt_count === 1 ? "" : "s"}`)}</span>`;
+        const targetChips = (group.targets || []).map(renderTargetChip).join("");
         const headerActions = `
           <div class="run-card-actions">
             <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
-            <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">Delete Task Group</button>
+            <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">Delete Project</button>
           </div>
         `;
         const attemptRows = group.runs.map(run => {
@@ -1705,8 +1754,10 @@ DASHBOARD_HTML = """<!doctype html>
           return `
             <div class="run-attempt-row${active}" data-run-action="select-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">
               <div>
-                <div class="target-name" style="font-size:14px; margin-bottom:6px">${escapeHtml(run.run_id)}</div>
-                <div class="target-meta">${escapeHtml(displayRunStatus(run.status))} • queue ${escapeHtml(run.queue || "-")} • job ${escapeHtml(run.job_id || "-")}</div>
+                <div class="target-name" style="font-size:14px; margin-bottom:6px">${escapeHtml(run.job_name || run.run_id)}</div>
+                <div class="template-chip-row" style="margin-top:0; margin-bottom:6px;">${renderTargetChip(run.target || "-")}</div>
+                <div class="target-meta">${escapeHtml(displayRunStatus(run.status))} • queue ${escapeHtml(run.queue || "-")}</div>
+                <div class="target-meta">Run ${escapeHtml(run.run_id)} • job ${escapeHtml(run.job_id || "-")}</div>
                 <div class="target-meta">Created ${escapeHtml(createdAt)}${run.is_imported ? " • imported" : ""}</div>
               </div>
               <div class="run-card-actions">
@@ -1719,10 +1770,10 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="run-group-card">
             <div class="run-group-header">
               <div>
-                <div class="target-name">${escapeHtml(group.task_group_label)}</div>
-                <div class="target-meta">${escapeHtml(String(group.software || "-").toUpperCase())} • ${escapeHtml(group.target || "-")}</div>
-                <div class="target-meta">Source: ${escapeHtml(group.task_group_source || "-")}</div>
-                <div class="template-chip-row">${attemptsChip}${importedChip}</div>
+                <div class="target-name">${escapeHtml(group.project_name)}</div>
+                <div class="target-meta">${escapeHtml(String(group.software || "-").toUpperCase())}</div>
+                <div class="target-meta">Project source: ${escapeHtml(group.project_source || "-")}</div>
+                <div class="template-chip-row">${attemptsChip}${targetChips}${importedChip}</div>
               </div>
               ${headerActions}
             </div>
@@ -1889,8 +1940,8 @@ DASHBOARD_HTML = """<!doctype html>
       const html = `
         <div class="form-group"><span class="form-label">Run ID</span><div>${escapeHtml(run.run_id)}</div></div>
         <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(shownStatus)}</div></div>
-        <div class="form-group"><span class="form-label">Task Group</span><div>${escapeHtml(run.task_group_label || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Task Source</span><div>${escapeHtml(run.task_group_source || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Project</span><div>${escapeHtml(run.project_name || run.task_group_label || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Project Source</span><div>${escapeHtml(run.project_source || run.task_group_source || "-")}</div></div>
         <div class="form-group"><span class="form-label">Job</span><div>${escapeHtml(run.job_id || "-")}</div></div>
         <div class="form-group"><span class="form-label">Queue / PPN</span><div>${escapeHtml(run.queue || "-")} / ${escapeHtml(String(run.ppn || "-"))}</div></div>
         <div class="form-group"><span class="form-label">Imported</span><div>${escapeHtml(run.is_imported ? "yes" : "no")}</div></div>
@@ -2024,7 +2075,7 @@ DASHBOARD_HTML = """<!doctype html>
       try {
         const group = findRunGroup(groupId);
         if (!group) return;
-        if (!window.confirm(runDeleteMessage(`Delete local task group ${group.task_group_label}?`))) return;
+        if (!window.confirm(runDeleteMessage(`Delete local project ${group.project_name}?`))) return;
         const selectedInside = group.runs.some(run => run.run_id === state.selectedRunId);
         const res = await fetch("/api/run-groups/delete", {
           method: "POST",
@@ -2032,8 +2083,8 @@ DASHBOARD_HTML = """<!doctype html>
           body: JSON.stringify({group_id: groupId}),
         });
         const payload = await res.json();
-        if (!res.ok) throw new Error(payload.error || `Failed to delete ${group.task_group_label}`);
-        setRunImportResult("success", `Deleted local task group\nGroup: ${group.task_group_label}\nRuns removed: ${(payload.deleted_run_ids || []).length}`);
+        if (!res.ok) throw new Error(payload.error || `Failed to delete ${group.project_name}`);
+        setRunImportResult("success", `Deleted local project\nProject: ${group.project_name}\nRuns removed: ${(payload.deleted_run_ids || []).length}`);
         await loadRuns({preferredRunId: selectedInside ? null : state.selectedRunId, clearSelection: selectedInside});
       } catch (err) {
         setRunImportResult("error", String(err));
@@ -2091,6 +2142,7 @@ DASHBOARD_HTML = """<!doctype html>
       if(els.queueSelect.disabled !== disabled) els.queueSelect.disabled = disabled;
       if(els.folderInput.disabled !== disabled) els.folderInput.disabled = disabled;
       if(els.jobNameInput.disabled !== disabled) els.jobNameInput.disabled = disabled;
+      if(els.projectNameInput.disabled !== disabled) els.projectNameInput.disabled = disabled;
       if(els.submitButton.disabled !== disabled) els.submitButton.disabled = disabled;
       
       const btnTxt = disabled ? (!target.submit_root ? "No Remote Root" : "Offline") : "等待任务目录";
@@ -2126,7 +2178,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.tQueueSelect.value = selectedTpl.recommended_queue;
       }
 
-      [els.tSoftSelect, els.tFolderInput, els.tJobNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
+      [els.tSoftSelect, els.tFolderInput, els.tJobNameInput, els.tProjectNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
         if(el.disabled !== disabled) el.disabled = disabled;
       });
 
@@ -2152,6 +2204,10 @@ DASHBOARD_HTML = """<!doctype html>
           noteBits.push(`Auto-recommended from local files: ${selectedTpl.software.toUpperCase()}. ${templateRecommendation.reason}`);
         } else if (templateRecommendation && !templateRecommendation.software) {
           noteBits.push(templateRecommendation.reason);
+        }
+        const batchSelection = detectBatchSubdirectoryUpload(Array.from(els.tFolderInput.files || []));
+        if (batchSelection.enabled) {
+          noteBits.push(`Batch mode detected: ${batchSelection.subdirectories.length} top-level subdirectories will become separate attempts in one project.`);
         }
         if (profile?.recommended_now?.queue) noteBits.push(`Task profile ${profile.name} defaults to ${profile.recommended_now.queue}.`);
         if (defaultPpn) noteBits.push(`Whole-node default PPN: ${defaultPpn}.`);
@@ -2187,20 +2243,51 @@ DASHBOARD_HTML = """<!doctype html>
       els.tInputFileSelect.disabled = false;
     }
 
+    function formatBatchSubmitResult(data) {
+      const submitted = data.submitted || [];
+      const skipped = data.skipped || [];
+      const lines = [
+        "Batch submitted",
+        `Project: ${data.project_name || "-"}`,
+        `Attempts submitted: ${submitted.length}`,
+      ];
+      submitted.forEach(item => {
+        const idPart = item.run_id ? `run ${item.run_id}` : (item.job_id ? `job ${item.job_id}` : "submitted");
+        lines.push(`- ${item.attempt_name || item.job_name || "-"}: ${idPart}`);
+      });
+      if (skipped.length) {
+        lines.push("Skipped:");
+        skipped.forEach(item => {
+          lines.push(`- ${item.name || "-"}: ${item.reason || "-"}`);
+        });
+      }
+      return lines.join("\\n");
+    }
+
+    function renderTargetChip(targetName) {
+      return `<span class="template-chip target-chip">Cluster ${escapeHtml(targetName || "-")}</span>`;
+    }
+
     async function submitUploadedTask() {
       if (!state.currentPayload) return;
       const files = Array.from(els.folderInput.files || []);
       if(files.length === 0) {
         els.submitStatus.textContent = "无文件"; return;
       }
+      const batchSelection = detectBatchSubdirectoryUpload(files);
       els.submitButton.disabled = true;
-      els.submitStatus.textContent = "Uploading...";
+      els.submitStatus.textContent = batchSelection.enabled ? "Submitting batch..." : "Uploading...";
       els.submitResult.className = "submit-result hidden";
       
       const fd = new FormData();
       fd.append("mode", "direct");
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
-      if(els.jobNameInput.value) fd.append("job_name", els.jobNameInput.value.trim());
+      if(batchSelection.enabled) {
+        fd.append("batch_mode", "subdirectories");
+      } else if(els.jobNameInput.value) {
+        fd.append("job_name", els.jobNameInput.value.trim());
+      }
+      if(els.projectNameInput.value) fd.append("project_name", els.projectNameInput.value.trim());
       if(els.taskProfileSelect.value) fd.append("task_profile", els.taskProfileSelect.value);
       if(els.queueSelect.value) fd.append("queue", els.queueSelect.value);
 
@@ -2209,7 +2296,9 @@ DASHBOARD_HTML = """<!doctype html>
         const data = await res.json();
         if(!res.ok) throw new Error(data.error);
         els.submitResult.className = "submit-result success";
-        els.submitResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nRemote: ${data.remote_dir}`;
+        els.submitResult.textContent = data.batch_mode
+          ? formatBatchSubmitResult(data)
+          : `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nRemote: ${data.remote_dir}`;
         els.submitStatus.textContent = "Done";
         loadSnapshot();
       } catch (err) {
@@ -2224,16 +2313,21 @@ DASHBOARD_HTML = """<!doctype html>
       if(files.length === 0) {
         els.tSubStatus.textContent = "无文件"; return;
       }
+      const batchSelection = detectBatchSubdirectoryUpload(files);
       const selectedTpl = (state.currentPayload.generated_templates || []).find(t => t.software === els.tSoftSelect.value) || null;
       els.tSubBtn.disabled = true;
-      els.tSubStatus.textContent = state.submissionMode === "auto" ? "Detecting..." : "Generating...";
+      els.tSubStatus.textContent = batchSelection.enabled
+        ? "Submitting batch..."
+        : (state.submissionMode === "auto" ? "Detecting..." : "Generating...");
       els.tSubResult.className = "submit-result hidden";
 
       const fd = new FormData();
       fd.append("mode", state.submissionMode === "auto" ? "auto" : "generated");
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
+      if(batchSelection.enabled) fd.append("batch_mode", "subdirectories");
       if(els.tSoftSelect.value) fd.append("software", els.tSoftSelect.value);
-      if(els.tJobNameInput.value) fd.append("job_name", els.tJobNameInput.value.trim());
+      if(!batchSelection.enabled && els.tJobNameInput.value) fd.append("job_name", els.tJobNameInput.value.trim());
+      if(els.tProjectNameInput.value) fd.append("project_name", els.tProjectNameInput.value.trim());
       if(selectedTpl?.task_profile) fd.append("task_profile", selectedTpl.task_profile);
       if(els.tQueueSelect.value) fd.append("queue", els.tQueueSelect.value);
       if(els.tPpn.value) fd.append("ppn", els.tPpn.value.trim());
@@ -2245,9 +2339,14 @@ DASHBOARD_HTML = """<!doctype html>
         const data = await res.json();
         if(!res.ok) throw new Error(data.error);
         els.tSubResult.className = "submit-result success";
-        const extraLine = data.ppn ? `\nPPN: ${data.ppn}` : "";
-        const runLine = data.run_id ? `\nRun ID: ${data.run_id}` : "";
-        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}${runLine}\nQueue: ${data.queue}${extraLine}\nRemote: ${data.remote_dir}`;
+        if (data.batch_mode) {
+          els.tSubResult.textContent = formatBatchSubmitResult(data);
+        } else {
+          const extraLine = data.ppn ? `\nPPN: ${data.ppn}` : "";
+          const runLine = data.run_id ? `\nRun ID: ${data.run_id}` : "";
+          const projectLine = data.project_name ? `\nProject: ${data.project_name}` : "";
+          els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}${runLine}${projectLine}\nQueue: ${data.queue}${extraLine}\nRemote: ${data.remote_dir}`;
+        }
         els.tSubStatus.textContent = "Done";
         loadSnapshot();
       } catch (err) {
@@ -2375,8 +2474,10 @@ DASHBOARD_HTML = """<!doctype html>
       if (state.currentPayload) renderSubmissionModule(state.currentPayload);
     });
     els.folderInput.addEventListener("change", () => {
-       const f = els.folderInput.files[0];
-       if(f && !els.jobNameInput.value) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+       const files = Array.from(els.folderInput.files || []);
+       const f = files[0];
+       const batchSelection = detectBatchSubdirectoryUpload(files);
+       if(f && !els.jobNameInput.value && !batchSelection.enabled) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
     });
     els.taskProfileSelect.addEventListener("change", () => {
       state.submitQueueDirty = false;
@@ -2384,8 +2485,10 @@ DASHBOARD_HTML = """<!doctype html>
     });
     els.queueSelect.addEventListener("change", () => { state.submitQueueDirty = true; });
     els.tFolderInput.addEventListener("change", () => {
-       const f = els.tFolderInput.files[0];
-       if(f && !els.tJobNameInput.value) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+       const files = Array.from(els.tFolderInput.files || []);
+       const f = files[0];
+       const batchSelection = detectBatchSubdirectoryUpload(files);
+       if(f && !els.tJobNameInput.value && !batchSelection.enabled) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
        state.templateSoftwareDirty = false;
        renderTemplatePanel(state.currentPayload); // refresh files
     });

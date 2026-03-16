@@ -1247,12 +1247,110 @@ def test_dashboard_get_runs_includes_task_group_metadata(tmp_path: Path) -> None
     payload = service.list_runs()
 
     assert payload["runs"][0]["run_id"] == imported["run"]["run_id"]
+    assert payload["runs"][0]["project_id"]
+    assert payload["runs"][0]["project_name"] == "20260314-120000-sic"
+    assert payload["runs"][0]["project_source"] == "remote:~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
     assert payload["runs"][0]["task_group_id"]
     assert payload["runs"][0]["task_group_label"] == payload["runs"][0]["job_name"]
     assert payload["runs"][0]["task_group_source"] == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
     assert payload["runs"][0]["is_imported"] is True
     assert payload["local_data_dir"] == str(tmp_path)
     assert payload["local_runs_db"] == str(tmp_path / "runs.sqlite3")
+
+
+def test_dashboard_service_reuses_project_id_across_targets(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={"hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app")},
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="hillstone",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={"default": "any", "cp2k": "cpu_fullnode_flexible"},
+            ),
+            "gengzi": Target(
+                name="gengzi",
+                kind="hpc",
+                vpn_profile="hillstone",
+                scheduler="slurm",
+                submit_root="~/autosimlab-runs/gengzi",
+                ssh_alias="gengzi",
+                submit_command="sbatch",
+                task_profiles={"default": "any", "cp2k": "cpu_fullnode_flexible"},
+            ),
+        },
+    )
+    service = _dashboard_service_with_temp_repo(FakeBroker(config), tmp_path)
+    first_input = _write_cp2k_input_dir(tmp_path, "sic-nvt-300k")
+    second_input = _write_cp2k_input_dir(tmp_path, "sic-nvt-500k")
+
+    first = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(first_input),
+            task_profile="cp2k",
+            job_name="sic-nvt-300k",
+            project_name="nengliang",
+            project_source="upload/nengliang",
+            input_source="upload/sic-nvt-300k",
+        )
+    )
+    second = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="gengzi",
+            input_dir=str(second_input),
+            task_profile="cp2k",
+            job_name="sic-nvt-500k",
+            project_name="nengliang",
+            project_source="upload/nengliang",
+            input_source="upload/sic-nvt-500k",
+        )
+    )
+
+    runs = {item["run_id"]: item for item in service.list_runs()["runs"]}
+    assert runs[first.run_id]["project_id"] == runs[second.run_id]["project_id"]
+    assert runs[first.run_id]["project_name"] == "nengliang"
+    assert runs[second.run_id]["project_name"] == "nengliang"
+    assert {runs[first.run_id]["target"], runs[second.run_id]["target"]} == {"zstu_grjin", "gengzi"}
+
+
+def test_dashboard_service_submit_task_batches_subdirectories_into_one_project(tmp_path: Path) -> None:
+    service, _ = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "nengliang/sic-nvt-300k/SiC.inp", "file": _bytes_file(b"&GLOBAL\n&MOTION\n&MD\nSTEPS 10\n&END MD\n&END MOTION\n")},
+        {"filename": "nengliang/sic-nvt-500k/SiC.inp", "file": _bytes_file(b"&GLOBAL\n&MOTION\n&MD\nSTEPS 10\n&END MD\n&END MOTION\n")},
+        {"filename": "nengliang/bad-case/README.txt", "file": _bytes_file(b"missing cp2k inputs\n")},
+    ]
+
+    payload = service.submit_task(
+        "zstu_grjin",
+        uploads,
+        mode="generated",
+        software="cp2k",
+        queue="sugon",
+        task_profile="cp2k",
+        input_file="SiC.inp",
+        project_name="nengliang",
+        batch_mode="subdirectories",
+    )
+
+    assert payload["batch_mode"] == "subdirectories"
+    assert payload["project_name"] == "nengliang"
+    assert payload["submitted_count"] == 2
+    assert {item["attempt_name"] for item in payload["submitted"]} == {"sic-nvt-300k", "sic-nvt-500k"}
+    assert {item["project_id"] for item in payload["submitted"]} == {payload["project_id"]}
+    assert payload["skipped"]
+    assert payload["skipped"][0]["name"] == "bad-case"
+
+    runs = service.automation.list_runs()
+    assert {item["job_name"] for item in runs} == {"sic-nvt-300k", "sic-nvt-500k"}
+    assert {item["project_id"] for item in runs} == {payload["project_id"]}
 
 
 def test_dashboard_open_local_runs_data_dir_endpoint_opens_folder(tmp_path: Path, monkeypatch) -> None:
