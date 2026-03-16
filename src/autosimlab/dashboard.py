@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from email.parser import BytesParser
 from email.policy import default as email_policy
@@ -127,6 +128,101 @@ class DashboardService:
         payload["generated_templates"] = template_defaults(target, resources)
         return payload
 
+    def submit_task(
+        self,
+        target_name: str,
+        uploads: list[dict[str, Any]],
+        *,
+        mode: str | None,
+        software: str | None = None,
+        queue: str | None = None,
+        job_name: str | None = None,
+        task_profile: str | None = None,
+        ppn: str | None = None,
+        walltime: str | None = None,
+        input_file: str | None = None,
+    ) -> dict[str, Any]:
+        selected_mode = (mode or "auto").strip().lower()
+        target = self._submission_target(target_name)
+        if selected_mode == "auto":
+            return self._submit_auto_task(
+                target_name,
+                target,
+                uploads,
+                software=software,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+            )
+        if selected_mode == "direct":
+            return self._submit_direct_task(
+                target_name,
+                target,
+                uploads,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+            )
+        if selected_mode == "generated":
+            return self._submit_generated_task(
+                target_name,
+                target,
+                uploads,
+                software=software,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+            )
+        raise DashboardRequestError(
+                f"Unsupported submission mode {selected_mode!r}",
+                status=HTTPStatus.BAD_REQUEST,
+        )
+
+    def _submit_auto_task(
+        self,
+        target_name: str,
+        target: Target,
+        uploads: list[dict[str, Any]],
+        *,
+        software: str | None,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        input_file: str | None,
+    ) -> dict[str, Any]:
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-submit-") as (local_dir, folder_name):
+            if _normalize_submit_script(target, local_dir):
+                return self._submit_direct_from_local_dir(
+                    target_name,
+                    target,
+                    local_dir,
+                    folder_name=folder_name,
+                    queue=queue,
+                    job_name=job_name,
+                    task_profile=task_profile,
+                )
+            return self._submit_generated_from_local_dir(
+                target_name,
+                target,
+                local_dir,
+                folder_name=folder_name,
+                software=software,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+            )
+
     def submit_uploaded_task(
         self,
         target_name: str,
@@ -136,66 +232,14 @@ class DashboardService:
         job_name: str | None,
         task_profile: str | None,
     ) -> dict[str, Any]:
-        target = self.config.target(target_name)
-        if target.kind != "hpc":
-            raise DashboardRequestError(f"Target {target_name} is not an HPC target", status=HTTPStatus.NOT_FOUND)
-        if not target.submit_root:
-            raise DashboardRequestError(
-                f"Target {target_name} missing submit_root in config/net/targets.yaml",
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        if not uploads:
-            raise DashboardRequestError("No uploaded files were provided", status=HTTPStatus.BAD_REQUEST)
-
-        prepared = _prepare_uploaded_entries(uploads)
-        task_profiles = target.resolved_task_profiles()
-        selected_profile = _selected_task_profile_name(task_profiles, task_profile, default_name="default")
-        normalized_queue = queue.strip() if queue and queue.strip() else None
-        if not normalized_queue:
-            snapshot = self.broker.scheduler_snapshot(target_name)
-            normalized_queue = task_profile_recommendation(snapshot.queues, task_profiles, selected_profile).recommended_now.queue
-            if not normalized_queue:
-                raise DashboardRequestError(
-                    f"No queue recommendation is available for task profile {selected_profile} on {target_name}",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-        with tempfile.TemporaryDirectory(prefix="autosimlab-upload-") as temp_root:
-            local_dir = Path(temp_root) / prepared["folder_name"]
-            local_dir.mkdir(parents=True, exist_ok=True)
-            written_count = 0
-            for entry in prepared["entries"]:
-                relative_path = Path(entry["relative_path"])
-                if _should_exclude_upload(relative_path):
-                    continue
-                destination = local_dir / relative_path
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with destination.open("wb") as handle:
-                    shutil.copyfileobj(entry["file"], handle)
-                written_count += 1
-
-            if written_count == 0:
-                raise DashboardRequestError(
-                    "All uploaded files were excluded; nothing remains to submit",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-
-            expected_script = _expected_script_for_target(target)
-            if not (local_dir / expected_script).exists():
-                raise DashboardRequestError(
-                    f"Uploaded task directory must contain {expected_script} at its root",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-
-            result = self.broker.submit_task_directory(
-                target_name,
-                local_dir,
-                queue=normalized_queue,
-                job_name=job_name or prepared["folder_name"],
-            )
-        return {
-            **asdict(result),
-            "task_profile": selected_profile,
-        }
+        return self.submit_task(
+            target_name,
+            uploads,
+            mode="direct",
+            queue=queue,
+            job_name=job_name,
+            task_profile=task_profile,
+        )
 
     def submit_generated_task(
         self,
@@ -210,6 +254,20 @@ class DashboardService:
         walltime: str | None,
         input_file: str | None,
     ) -> dict[str, Any]:
+        return self.submit_task(
+            target_name,
+            uploads,
+            mode="generated",
+            software=software,
+            queue=queue,
+            job_name=job_name,
+            task_profile=task_profile,
+            ppn=ppn,
+            walltime=walltime,
+            input_file=input_file,
+        )
+
+    def _submission_target(self, target_name: str) -> Target:
         target = self.config.target(target_name)
         if target.kind != "hpc":
             raise DashboardRequestError(f"Target {target_name} is not an HPC target", status=HTTPStatus.NOT_FOUND)
@@ -218,6 +276,138 @@ class DashboardService:
                 f"Target {target_name} missing submit_root in config/net/targets.yaml",
                 status=HTTPStatus.BAD_REQUEST,
             )
+        return target
+
+    def _resolve_submission_queue(
+        self,
+        *,
+        target_name: str,
+        snapshot: Any,
+        task_profiles: dict[str, str],
+        selected_profile: str,
+        queue: str | None,
+        subject: str,
+    ) -> str:
+        selected_queue = queue.strip() if queue and queue.strip() else None
+        if not selected_queue:
+            selected_queue = task_profile_recommendation(
+                snapshot.queues,
+                task_profiles,
+                selected_profile,
+            ).recommended_now.queue
+        if not selected_queue:
+            raise DashboardRequestError(
+                f"No queue recommendation is available for {subject} on {target_name}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        return selected_queue
+
+    def _submit_direct_task(
+        self,
+        target_name: str,
+        target: Target,
+        uploads: list[dict[str, Any]],
+        *,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+    ) -> dict[str, Any]:
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-upload-") as (local_dir, folder_name):
+            return self._submit_direct_from_local_dir(
+                target_name,
+                target,
+                local_dir,
+                folder_name=folder_name,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+            )
+
+    def _submit_direct_from_local_dir(
+        self,
+        target_name: str,
+        target: Target,
+        local_dir: Path,
+        *,
+        folder_name: str,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+    ) -> dict[str, Any]:
+        task_profiles = target.resolved_task_profiles()
+        selected_profile = _selected_task_profile_name(task_profiles, task_profile, default_name="default")
+        snapshot = self.broker.scheduler_snapshot(target_name)
+        selected_queue = self._resolve_submission_queue(
+            target_name=target_name,
+            snapshot=snapshot,
+            task_profiles=task_profiles,
+            selected_profile=selected_profile,
+            queue=queue,
+            subject=f"task profile {selected_profile}",
+        )
+
+        expected_script = _expected_script_for_target(target)
+        if not _normalize_submit_script(target, local_dir):
+            raise DashboardRequestError(
+                f"Uploaded task directory must contain {expected_script} or another *{Path(expected_script).suffix} file at its root",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+
+        result = self.broker.submit_task_directory(
+            target_name,
+            local_dir,
+            queue=selected_queue,
+            job_name=job_name or folder_name,
+        )
+        return {
+            **asdict(result),
+            "task_profile": selected_profile,
+        }
+
+    def _submit_generated_task(
+        self,
+        target_name: str,
+        target: Target,
+        uploads: list[dict[str, Any]],
+        *,
+        software: str | None,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        input_file: str | None,
+    ) -> dict[str, Any]:
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-generated-") as (local_dir, folder_name):
+            return self._submit_generated_from_local_dir(
+                target_name,
+                target,
+                local_dir,
+                folder_name=folder_name,
+                software=software,
+                queue=queue,
+                job_name=job_name,
+                task_profile=task_profile,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+            )
+
+    def _submit_generated_from_local_dir(
+        self,
+        target_name: str,
+        target: Target,
+        local_dir: Path,
+        *,
+        folder_name: str,
+        software: str | None,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        input_file: str | None,
+    ) -> dict[str, Any]:
         if not software:
             raise DashboardRequestError("Software is required for template submission", status=HTTPStatus.BAD_REQUEST)
         if software not in supported_templates(target_name):
@@ -225,8 +415,6 @@ class DashboardService:
                 f"Software {software!r} is not supported for {target_name}",
                 status=HTTPStatus.BAD_REQUEST,
             )
-        if not uploads:
-            raise DashboardRequestError("No uploaded files were provided", status=HTTPStatus.BAD_REQUEST)
 
         snapshot = self.broker.scheduler_snapshot(target_name)
         generated = {item["software"]: item for item in template_defaults(target, snapshot)}
@@ -237,26 +425,20 @@ class DashboardService:
                 status=HTTPStatus.BAD_REQUEST,
             )
 
-        prepared = _prepare_uploaded_entries(uploads)
         task_profiles = target.resolved_task_profiles()
         selected_profile = (
             _selected_task_profile_name(task_profiles, task_profile, default_name=template_info["task_profile"])
             if task_profile and task_profile.strip()
             else str(template_info["task_profile"])
         )
-        if task_profile and task_profile.strip() and selected_profile not in task_profiles:
-            raise DashboardRequestError(
-                f"Unknown task profile {selected_profile!r} for {target_name}",
-                status=HTTPStatus.BAD_REQUEST,
-            )
-        selected_queue = queue.strip() if queue and queue.strip() else None
-        if not selected_queue:
-            selected_queue = task_profile_recommendation(snapshot.queues, task_profiles, selected_profile).recommended_now.queue
-        if not selected_queue:
-            raise DashboardRequestError(
-                f"No queue recommendation is available for {software} on {target_name}",
-                status=HTTPStatus.BAD_REQUEST,
-            )
+        selected_queue = self._resolve_submission_queue(
+            target_name=target_name,
+            snapshot=snapshot,
+            task_profiles=task_profiles,
+            selected_profile=selected_profile,
+            queue=queue,
+            subject=software,
+        )
         try:
             selected_ppn = (
                 int(ppn.strip())
@@ -269,48 +451,28 @@ class DashboardService:
             raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
         selected_walltime = walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime")
 
-        with tempfile.TemporaryDirectory(prefix="autosimlab-generated-") as temp_root:
-            local_dir = Path(temp_root) / prepared["folder_name"]
-            local_dir.mkdir(parents=True, exist_ok=True)
-            written_count = 0
-            for entry in prepared["entries"]:
-                relative_path = Path(entry["relative_path"])
-                if _should_exclude_upload(relative_path):
-                    continue
-                destination = local_dir / relative_path
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                with destination.open("wb") as handle:
-                    shutil.copyfileobj(entry["file"], handle)
-                written_count += 1
-
-            if written_count == 0:
-                raise DashboardRequestError(
-                    "All uploaded files were excluded; nothing remains to submit",
-                    status=HTTPStatus.BAD_REQUEST,
-                )
-
-            normalized_input_file = input_file.strip() if input_file and input_file.strip() else None
-            try:
-                validate_generated_inputs(target_name, software=software, local_dir=local_dir, input_file=normalized_input_file)
-                script_name, script_content = render_generated_script(
-                    target_name,
-                    software=software,
-                    job_name=job_name or prepared["folder_name"],
-                    queue=selected_queue,
-                    ppn=selected_ppn,
-                    walltime=selected_walltime,
-                    input_file=normalized_input_file,
-                )
-            except RuntimeError as exc:
-                raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
-
-            (local_dir / script_name).write_text(script_content, encoding="utf-8")
-            result = self.broker.submit_task_directory(
+        normalized_input_file = input_file.strip() if input_file and input_file.strip() else None
+        try:
+            validate_generated_inputs(target_name, software=software, local_dir=local_dir, input_file=normalized_input_file)
+            script_name, script_content = render_generated_script(
                 target_name,
-                local_dir,
+                software=software,
+                job_name=job_name or folder_name,
                 queue=selected_queue,
-                job_name=job_name or prepared["folder_name"],
+                ppn=selected_ppn,
+                walltime=selected_walltime,
+                input_file=normalized_input_file,
             )
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+        (local_dir / script_name).write_text(script_content, encoding="utf-8")
+        result = self.broker.submit_task_directory(
+            target_name,
+            local_dir,
+            queue=selected_queue,
+            job_name=job_name or folder_name,
+        )
         return {
             **asdict(result),
             "software": software,
@@ -466,6 +628,37 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
                         task_profile=_first_field(fields, "task_profile"),
+                    )
+                    self._send_json(result)
+                except KeyError:
+                    self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc)}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path.startswith("/api/targets/") and path.endswith("/submit-task"):
+                encoded_name = path[len("/api/targets/") : -len("/submit-task")].strip("/")
+                target_name = unquote(encoded_name)
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    body = self.rfile.read(content_length)
+                    fields, uploads = _parse_multipart_form(
+                        content_type=self.headers.get("Content-Type", ""),
+                        body=body,
+                    )
+                    result = service.submit_task(
+                        target_name,
+                        uploads,
+                        mode=_first_field(fields, "mode"),
+                        software=_first_field(fields, "software"),
+                        queue=_first_field(fields, "queue"),
+                        job_name=_first_field(fields, "job_name"),
+                        task_profile=_first_field(fields, "task_profile"),
+                        ppn=_first_field(fields, "ppn"),
+                        walltime=_first_field(fields, "walltime"),
+                        input_file=_first_field(fields, "input_file"),
                     )
                     self._send_json(result)
                 except KeyError:
@@ -749,6 +942,35 @@ def _first_field(fields: dict[str, list[str]], name: str) -> str | None:
     return values[0] if values else None
 
 
+@contextmanager
+def _materialize_uploaded_directory(
+    uploads: list[dict[str, Any]],
+    *,
+    temp_prefix: str,
+):
+    prepared = _prepare_uploaded_entries(uploads)
+    with tempfile.TemporaryDirectory(prefix=temp_prefix) as temp_root:
+        local_dir = Path(temp_root) / prepared["folder_name"]
+        local_dir.mkdir(parents=True, exist_ok=True)
+        written_count = 0
+        for entry in prepared["entries"]:
+            relative_path = Path(entry["relative_path"])
+            if _should_exclude_upload(relative_path):
+                continue
+            destination = local_dir / relative_path
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with destination.open("wb") as handle:
+                shutil.copyfileobj(entry["file"], handle)
+            written_count += 1
+
+        if written_count == 0:
+            raise DashboardRequestError(
+                "All uploaded files were excluded; nothing remains to submit",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        yield local_dir, prepared["folder_name"]
+
+
 def _prepare_uploaded_entries(uploads: list[dict[str, Any]]) -> dict[str, Any]:
     parsed: list[dict[str, Any]] = []
     roots: list[str] = []
@@ -791,6 +1013,30 @@ def _should_exclude_upload(relative_path: Path) -> bool:
         return True
     filename = relative_path.name
     return any(fnmatch.fnmatch(filename, pattern) for pattern in EXCLUDED_UPLOAD_FILE_PATTERNS)
+
+
+def _normalize_submit_script(target: Target, local_dir: Path) -> bool:
+    expected_script = _expected_script_for_target(target)
+    expected_path = local_dir / expected_script
+    if expected_path.exists():
+        return True
+
+    suffix = Path(expected_script).suffix.lower()
+    candidates = sorted(
+        path
+        for path in local_dir.iterdir()
+        if path.is_file() and path.suffix.lower() == suffix
+    )
+    if not candidates:
+        return False
+    if len(candidates) > 1:
+        names = ", ".join(path.name for path in candidates)
+        raise DashboardRequestError(
+            f"Found multiple submit scripts matching *{suffix} at the task root: {names}. Please keep only one, or rename the intended one to {expected_script}.",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+    shutil.copyfile(candidates[0], expected_path)
+    return True
 
 
 def _expected_script_for_target(target: Target) -> str:

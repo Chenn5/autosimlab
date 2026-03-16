@@ -190,6 +190,19 @@ def test_dashboard_service_submit_uploaded_task_uses_task_profile_recommendation
     assert payload["task_profile"] == "cp2k"
 
 
+def test_dashboard_service_submit_uploaded_task_accepts_single_scheduler_suffix_script() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {"filename": "aimd-case/run.slurm", "file": _bytes_file(b"#!/bin/bash\n")},
+        {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
+    ]
+
+    payload = service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="", task_profile="gpumd")
+    assert payload["job_id"] == "777"
+    assert payload["queue"] == "gpu"
+    assert payload["task_profile"] == "gpumd"
+
+
 def test_dashboard_service_submit_uploaded_task_requires_expected_script() -> None:
     service = DashboardService(FakeBroker(_config()))
     uploads = [
@@ -218,6 +231,46 @@ def test_dashboard_post_submit_endpoint_returns_job_id() -> None:
             ],
         )
         conn.request("POST", "/api/targets/alpha/submit", body=body, headers={"Content-Type": content_type})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["job_id"] == "777"
+        assert payload["queue"] == "gpu"
+        assert payload["task_profile"] == "gpumd"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_service_submit_task_auto_uses_direct_when_script_exists() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {"filename": "aimd-case/run.slurm", "file": _bytes_file(b"#!/bin/bash\n")},
+        {"filename": "aimd-case/input.inp", "file": _bytes_file(b"&GLOBAL\n")},
+    ]
+
+    payload = service.submit_task("alpha", uploads, mode="auto", queue="gpu", job_name="", task_profile="gpumd")
+    assert payload["job_id"] == "777"
+    assert payload["queue"] == "gpu"
+    assert payload["task_profile"] == "gpumd"
+
+
+def test_dashboard_post_submit_task_endpoint_supports_direct_mode() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        body, content_type = _multipart_payload(
+            fields={"mode": "direct", "queue": "gpu", "job_name": "aimd-case", "task_profile": "gpumd"},
+            files=[
+                ("files", "aimd-case/job.slurm", b"#!/bin/bash\n"),
+                ("files", "aimd-case/input.inp", b"&GLOBAL\n"),
+            ],
+        )
+        conn.request("POST", "/api/targets/alpha/submit-task", body=body, headers={"Content-Type": content_type})
         response = conn.getresponse()
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
@@ -454,6 +507,182 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
     assert payload["queue"] == "sugon"
     assert payload["job_id"] == "777"
     assert payload["ppn"] == 64
+
+
+def test_dashboard_service_submit_task_auto_generates_when_script_missing() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
+    ]
+
+    payload = service.submit_task(
+        "zstu_grjin",
+        uploads,
+        mode="auto",
+        software="cp2k",
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
+        input_file="SiC.inp",
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "sugon"
+    assert payload["job_id"] == "777"
+    assert payload["ppn"] == 64
+
+
+def test_dashboard_post_submit_task_endpoint_supports_generated_mode() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        body, content_type = _multipart_payload(
+            fields={"mode": "generated", "software": "cp2k", "job_name": "sic-cp2k", "input_file": "SiC.inp"},
+            files=[
+                ("files", "case/SiC.inp", b"&GLOBAL\n"),
+                ("files", "case/SiC.cif", b"data\n"),
+            ],
+        )
+        conn.request("POST", "/api/targets/zstu_grjin/submit-task", body=body, headers={"Content-Type": content_type})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["job_id"] == "777"
+        assert payload["queue"] == "sugon"
+        assert payload["software"] == "cp2k"
+        assert payload["ppn"] == 64
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_post_submit_task_endpoint_supports_auto_mode() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        body, content_type = _multipart_payload(
+            fields={"mode": "auto", "queue": "gpu", "job_name": "aimd-case", "task_profile": "gpumd"},
+            files=[
+                ("files", "aimd-case/run.slurm", b"#!/bin/bash\n"),
+                ("files", "aimd-case/input.inp", b"&GLOBAL\n"),
+            ],
+        )
+        conn.request("POST", "/api/targets/alpha/submit-task", body=body, headers={"Content-Type": content_type})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["job_id"] == "777"
+        assert payload["queue"] == "gpu"
+        assert payload["task_profile"] == "gpumd"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 def _bytes_file(payload: bytes):

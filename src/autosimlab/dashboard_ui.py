@@ -548,6 +548,108 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
+        <!-- Submission -->
+        <section class="glass-panel panel collapsed">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
+              <div class="panel-kicker">Submission</div>
+              <h2>Prepare & Submit</h2>
+            </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+          </div>
+          <div class="panel-body">
+            <div class="data-card" style="margin-bottom: 16px;">
+              <div class="form-grid-inner">
+                <div class="form-group">
+                  <span class="form-label">提交方式</span>
+                  <select id="submissionModeSelect" class="input-control"></select>
+                </div>
+                <div id="submissionModeHelp" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
+              </div>
+            </div>
+            <div id="directSubmitPane">
+              <div class="submit-grid">
+                <div class="data-card">
+                  <div class="form-grid-inner">
+                    <div class="form-group">
+                      <span class="form-label">本地任务目录</span>
+                      <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">任务名 (可选)</span>
+                      <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">任务画像</span>
+                      <select id="taskProfileSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">提交队列</span>
+                      <select id="queueSelect" class="input-control"></select>
+                    </div>
+                    <div class="submit-actions">
+                      <button id="submitButton" class="button primary">上传并提交</button>
+                      <span id="submitStatus" class="status-pill">等待任务目录</span>
+                    </div>
+                    <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` / `job.slurm`，或保留单个 `*.pbs` / `*.slurm` 提交脚本。</div>
+                  </div>
+                </div>
+                <div class="data-card">
+                  <div class="form-grid-inner" id="submitPreviewGrid"></div>
+                  <div id="submitResult" class="submit-result hidden"></div>
+                </div>
+              </div>
+            </div>
+            <div id="generatedSubmitPane" class="hidden">
+              <div class="submit-grid">
+                <div class="data-card">
+                  <div class="form-grid-inner">
+                    <div class="form-group">
+                      <span class="form-label">软件模板</span>
+                      <select id="templateSoftwareSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">本地输入目录</span>
+                      <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">任务名 (可选)</span>
+                      <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">主输入文件</span>
+                      <select id="templateInputFileSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">提交队列</span>
+                      <select id="templateQueueSelect" class="input-control"></select>
+                    </div>
+                    <div class="submit-actions">
+                        <div class="form-group" style="flex: 1">
+                        <span class="form-label">PPN</span>
+                        <input id="templatePpnInput" class="input-control" type="number" min="1" step="1">
+                        </div>
+                        <div class="form-group" style="flex: 2">
+                        <span class="form-label">Walltime</span>
+                        <input id="templateWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
+                        </div>
+                    </div>
+                    <div class="submit-actions">
+                      <button id="templateSubmitButton" class="button primary">生成脚本并提交</button>
+                      <span id="templateSubmitStatus" class="status-pill">等待模板选择</span>
+                    </div>
+                    <div id="templateNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
+                  </div>
+                </div>
+                <div class="data-card">
+                  <div class="form-grid-inner" id="templatePreviewGrid"></div>
+                  <div id="templateSubmitResult" class="submit-result hidden"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Nodes -->
         <section class="glass-panel panel">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
@@ -573,108 +675,6 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
           <div class="panel-body">
             <div class="recommend-grid" id="recommendGrid"></div>
-          </div>
-        </section>
-
-        <!-- Upload & Submit -->
-        <section class="glass-panel panel collapsed">
-          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
-            <div class="panel-title-area">
-              <div class="panel-kicker">Direct Submit</div>
-              <h2>Upload Directory & Submit</h2>
-            </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
-          </div>
-          <div class="panel-body">
-            <div class="submit-grid">
-              <div class="data-card">
-                <div class="form-grid-inner">
-                  <div class="form-group">
-                    <span class="form-label">本地任务目录</span>
-                    <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">任务名 (可选)</span>
-                    <input id="jobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">任务画像</span>
-                    <select id="taskProfileSelect" class="input-control"></select>
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">提交队列</span>
-                    <select id="queueSelect" class="input-control"></select>
-                  </div>
-                  <div class="submit-actions">
-                    <button id="submitButton" class="button primary">上传并提交</button>
-                    <span id="submitStatus" class="status-pill">等待任务目录</span>
-                  </div>
-                  <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` 或 `job.slurm`</div>
-                </div>
-              </div>
-              <div class="data-card">
-                <div class="form-grid-inner" id="submitPreviewGrid"></div>
-                <div id="submitResult" class="submit-result hidden"></div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- Template Submit -->
-        <section class="glass-panel panel collapsed">
-          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
-            <div class="panel-title-area">
-              <div class="panel-kicker">Template Generator</div>
-              <h2>Auto-Generate PBS Script</h2>
-            </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
-          </div>
-          <div class="panel-body">
-            <div class="submit-grid">
-              <div class="data-card">
-                <div class="form-grid-inner">
-                  <div class="form-group">
-                    <span class="form-label">软件模板</span>
-                    <select id="templateSoftwareSelect" class="input-control"></select>
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">本地输入目录</span>
-                    <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">任务名 (可选)</span>
-                    <input id="templateJobNameInput" class="input-control" type="text" placeholder="默认使用目录名">
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">主输入文件</span>
-                    <select id="templateInputFileSelect" class="input-control"></select>
-                  </div>
-                  <div class="form-group">
-                    <span class="form-label">提交队列</span>
-                    <select id="templateQueueSelect" class="input-control"></select>
-                  </div>
-                  <div class="submit-actions">
-                      <div class="form-group" style="flex: 1">
-                      <span class="form-label">PPN</span>
-                      <input id="templatePpnInput" class="input-control" type="number" min="1" step="1">
-                      </div>
-                      <div class="form-group" style="flex: 2">
-                      <span class="form-label">Walltime</span>
-                      <input id="templateWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
-                      </div>
-                  </div>
-                  <div class="submit-actions">
-                    <button id="templateSubmitButton" class="button primary">生成脚本并提交</button>
-                    <span id="templateSubmitStatus" class="status-pill">等待模板选择</span>
-                  </div>
-                  <div id="templateNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
-                </div>
-              </div>
-              <div class="data-card">
-                <div class="form-grid-inner" id="templatePreviewGrid"></div>
-                <div id="templateSubmitResult" class="submit-result hidden"></div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -720,6 +720,7 @@ DASHBOARD_HTML = """<!doctype html>
       targets: [],
       selectedTarget: null,
       currentPayload: null,
+      submissionMode: "auto",
       autoRefresh: true,
       timer: null,
       submitQueueDirty: false,
@@ -752,6 +753,11 @@ DASHBOARD_HTML = """<!doctype html>
       queueTable: document.getElementById("queueTable"),
       runList: document.getElementById("runList"),
       runDetail: document.getElementById("runDetail"),
+
+      submissionModeSelect: document.getElementById("submissionModeSelect"),
+      submissionModeHelp: document.getElementById("submissionModeHelp"),
+      directSubmitPane: document.getElementById("directSubmitPane"),
+      generatedSubmitPane: document.getElementById("generatedSubmitPane"),
       
       folderInput: document.getElementById("folderInput"),
       jobNameInput: document.getElementById("jobNameInput"),
@@ -788,6 +794,17 @@ DASHBOARD_HTML = """<!doctype html>
       const queue = findQueue(resources, queueName);
       if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
       return fallback ? String(fallback) : "";
+    };
+    const availableSubmissionModes = (payload) => {
+      const modes = [{label: "现成脚本目录", value: "direct"}];
+      if ((payload?.generated_templates || []).length) {
+        return [
+          {label: "自动判断 (推荐)", value: "auto"},
+          ...modes,
+          {label: "强制生成脚本", value: "generated"},
+        ];
+      }
+      return modes;
     };
 
     async function sendSessionHeartbeat() {
@@ -975,8 +992,7 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.bucketGrid, "");
         updateElementHTML(els.recommendGrid, "");
         updateElementHTML(els.queueTable, "");
-        renderSubmitPanel(payload);
-        renderTemplatePanel(payload);
+        renderSubmissionModule(payload);
         setStatus("VPN Unreachable", "danger");
         return;
       }
@@ -1022,10 +1038,36 @@ DASHBOARD_HTML = """<!doctype html>
         </tr>`;
       }).join("");
       updateElementHTML(els.queueTable, tbHtml);
+      
+      renderSubmissionModule(payload);
+      setStatus("Snapshot Updated", "ok");
+    }
+
+    function renderSubmissionModule(payload) {
+      const modes = availableSubmissionModes(payload);
+      if (!modes.some(item => item.value === state.submissionMode)) {
+        state.submissionMode = modes[0]?.value || "direct";
+      }
+      syncSelectOptions(els.submissionModeSelect, modes, state.submissionMode);
+      if (els.submissionModeSelect.value !== state.submissionMode) {
+        els.submissionModeSelect.value = state.submissionMode;
+      }
+      const generatedActive = state.submissionMode !== "direct";
+      if (els.directSubmitPane) els.directSubmitPane.classList.toggle("hidden", generatedActive);
+      if (els.generatedSubmitPane) els.generatedSubmitPane.classList.toggle("hidden", !generatedActive);
+
+      let modeHelp = "当前目标只开放现成脚本目录直提。";
+      if (state.submissionMode === "auto") {
+        modeHelp = "优先检查目录根部是否已有 *.pbs / *.slurm 提交脚本；如果有就直接提交，否则按下面的软件模板自动生成脚本后提交。";
+      } else if (state.submissionMode === "generated") {
+        modeHelp = "忽略已有脚本，按下面的软件模板自动生成 PBS 脚本后提交。";
+      } else if (modes.length > 1) {
+        modeHelp = "上传已包含提交脚本的目录直接提交。根目录支持 `job.pbs` / `job.slurm`，也支持单个 *.pbs / *.slurm 文件自动识别。";
+      }
+      updateElementText(els.submissionModeHelp, modeHelp);
 
       renderSubmitPanel(payload);
       renderTemplatePanel(payload);
-      setStatus("Snapshot Updated", "ok");
     }
 
     async function loadRuns() {
@@ -1323,6 +1365,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.tSubStatus.textContent = "等待目录选择";
         els.tSubStatus.className = "status-pill";
       }
+      updateElementText(els.tSubBtn, state.submissionMode === "auto" ? "自动判断并提交" : "生成脚本并提交");
 
       // Sync PPN / Walltime ONLY IF they are empty (don't overwrite user typings aggressively)
       if (selectedTpl) {
@@ -1370,13 +1413,14 @@ DASHBOARD_HTML = """<!doctype html>
       els.submitResult.className = "submit-result hidden";
       
       const fd = new FormData();
+      fd.append("mode", "direct");
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
       if(els.jobNameInput.value) fd.append("job_name", els.jobNameInput.value.trim());
       if(els.taskProfileSelect.value) fd.append("task_profile", els.taskProfileSelect.value);
       if(els.queueSelect.value) fd.append("queue", els.queueSelect.value);
 
       try {
-        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit`, { method: "POST", body: fd });
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit-task`, { method: "POST", body: fd });
         const data = await res.json();
         if(!res.ok) throw new Error(data.error);
         els.submitResult.className = "submit-result success";
@@ -1397,10 +1441,11 @@ DASHBOARD_HTML = """<!doctype html>
       }
       const selectedTpl = (state.currentPayload.generated_templates || []).find(t => t.software === els.tSoftSelect.value) || null;
       els.tSubBtn.disabled = true;
-      els.tSubStatus.textContent = "Generating...";
+      els.tSubStatus.textContent = state.submissionMode === "auto" ? "Detecting..." : "Generating...";
       els.tSubResult.className = "submit-result hidden";
 
       const fd = new FormData();
+      fd.append("mode", state.submissionMode === "auto" ? "auto" : "generated");
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
       if(els.tSoftSelect.value) fd.append("software", els.tSoftSelect.value);
       if(els.tJobNameInput.value) fd.append("job_name", els.tJobNameInput.value.trim());
@@ -1411,11 +1456,12 @@ DASHBOARD_HTML = """<!doctype html>
       if(!els.tInputFileSelect.disabled && els.tInputFileSelect.value) fd.append("input_file", els.tInputFileSelect.value);
 
       try {
-        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit-generated`, { method: "POST", body: fd });
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit-task`, { method: "POST", body: fd });
         const data = await res.json();
         if(!res.ok) throw new Error(data.error);
         els.tSubResult.className = "submit-result success";
-        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nPPN: ${data.ppn}\nRemote: ${data.remote_dir}`;
+        const extraLine = data.ppn ? `\nPPN: ${data.ppn}` : "";
+        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}${extraLine}\nRemote: ${data.remote_dir}`;
         els.tSubStatus.textContent = "Done";
         loadSnapshot();
       } catch (err) {
@@ -1475,6 +1521,10 @@ DASHBOARD_HTML = """<!doctype html>
       if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
     });
 
+    els.submissionModeSelect.addEventListener("change", () => {
+      state.submissionMode = els.submissionModeSelect.value || "auto";
+      if (state.currentPayload) renderSubmissionModule(state.currentPayload);
+    });
     els.folderInput.addEventListener("change", () => {
        const f = els.folderInput.files[0];
        if(f && !els.jobNameInput.value) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
