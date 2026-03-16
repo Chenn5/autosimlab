@@ -8,9 +8,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.hpcctl import _print_preflight, _print_resources, build_parser
-from netbroker.models import EnsureResult
-from netbroker.scheduler import NodeInfo, QueueInfo, QueueRecommendation, SchedulerSnapshot
+from autosimlab.hpcctl import _print_preflight, _print_resources, build_parser
+from autosimlab.models import EnsureResult
+from autosimlab.scheduler import NodeInfo, QueueInfo, QueueRecommendation, SchedulerSnapshot
 
 
 def test_print_resources_shows_sections_and_recommendations() -> None:

@@ -29,7 +29,7 @@ from .job_templates import (
     validate_generated_inputs,
 )
 from .models import AppConfig, Target
-from .orchestrator import NetBroker
+from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
 
 
@@ -87,8 +87,8 @@ class DashboardSessionController:
     def bootstrap_script(self) -> str:
         heartbeat_ms = max(int(self.heartbeat_interval_seconds * 1000), 1000)
         return (
-            "window.__NETBROKER_SESSION_ENABLED = true;"
-            f"window.__NETBROKER_SESSION_HEARTBEAT_MS = {heartbeat_ms};"
+            "window.__AUTOSIMLAB_SESSION_ENABLED = true;"
+            f"window.__AUTOSIMLAB_SESSION_HEARTBEAT_MS = {heartbeat_ms};"
         )
 
 
@@ -96,7 +96,7 @@ from .dashboard_ui import DASHBOARD_HTML
 
 
 class DashboardService:
-    def __init__(self, broker: NetBroker) -> None:
+    def __init__(self, broker: AutoSimLabBroker) -> None:
         self.broker = broker
         self.config: AppConfig = broker.config
         self.automation = AutomationService(broker)
@@ -159,7 +159,7 @@ class DashboardService:
                     f"No queue recommendation is available for task profile {selected_profile} on {target_name}",
                     status=HTTPStatus.BAD_REQUEST,
                 )
-        with tempfile.TemporaryDirectory(prefix="netbroker-upload-") as temp_root:
+        with tempfile.TemporaryDirectory(prefix="autosimlab-upload-") as temp_root:
             local_dir = Path(temp_root) / prepared["folder_name"]
             local_dir.mkdir(parents=True, exist_ok=True)
             written_count = 0
@@ -269,7 +269,7 @@ class DashboardService:
             raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
         selected_walltime = walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime")
 
-        with tempfile.TemporaryDirectory(prefix="netbroker-generated-") as temp_root:
+        with tempfile.TemporaryDirectory(prefix="autosimlab-generated-") as temp_root:
             local_dir = Path(temp_root) / prepared["folder_name"]
             local_dir.mkdir(parents=True, exist_ok=True)
             written_count = 0
@@ -613,7 +613,7 @@ def render_dashboard_html(
         "{{INITIAL_RECOMMENDATIONS}}": recommendations,
         "{{INITIAL_SUBMISSION_BAR}}": submission_bar,
         "{{INITIAL_QUEUE_TABLE}}": queue_table,
-        "{{SESSION_BOOTSTRAP}}": session_controller.bootstrap_script() if session_controller else "window.__NETBROKER_SESSION_ENABLED = false;",
+        "{{SESSION_BOOTSTRAP}}": session_controller.bootstrap_script() if session_controller else "window.__AUTOSIMLAB_SESSION_ENABLED = false;",
     }
     for key, value in replacements.items():
         html = html.replace(key, value)
@@ -622,7 +622,7 @@ def render_dashboard_html(
 
 def run_dashboard_server(
     *,
-    broker: NetBroker,
+    broker: AutoSimLabBroker,
     host: str = "127.0.0.1",
     port: int = 8787,
     open_browser: bool = False,

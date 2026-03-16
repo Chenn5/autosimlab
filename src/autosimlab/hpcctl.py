@@ -9,13 +9,13 @@ from pathlib import Path
 from .automation import AutomationService, RunSpec
 from .config import load_config
 from .dashboard import DashboardSessionController, run_dashboard_server
-from .orchestrator import NetBroker
+from .orchestrator import AutoSimLabBroker
 from .scheduler import QueueInfo, SchedulerSnapshot, build_task_profile_recommendations
 from .system import dumps_pretty
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="hpcctl")
+    parser = argparse.ArgumentParser(prog="autosimlab")
     parser.add_argument("--profiles", type=Path, default=None)
     parser.add_argument("--targets", type=Path, default=None)
     parser.add_argument("--json", action="store_true")
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     json_output = bool(getattr(args, "json", False))
 
     config = load_config(profiles_path=args.profiles, targets_path=args.targets)
-    broker = NetBroker(config=config)
+    broker = AutoSimLabBroker(config=config)
     automation = AutomationService(broker)
 
     if args.command == "dashboard":

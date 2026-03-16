@@ -7,13 +7,13 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.models import AppConfig, CommandResult, EnsureResult, Profile, Target
-from netbroker.orchestrator import NetBroker
+from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, Target
+from autosimlab.orchestrator import AutoSimLabBroker
 
 
 PBS_SNAPSHOT = "\n".join(
     [
-        "__NETBROKER_SECTION__:QUEUES",
+        "__AUTOSIMLAB_SECTION__:QUEUES",
         json.dumps(
             {
                 "Queue": {
@@ -33,7 +33,7 @@ PBS_SNAPSHOT = "\n".join(
                 }
             }
         ),
-        "__NETBROKER_SECTION__:NODES",
+        "__AUTOSIMLAB_SECTION__:NODES",
         json.dumps(
             {
                 "nodes": {
@@ -152,7 +152,7 @@ def test_build_login_command() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     command = broker.build_login_command("clusterA")
     assert command == ["ssh", "-l", "alice", "zstu"]
 
@@ -174,7 +174,7 @@ def test_build_sync_command_uses_alias_not_literal_host() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     command = broker.build_sync_command("clusterA", "local/", "/remote/")
     assert command == ["rsync", "-avz", "local/", "bob@zstu2:/remote/"]
 
@@ -196,7 +196,7 @@ def test_build_fetch_command_reverses_rsync_and_supports_includes() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     command = broker.build_fetch_command(
         "clusterA",
         remote_path="/remote/",
@@ -225,7 +225,7 @@ def test_runtime_target_uses_resolved_alias_host_and_ip_rule() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     runtime_target = broker._runtime_target(config.target("clusterA"))
     assert runtime_target is not None
     assert runtime_target.login_host == "10.11.101.29"
@@ -249,7 +249,7 @@ def test_hpc_profile_status_uses_ssh_probe_and_reports_unreachable() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     status = broker.profile_status("easyconnect", target=config.target("clusterA"))
     assert status.tunnel_ready is False
     assert status.reachable[0].host == "10.11.101.29"
@@ -272,7 +272,7 @@ def test_ensure_blocks_placeholder_config() -> None:
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     result = broker.ensure("clusterA", apply_reload=False)
     assert result.ok is False
     assert result.actions == ["Configuration placeholders detected"]
@@ -290,13 +290,13 @@ def test_build_scheduler_probe_command_for_pbs_target() -> None:
                 kind="hpc",
                 vpn_profile="easyconnect",
                 scheduler="pbs",
-                submit_root="~/netbroker-runs/clusterA",
+                submit_root="~/autosimlab-runs/clusterA",
                 ssh_alias="zstu",
                 submit_command="qsub",
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     command = broker.build_scheduler_probe_command("clusterA")
     assert command[:4] == ["ssh", "-l", "alice", "zstu"]
     assert "qstat -Qf -F json" in command[-1]
@@ -315,13 +315,13 @@ def test_scheduler_snapshot_parses_remote_pbs_output() -> None:
                 kind="hpc",
                 vpn_profile="easyconnect",
                 scheduler="pbs",
-                submit_root="~/netbroker-runs/clusterA",
+                submit_root="~/autosimlab-runs/clusterA",
                 ssh_alias="zstu",
                 submit_command="qsub",
             )
         },
     )
-    broker = NetBroker(config=config, runner=FakeRunner(), state=FakeState())
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
     snapshot = broker.scheduler_snapshot("clusterA")
     queues = {queue.name: queue for queue in snapshot.queues}
 
@@ -353,14 +353,14 @@ def test_submit_task_directory_uploads_then_submits_with_selected_queue(tmp_path
                 kind="hpc",
                 vpn_profile="easyconnect",
                 scheduler="pbs",
-                submit_root="~/netbroker-runs/clusterA",
+                submit_root="~/autosimlab-runs/clusterA",
                 ssh_alias="zstu",
                 submit_command="qsub",
                 sync_command="rsync -avz",
             )
         },
     )
-    class Broker(NetBroker):
+    class Broker(AutoSimLabBroker):
         def sync_rules(self, *, apply_reload: bool = True):
             return (Path("/tmp/managed.yaml"), 1, None)
 
@@ -379,8 +379,8 @@ def test_submit_task_directory_uploads_then_submits_with_selected_queue(tmp_path
     )
 
     assert result.job_id == "12345.node200"
-    assert result.remote_dir == "~/netbroker-runs/clusterA/20260314-120000-aimd-test"
+    assert result.remote_dir == "~/autosimlab-runs/clusterA/20260314-120000-aimd-test"
     assert result.queue == "cpuq"
     assert "qsub -q cpuq" in result.submit_command
-    assert "cd ~/netbroker-runs/clusterA/20260314-120000-aimd-test" in result.submit_command
+    assert "cd ~/autosimlab-runs/clusterA/20260314-120000-aimd-test" in result.submit_command
     assert "job.pbs" in result.submit_command

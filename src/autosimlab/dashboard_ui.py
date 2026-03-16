@@ -3,7 +3,7 @@ DASHBOARD_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HPC Cluster Kanban</title>
+  <title>AutoSimLab Live Monitor</title>
   <style>
     /* Premium Dark Mode Glassmorphism Theme */
     :root {
@@ -486,9 +486,9 @@ DASHBOARD_HTML = """<!doctype html>
   <div class="shell">
     <section class="hero glass-panel">
       <div class="hero-card">
-        <span class="eyebrow">HPC Cluster Kanban</span>
-        <h1>HPC Task Dispatch</h1>
-        <p class="hero-copy">Monitor compute nodes, queue status, and gracefully submit remote workloads through the VPN.</p>
+        <span class="eyebrow">AutoSimLab Live Monitor</span>
+        <h1>DFT / AIMD / ML-MD Live Ops</h1>
+        <p class="hero-copy">Track submit, queue, runtime health, and live scientific signals while AutoSimLab evolves toward a full simulation research pipeline.</p>
       </div>
       <div class="toolbar">
         <div class="toolbar-row">
@@ -730,9 +730,9 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     const sessionState = {
-      enabled: Boolean(window.__NETBROKER_SESSION_ENABLED),
+      enabled: Boolean(window.__AUTOSIMLAB_SESSION_ENABLED),
       timer: null,
-      heartbeatMs: Number(window.__NETBROKER_SESSION_HEARTBEAT_MS || 2000),
+      heartbeatMs: Number(window.__AUTOSIMLAB_SESSION_HEARTBEAT_MS || 2000),
       disconnectSent: false,
     };
 

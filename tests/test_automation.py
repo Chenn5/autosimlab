@@ -7,10 +7,10 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker import automation as automation_module
-from netbroker.automation import AutomationService, RunRepository, RunSpec
-from netbroker.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
-from netbroker.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+from autosimlab import automation as automation_module
+from autosimlab.automation import AutomationService, RunRepository, RunSpec
+from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
+from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
 
 CP2K_OUTPUT = """
@@ -46,7 +46,7 @@ class FakeRunner:
             return CommandResult(returncode=0, stdout="", stderr="")
         if command[:1] == ["ssh"] and "qstat -xf" in command[-1]:
             payload = json.dumps({"Jobs": {"12345.node200": {"job_state": self.job_state}}})
-            stdout = "__NETBROKER_JOB_STATE__:PBS_JSON\n" + payload + "\n"
+            stdout = "__AUTOSIMLAB_JOB_STATE__:PBS_JSON\n" + payload + "\n"
             return CommandResult(returncode=0, stdout=stdout, stderr="")
         if command[:1] == ["ssh"] and "python3 -c" in command[-1]:
             lines = [
@@ -68,7 +68,7 @@ class FakeBroker:
                     kind="hpc",
                     vpn_profile="easyconnect",
                     scheduler="pbs",
-                    submit_root="~/netbroker-runs/zstu_grjin",
+                    submit_root="~/autosimlab-runs/zstu_grjin",
                     ssh_alias="zstu",
                     submit_command="qsub",
                     sync_command="rsync -avz",
@@ -121,7 +121,7 @@ class FakeBroker:
             queue=queue or "sugon",
             job_name=job_name or Path(local_dir).name,
             job_id="12345.node200",
-            remote_dir="~/netbroker-runs/zstu_grjin/20260314-120000-sic",
+            remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
             submit_command="ssh zstu qsub -q sugon job.pbs",
         )
 

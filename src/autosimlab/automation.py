@@ -20,12 +20,12 @@ from .job_templates import (
     validate_generated_inputs,
 )
 from .models import SubmissionResult
-from .orchestrator import NetBroker
+from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler
-from .system import ensure_parent
+from .system import ensure_parent, migrated_app_support_file
 
 
-DEFAULT_RUNS_DB_PATH = Path.home() / "Library" / "Application Support" / "netbroker" / "runs.sqlite3"
+DEFAULT_RUNS_DB_PATH = migrated_app_support_file("runs.sqlite3")
 RUN_STATUS_VALUES = frozenset(
     {
         "draft",
@@ -42,7 +42,7 @@ RUN_STATUS_VALUES = frozenset(
 )
 APPROVAL_ACTION_VALUES = frozenset({"submit", "retry"})
 APPROVAL_STATUS_VALUES = frozenset({"pending", "approved", "rejected"})
-REMOTE_STATUS_MARKER = "__NETBROKER_JOB_STATE__:"
+REMOTE_STATUS_MARKER = "__AUTOSIMLAB_JOB_STATE__:"
 
 
 @dataclass
@@ -601,7 +601,7 @@ class CP2KWorkflowAdapter:
 
     def create_run(
         self,
-        broker: NetBroker,
+        broker: AutoSimLabBroker,
         repo: RunRepository,
         spec: RunSpec,
     ) -> RunRecord:
@@ -715,7 +715,7 @@ class CP2KWorkflowAdapter:
         )
         return run
 
-    def monitor_live_progress(self, run: RunRecord, repo: RunRepository, broker: NetBroker) -> RunRecord:
+    def monitor_live_progress(self, run: RunRecord, repo: RunRepository, broker: AutoSimLabBroker) -> RunRecord:
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = run.status
         live["monitor_profile"] = live.get("monitor_profile") or ("cp2k_aimd_default" if live.get("is_aimd") else None)
@@ -970,7 +970,7 @@ class CP2KWorkflowAdapter:
 class AutomationService:
     def __init__(
         self,
-        broker: NetBroker,
+        broker: AutoSimLabBroker,
         *,
         repo: RunRepository | None = None,
     ) -> None:
@@ -1745,7 +1745,7 @@ def _resolve_cp2k_aimd_monitoring_rules(config: Any, profile_name: str = "cp2k_a
 
 
 def _probe_remote_monitor_files(
-    broker: NetBroker,
+    broker: AutoSimLabBroker,
     run: RunRecord,
     patterns: list[str],
 ) -> dict[str, dict[str, Any]]:
@@ -1763,7 +1763,7 @@ def _probe_remote_monitor_files(
     stats: dict[str, dict[str, Any]] = {}
     for line in payload.splitlines():
         stripped = line.strip()
-        if not stripped or stripped.startswith("__NETBROKER_MONITOR__"):
+        if not stripped or stripped.startswith("__AUTOSIMLAB_MONITOR__"):
             continue
         parts = stripped.split("|", 2)
         if len(parts) != 3:

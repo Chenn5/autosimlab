@@ -3,7 +3,7 @@ targets:
     kind: hpc
     vpn_profile: easyconnect
     scheduler: pbs
-    submit_root: ~/netbroker-runs/zstu_grjin
+    submit_root: ~/autosimlab-runs/zstu_grjin
     description: ZSTU HPC via EasyConnect
     ssh_alias: zstu
     resource_domains: []
@@ -26,7 +26,7 @@ targets:
     kind: hpc
     vpn_profile: easyconnect
     scheduler: pbs
-    submit_root: ~/netbroker-runs/zstu_zqjiang
+    submit_root: ~/autosimlab-runs/zstu_zqjiang
     description: ZSTU HPC via EasyConnect
     ssh_alias: zstu2
     resource_domains: []
@@ -46,7 +46,7 @@ targets:
     kind: hpc
     vpn_profile: hillstone
     scheduler: slurm
-    submit_root: ~/netbroker-runs/gengzi
+    submit_root: ~/autosimlab-runs/gengzi
     description: Gengzi HPC via Hillstone
     ssh_alias: gengzi
     resource_domains: []

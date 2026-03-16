@@ -4,10 +4,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .system import ensure_parent
+from .system import ensure_parent, migrated_app_support_file
 
 
-DEFAULT_STATE_PATH = Path.home() / "Library" / "Application Support" / "netbroker" / "state.json"
+DEFAULT_STATE_PATH = migrated_app_support_file("state.json")
 
 
 class StateStore:

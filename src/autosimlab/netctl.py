@@ -4,12 +4,12 @@ import argparse
 from pathlib import Path
 
 from .config import load_config
-from .orchestrator import NetBroker
+from .orchestrator import AutoSimLabBroker
 from .system import dumps_pretty
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="netctl")
+    parser = argparse.ArgumentParser(prog="autosimlab-net")
     parser.add_argument("--profiles", type=Path, default=None)
     parser.add_argument("--targets", type=Path, default=None)
     parser.add_argument("--json", action="store_true", help="Print JSON output")
@@ -42,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     json_output = bool(getattr(args, "json", False))
     config = load_config(profiles_path=args.profiles, targets_path=args.targets)
-    broker = NetBroker(config=config)
+    broker = AutoSimLabBroker(config=config)
 
     if args.command == "doctor":
         payload = broker.doctor()

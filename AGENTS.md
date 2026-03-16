@@ -2,136 +2,120 @@
 
 ## Project Snapshot
 
-- This repo is `netbroker`, a Python 3.12 macOS-first helper for HPC access and job orchestration.
-- Core responsibilities:
-  - ensure the right GUI VPN is up before cluster access
-  - keep Clash DIRECT rules limited to the minimum required targets
-  - inspect PBS/Slurm resources and recommend queues
-  - support SSH login, rsync sync/fetch, dashboard-based submission, and automation runs
-- The package is intentionally lightweight: stdlib + `PyYAML`, no web framework, no frontend build chain.
+- This repo is `AutoSimLab`, a Python 3.12 automation system for computational simulation workflows.
+- Long-term pipeline:
+  - `submit -> queued/running -> live monitor -> postprocessing -> analysis -> writing report`
+- Current development focus:
+  - make live monitoring robust across different simulation task types
+  - today the strongest built-out path is `CP2K AIMD`
 
-## Development Entry Points
+## Primary Entry Points
 
-- Use repo-local scripts instead of assuming an installed package:
-  - `python3 scripts/netctl doctor`
-  - `python3 scripts/netctl sync-rules --no-apply`
-  - `python3 scripts/netctl ensure <target>`
-  - `python3 scripts/hpcctl resources <target>`
-  - `python3 scripts/hpcctl dashboard --open`
-  - `python3 scripts/hpcctl prepare-submit <target> --open`
-  - `python3 scripts/hpcctl run list`
-  - `python3 scripts/hpcctl worker --once`
-- `scripts/netctl` and `scripts/hpcctl` prepend `src/` to `sys.path`; running from the repo root is the normal dev workflow.
+- Main CLI:
+  - `python3 scripts/autosimlab ...`
+- Network / VPN CLI:
+  - `python3 scripts/autosimlab-net ...`
+- Session dashboard launcher:
+  - `./launch_dashboard.command`
+
+Useful commands:
+
+- `python3 scripts/autosimlab-net doctor`
+- `python3 scripts/autosimlab-net sync-rules`
+- `python3 scripts/autosimlab resources <target>`
+- `python3 scripts/autosimlab dashboard --open`
+- `python3 scripts/autosimlab dashboard-session --open`
+- `python3 scripts/autosimlab run list`
+- `python3 scripts/autosimlab worker --once`
 
 ## Repo Map
 
-- `src/netbroker/models.py`
-  - Shared dataclasses and task-profile normalization.
-- `src/netbroker/config.py`
-  - Loads YAML from `config/net/*.yaml` into dataclasses.
-- `src/netbroker/orchestrator.py`
-  - `NetBroker`, the main integration layer for VPN readiness, SSH commands, rsync, scheduler probes, and submission.
-- `src/netbroker/scheduler.py`
-  - Pure parsing and recommendation logic for PBS/Slurm snapshots.
-- `src/netbroker/hpcctl.py`
-  - HPC CLI parser and human-readable printers.
-- `src/netbroker/netctl.py`
-  - VPN/Clash CLI parser and output formatting.
-- `src/netbroker/dashboard.py`
-  - stdlib HTTP server + dashboard API endpoints + upload submission flow.
-- `src/netbroker/dashboard_ui.py`
-  - Embedded HTML/CSS/JS string. No template engine, no asset pipeline.
-- `src/netbroker/job_templates.py`
-  - Generated PBS templates for supported software/targets.
-- `src/netbroker/automation.py`
-  - SQLite-backed run repository, approvals, worker loop, CP2K automation, live monitoring.
-- `src/netbroker/system.py`
-  - `CommandRunner` abstraction used heavily by tests.
-- `src/netbroker/runtime.py`
-  - Small JSON state store for last-target runtime state.
-- `config/net/*.yaml`
-  - Editable operator config for VPN profiles, HPC targets, and monitoring thresholds.
-- `tests/`
-  - Primary safety net. These are unit tests with fake runners/brokers, not live cluster integration tests.
-- `launchd/com.chenn.netbroker.worker.plist`
-  - Local deployment example for the automation worker on macOS.
+- `src/autosimlab/`
+  - canonical implementation
+- `src/autosimlab/orchestrator.py`
+  - VPN readiness, SSH, rsync, scheduler probes, submission orchestration
+- `src/autosimlab/scheduler.py`
+  - pure PBS / Slurm parsing and queue recommendation logic
+- `src/autosimlab/dashboard.py`
+  - stdlib HTTP server, API endpoints, upload flows, session dashboard logic
+- `src/autosimlab/dashboard_ui.py`
+  - embedded HTML/CSS/JS for the live monitor UI
+- `src/autosimlab/automation.py`
+  - run repository, approvals, worker loop, live monitoring
+- `src/autosimlab/cli.py`
+  - main CLI entry module
+- `src/autosimlab/network_cli.py`
+  - network helper CLI entry module
+- `src/netbroker/`
+  - compatibility import layer only; keep it thin
+- `config/net/`
+  - operator-edited sample config
+- `launchd/com.chenn.autosimlab.worker.plist`
+  - local macOS worker deployment example
 
 ## Important Invariants
 
-- Preserve remote `submit_root` semantics.
-  - `config.py` intentionally loads `targets.yaml` with `preserve_keys={"submit_root"}` so `~/...` stays a remote path, not a locally expanded one.
-- Keep routing narrow by default.
-  - `NetBroker._runtime_target()` resolves `ssh_alias` via `ssh -G` and adds the resolved login host to rule identities.
-  - Do not broaden `resource_ips` / `resource_domains` / `resource_cidrs` without a real cluster need.
-- Scheduler parsing is split from orchestration on purpose.
-  - Parsing and recommendation changes should usually stay in `scheduler.py`.
-  - Side effects and command execution belong in `orchestrator.py`.
-- Submission assumes scheduler-specific script names.
-  - PBS expects `job.pbs`, Slurm expects `job.slurm`.
-- Selective fetch patterns currently require `rsync`.
-  - `NetBroker.build_fetch_command()` will reject non-`rsync` sync commands when `includes=` is used.
-- Automation workflows are not generic yet.
-  - Template generation supports `cp2k` and `vasp` on selected targets.
-  - Full automation workflow implementation currently exists only for `cp2k` (`AutomationService._workflow_for`).
+- `submit_root` must stay a remote path.
+  - config loading intentionally preserves `submit_root` so `~/...` is not expanded locally.
+- Routing should stay minimal by default.
+  - target identities are derived from `ssh -G` resolution and explicit resource lists.
+- Keep scheduler parsing isolated from orchestration.
+  - parsing / recommendation changes belong in `scheduler.py`
+  - side effects belong in `orchestrator.py`
+- The canonical package is `autosimlab`.
+  - `netbroker` exists only to forward legacy Python imports
+  - do not reintroduce business logic under `src/netbroker/`
+- Current product emphasis is live monitor quality, not feature breadth.
+  - when choosing between a broad new surface area and deeper live-monitor correctness, prefer the latter unless the task says otherwise
+
+## Runtime Paths
+
+- Current app support paths:
+  - `~/Library/Application Support/autosimlab/state.json`
+  - `~/Library/Application Support/autosimlab/runs.sqlite3`
+- Legacy fallback:
+  - if only the old `netbroker` state/db file exists, the code migrates it once into the new `autosimlab` location
+- Sample remote submission roots:
+  - `~/autosimlab-runs/...`
 
 ## Editing Guidance
 
-- If you change task-profile policies:
-  - update `models.py` policy validation
-  - update queue recommendation logic in `scheduler.py`
-  - update CLI/dashboard consumers and tests
-- If you change scheduler output parsing:
-  - keep PBS JSON fallback-to-text behavior intact
-  - add/adjust tests in `tests/test_scheduler.py` and any CLI/dashboard snapshots affected
-- If you change submission behavior:
-  - review `orchestrator.py`, `dashboard.py`, `job_templates.py`, and `tests/test_orchestrator.py` / `tests/test_dashboard.py`
+- If you change task-profile logic:
+  - update validation in `models.py`
+  - update recommendation logic in `scheduler.py`
+  - update CLI/dashboard tests
+- If you change live monitor behavior:
+  - review `automation.py`, dashboard run views, and worker loop behavior together
+  - protect structured signals such as progress, health state, reasons, ETA, and recommendation
 - If you change dashboard behavior:
-  - backend endpoints and payload shaping live in `dashboard.py`
-  - the UI is a single large string in `dashboard_ui.py`; there is no separate frontend build step
-- If you change automation:
-  - keep filesystem layout and DB schema compatibility in mind
-  - run `tests/test_automation.py` and `tests/test_hpcctl_runs.py`
-  - be careful with long-lived worker behavior and lease handling
-- Large modules already exist (`automation.py`, `dashboard.py`, `dashboard_ui.py`, `scheduler.py`).
-  - Prefer focused helper extraction and targeted edits over broad rewrites unless the task explicitly asks for refactoring.
-
-## Runtime Data And Side Effects
-
-- Local state file:
-  - `~/Library/Application Support/netbroker/state.json`
-- Automation DB:
-  - `~/Library/Application Support/netbroker/runs.sqlite3`
-- CP2K automation run artifacts:
-  - created under `<input_dir>/../runs/<run_id>/`
-  - subdirs include `inputs`, `submit`, `raw_results`, `parsed`, `figures`, `report`
-- Launchd plist paths are user-specific in this repo. Treat them as local deployment examples, not portable defaults.
+  - backend contract lives in `dashboard.py`
+  - frontend is a single embedded string in `dashboard_ui.py`
+- If you touch naming or paths:
+  - `autosimlab` is the canonical slug
+  - `netbroker` references should only remain in compatibility or legacy migration paths
 
 ## Testing Expectations
 
-- Main test command:
+- Main suite:
   - `pytest -q`
-- Useful targeted runs:
+- High-signal targeted runs:
   - `pytest -q tests/test_scheduler.py`
-  - `pytest -q tests/test_orchestrator.py`
   - `pytest -q tests/test_dashboard.py`
   - `pytest -q tests/test_automation.py`
-  - `pytest -q tests/test_hpcctl_runs.py`
-- Prefer unit tests with fake runners/brokers over live VPN, Clash, SSH, or scheduler dependencies.
-- When touching command execution paths, inject or patch `CommandRunner` instead of requiring real system state.
+  - `pytest -q tests/test_compat_imports.py`
+- Prefer fake runners and fake brokers over real VPN / SSH / scheduler dependencies.
 
 ## Code Style Notes
 
 - Match the existing style:
-  - dataclasses for structured payloads
-  - small helper functions for parsing/formatting
-  - explicit `RuntimeError` messages with actionable detail
+  - dataclasses for structured state
+  - helper functions for parsing and formatting
+  - explicit runtime errors with actionable wording
   - standard library first
-- No formatter, linter, or type checker config is currently present in the repo.
-- User-facing text is mixed Chinese/English today. Match nearby copy rather than forcing one language everywhere.
+- Mixed Chinese / English user-facing text is acceptable; match nearby context.
 
-## Practical Checklist Before You Finish
+## Before Finishing
 
-- Run `pytest -q` at minimum for meaningful code changes.
-- If you changed config shape or defaults, check `README.md` and the sample YAML files.
-- If you changed queue recommendations or submission defaults, verify both CLI and dashboard call paths.
-- If you touched upload exclusions or generated templates, keep `README.md` aligned with actual behavior.
+- Run `pytest -q`
+- If you touched product framing, keep `README.md` and `AGENTS.md` aligned
+- If you changed names or paths, sweep for stale workspace names, stale script names, and stale `netbroker` product references

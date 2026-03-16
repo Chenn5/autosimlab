@@ -10,9 +10,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler
-from netbroker.models import AppConfig, EnsureResult, Profile, SubmissionResult, Target
-from netbroker.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler
+from autosimlab.models import AppConfig, EnsureResult, Profile, SubmissionResult, Target
+from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
 
 class FakeBroker:
@@ -99,7 +99,7 @@ class FakeBroker:
             queue=queue or "gpu",
             job_name=job_name or local_dir.name,
             job_id="777",
-            remote_dir=f"~/netbroker-runs/{target_name}/20260314-120000-{job_name or local_dir.name}",
+            remote_dir=f"~/autosimlab-runs/{target_name}/20260314-120000-{job_name or local_dir.name}",
             submit_command=f"ssh {target_name} sbatch -p {queue or 'gpu'} job.slurm",
         )
 
@@ -116,7 +116,7 @@ def _config() -> AppConfig:
                 kind="hpc",
                 vpn_profile="hillstone",
                 scheduler="slurm",
-                submit_root="~/netbroker-runs/alpha",
+                submit_root="~/autosimlab-runs/alpha",
                 description="GPU cluster",
                 ssh_alias="alpha",
                 submit_command="sbatch",
@@ -302,7 +302,7 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
                 kind="hpc",
                 vpn_profile="easyconnect",
                 scheduler="pbs",
-                submit_root="~/netbroker-runs/zstu_grjin",
+                submit_root="~/autosimlab-runs/zstu_grjin",
                 ssh_alias="zstu",
                 submit_command="qsub",
                 task_profiles={
@@ -379,7 +379,7 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
                 kind="hpc",
                 vpn_profile="easyconnect",
                 scheduler="pbs",
-                submit_root="~/netbroker-runs/zstu_grjin",
+                submit_root="~/autosimlab-runs/zstu_grjin",
                 ssh_alias="zstu",
                 submit_command="qsub",
                 task_profiles={
@@ -463,7 +463,7 @@ def _bytes_file(payload: bytes):
 
 
 def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, bytes]]) -> tuple[bytes, str]:
-    boundary = "----netbroker-test-boundary"
+    boundary = "----autosimlab-test-boundary"
     chunks: list[bytes] = []
     for name, value in fields.items():
         chunks.append(f"--{boundary}\r\n".encode("utf-8"))
@@ -518,7 +518,7 @@ class FakeAutomation:
         }
 
     def approve(self, run_id: str, *, action: str, note: str | None = None):
-        from netbroker.automation import RunRecord
+        from autosimlab.automation import RunRecord
 
         return RunRecord(
             run_id=run_id,

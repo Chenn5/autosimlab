@@ -6,9 +6,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.automation import RunRecord
-from netbroker.hpcctl import _default_worker_interval, build_parser, main
-from netbroker.models import AppConfig, MonitoringProfile
+from autosimlab.automation import RunRecord
+from autosimlab.hpcctl import _default_worker_interval, build_parser, main
+from autosimlab.models import AppConfig, MonitoringProfile
 
 
 def _run_record(run_id: str = "run-1") -> RunRecord:
@@ -109,9 +109,9 @@ def test_parser_accepts_run_create_command() -> None:
 
 
 def test_main_run_list_json_uses_automation(monkeypatch, capsys) -> None:
-    monkeypatch.setattr("netbroker.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
-    monkeypatch.setattr("netbroker.hpcctl.NetBroker", DummyBroker)
-    monkeypatch.setattr("netbroker.hpcctl.AutomationService", DummyAutomation)
+    monkeypatch.setattr("autosimlab.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
+    monkeypatch.setattr("autosimlab.hpcctl.AutoSimLabBroker", DummyBroker)
+    monkeypatch.setattr("autosimlab.hpcctl.AutomationService", DummyAutomation)
 
     assert main(["run", "list", "--json"]) == 0
     captured = capsys.readouterr().out
@@ -120,9 +120,9 @@ def test_main_run_list_json_uses_automation(monkeypatch, capsys) -> None:
 
 
 def test_main_worker_once_prints_summary(monkeypatch, capsys) -> None:
-    monkeypatch.setattr("netbroker.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
-    monkeypatch.setattr("netbroker.hpcctl.NetBroker", DummyBroker)
-    monkeypatch.setattr("netbroker.hpcctl.AutomationService", DummyAutomation)
+    monkeypatch.setattr("autosimlab.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
+    monkeypatch.setattr("autosimlab.hpcctl.AutoSimLabBroker", DummyBroker)
+    monkeypatch.setattr("autosimlab.hpcctl.AutomationService", DummyAutomation)
 
     assert main(["worker", "--once"]) == 0
     captured = capsys.readouterr().out
@@ -131,9 +131,9 @@ def test_main_worker_once_prints_summary(monkeypatch, capsys) -> None:
 
 
 def test_main_run_show_prints_decision_summary(monkeypatch, capsys) -> None:
-    monkeypatch.setattr("netbroker.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
-    monkeypatch.setattr("netbroker.hpcctl.NetBroker", DummyBroker)
-    monkeypatch.setattr("netbroker.hpcctl.AutomationService", DummyAutomation)
+    monkeypatch.setattr("autosimlab.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
+    monkeypatch.setattr("autosimlab.hpcctl.AutoSimLabBroker", DummyBroker)
+    monkeypatch.setattr("autosimlab.hpcctl.AutomationService", DummyAutomation)
 
     assert main(["run", "show", "run-1"]) == 0
     captured = capsys.readouterr().out

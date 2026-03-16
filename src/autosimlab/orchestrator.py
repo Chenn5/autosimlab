@@ -16,7 +16,7 @@ from .system import CommandRunner
 from .vpn import build_backend, is_ip_literal
 
 
-class NetBroker:
+class AutoSimLabBroker:
     def __init__(
         self,
         *,
@@ -529,3 +529,7 @@ def _parse_submit_job_id(scheduler: str, output: str) -> str:
             raise RuntimeError(f"Could not parse Slurm job id from output: {text}")
         return match.group(1)
     raise RuntimeError(f"Unsupported scheduler: {scheduler}")
+
+
+# Legacy compatibility alias for netbroker-era imports.
+NetBroker = AutoSimLabBroker

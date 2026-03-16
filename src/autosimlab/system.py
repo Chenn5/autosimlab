@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
 from typing import Sequence
 
 from .models import CommandResult
+
+
+APP_SUPPORT_ROOT = Path.home() / "Library" / "Application Support"
+CURRENT_APP_SLUG = "autosimlab"
+LEGACY_APP_SLUG = "netbroker"
 
 
 class CommandRunner:
@@ -45,6 +51,17 @@ class CommandRunner:
 
 def ensure_parent(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+
+
+def migrated_app_support_file(name: str, *, current_slug: str = CURRENT_APP_SLUG, legacy_slug: str = LEGACY_APP_SLUG) -> Path:
+    current_path = APP_SUPPORT_ROOT / current_slug / name
+    legacy_path = APP_SUPPORT_ROOT / legacy_slug / name
+    if current_path.exists():
+        return current_path
+    if legacy_path.exists():
+        ensure_parent(current_path)
+        shutil.copy2(legacy_path, current_path)
+    return current_path
 
 
 def dumps_pretty(payload: object) -> str:

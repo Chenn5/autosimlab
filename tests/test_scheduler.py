@@ -7,7 +7,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.scheduler import (
+from autosimlab.scheduler import (
     QueueInfo,
     build_remote_probe_command,
     build_task_profile_recommendations,
@@ -23,7 +23,7 @@ def test_infer_scheduler_prefers_explicit_value() -> None:
 def test_parse_pbs_snapshot_uses_queue_hints_when_nodes_are_missing() -> None:
     raw_output = "\n".join(
         [
-            "__NETBROKER_SECTION__:QUEUES",
+            "__AUTOSIMLAB_SECTION__:QUEUES",
             json.dumps(
                 {
                     "Queue": {
@@ -43,7 +43,7 @@ def test_parse_pbs_snapshot_uses_queue_hints_when_nodes_are_missing() -> None:
                     }
                 }
             ),
-            "__NETBROKER_SECTION__:NODES",
+            "__AUTOSIMLAB_SECTION__:NODES",
             json.dumps({"nodes": {}}),
         ]
     )
@@ -69,7 +69,7 @@ def test_pbs_remote_probe_command_falls_back_to_text_mode() -> None:
 def test_parse_pbs_text_snapshot_groups_hosts_and_partial_usage() -> None:
     raw_output = "\n".join(
         [
-            "__NETBROKER_SECTION__:QUEUES",
+            "__AUTOSIMLAB_SECTION__:QUEUES",
             "Queue: Sugon1",
             "    queue_type = Execution",
             "    total_jobs = 59",
@@ -85,7 +85,7 @@ def test_parse_pbs_text_snapshot_groups_hosts_and_partial_usage() -> None:
             "    acl_hosts = node210,node212",
             "    enabled = True",
             "    started = True",
-            "__NETBROKER_SECTION__:NODES",
+            "__AUTOSIMLAB_SECTION__:NODES",
             "node13",
             "     state = free",
             "     np = 64",
@@ -138,15 +138,15 @@ def test_parse_pbs_text_snapshot_groups_hosts_and_partial_usage() -> None:
 def test_parse_slurm_snapshot_groups_nodes_and_jobs() -> None:
     raw_output = "\n".join(
         [
-            "__NETBROKER_SECTION__:PARTITIONS",
+            "__AUTOSIMLAB_SECTION__:PARTITIONS",
             "cpu*|up|infinite",
             "gpu|up|2-00:00:00",
-            "__NETBROKER_SECTION__:NODES",
+            "__AUTOSIMLAB_SECTION__:NODES",
             "cpu01|cpu*|idle|64|(null)",
             "cpu02|cpu*|alloc|64|(null)",
             "gpu01|gpu|mix|128|gpu:a100:4",
             "gpu02|gpu|idle|128|gpu:a100:4",
-            "__NETBROKER_SECTION__:JOBS",
+            "__AUTOSIMLAB_SECTION__:JOBS",
             "cpu|RUNNING",
             "cpu|PENDING",
             "gpu|RUNNING",

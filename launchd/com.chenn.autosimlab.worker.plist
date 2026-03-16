@@ -3,19 +3,19 @@
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>com.chenn.netbroker.worker</string>
+    <string>com.chenn.autosimlab.worker</string>
 
     <key>ProgramArguments</key>
     <array>
       <string>/Users/chenn/miniconda3/envs/ml_ssb/bin/python3</string>
-      <string>/Users/chenn/Document2/project_mix_anion/scripts/hpcctl</string>
+      <string>/Users/chenn/Document2/autosimlab/scripts/autosimlab</string>
       <string>worker</string>
       <string>--interval</string>
       <string>60</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/chenn/Document2/project_mix_anion</string>
+    <string>/Users/chenn/Document2/autosimlab</string>
 
     <key>RunAtLoad</key>
     <true/>
@@ -24,9 +24,9 @@
     <true/>
 
     <key>StandardOutPath</key>
-    <string>/Users/chenn/Library/Logs/netbroker/worker.stdout.log</string>
+    <string>/Users/chenn/Library/Logs/autosimlab/worker.stdout.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/chenn/Library/Logs/netbroker/worker.stderr.log</string>
+    <string>/Users/chenn/Library/Logs/autosimlab/worker.stderr.log</string>
   </dict>
 </plist>

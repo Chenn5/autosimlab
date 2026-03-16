@@ -2,8 +2,8 @@ from pathlib import Path
 
 import yaml
 
-from netbroker.clash import build_managed_direct_rules, render_managed_config
-from netbroker.config import load_config
+from autosimlab.clash import build_managed_direct_rules, render_managed_config
+from autosimlab.config import load_config
 
 
 def _make_config(tmp_path: Path):

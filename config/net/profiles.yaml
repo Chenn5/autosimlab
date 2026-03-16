@@ -4,7 +4,7 @@ profiles:
     backend: clash_api
     controller_socket: /tmp/verge/verge-mihomo.sock
     source_config_path: ~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml
-    managed_config_path: ~/Library/Application Support/netbroker/clash-managed.yaml
+    managed_config_path: ~/Library/Application Support/autosimlab/clash-managed.yaml
     portal_domains: []
     resource_domains: []
     resource_ips: []

@@ -6,9 +6,9 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from netbroker.job_templates import render_generated_script, supported_templates, template_defaults
-from netbroker.models import Target
-from netbroker.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+from autosimlab.job_templates import render_generated_script, supported_templates, template_defaults
+from autosimlab.models import Target
+from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
 
 def _snapshot() -> SchedulerSnapshot:

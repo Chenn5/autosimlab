@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-SECTION_PREFIX = "__NETBROKER_SECTION__:"
+SECTION_PREFIX = "__AUTOSIMLAB_SECTION__:"
 
 
 @dataclass
