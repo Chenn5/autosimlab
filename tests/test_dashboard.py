@@ -21,6 +21,7 @@ class FakeRunner:
     def __init__(self) -> None:
         self.job_state = "Q"
         self.fetch_payloads: dict[str, str] = {}
+        self.cancelled_job_ids: list[str] = []
 
     def run(self, args, *, check=False, input_text=None, timeout=None):
         command = list(args)
@@ -40,6 +41,10 @@ class FakeRunner:
             payload = json.dumps({"Jobs": {"12345.node200": {"job_state": self.job_state}}})
             stdout = "__AUTOSIMLAB_JOB_STATE__:PBS_JSON\n" + payload + "\n"
             return CommandResult(returncode=0, stdout=stdout, stderr="")
+        if command[:1] == ["ssh"] and "qdel" in command[-1]:
+            self.cancelled_job_ids.append("12345.node200")
+            self.job_state = "X"
+            return CommandResult(returncode=0, stdout="", stderr="")
         raise AssertionError(f"Unexpected command: {command}")
 
 
@@ -250,6 +255,12 @@ def _automation_dashboard_service(tmp_path: Path) -> tuple[DashboardService, Fak
     service = DashboardService(broker)
     service.automation = AutomationService(broker, repo=RunRepository(tmp_path / "runs.sqlite3"))
     return service, broker
+
+
+def _dashboard_service_with_temp_repo(broker: FakeBroker, tmp_path: Path) -> DashboardService:
+    service = DashboardService(broker)
+    service.automation = AutomationService(broker, repo=RunRepository(tmp_path / "runs.sqlite3"))
+    return service
 
 
 def test_dashboard_service_lists_only_hpc_targets() -> None:
@@ -540,7 +551,40 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     assert payload["template_library"]["current_target"]["configured_count"] == 2
 
 
-def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> None:
+def test_dashboard_service_caches_target_payload_until_forced_refresh() -> None:
+    broker = FakeBroker(_config())
+    ensure_calls = 0
+    snapshot_calls = 0
+    original_ensure = broker.ensure
+    original_snapshot = broker.scheduler_snapshot
+
+    def counted_ensure(target_name: str):
+        nonlocal ensure_calls
+        ensure_calls += 1
+        return original_ensure(target_name)
+
+    def counted_snapshot(target_name: str, *, account: str = "default", timeout: float = 30.0):
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        return original_snapshot(target_name, account=account, timeout=timeout)
+
+    broker.ensure = counted_ensure
+    broker.scheduler_snapshot = counted_snapshot
+    service = DashboardService(broker)
+
+    first = service.target_payload("alpha")
+    second = service.target_payload("alpha")
+    forced = service.target_payload("alpha", force_refresh=True)
+
+    assert ensure_calls == 2
+    assert snapshot_calls == 2
+    assert first["snapshot_meta"]["cached"] is False
+    assert second["snapshot_meta"]["cached"] is True
+    assert second["snapshot_meta"]["refreshing"] is False
+    assert forced["snapshot_meta"]["cached"] is False
+
+
+def test_dashboard_service_submit_generated_task_builds_script_and_submits(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
             "clash": Profile(name="clash", kind="clash", backend="clash_api"),
@@ -607,7 +651,7 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
             QueueRecommendation(resource="hybrid", queue="gpu", reason="ok"),
         ],
     )
-    service = DashboardService(broker)
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
     uploads = [
         {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
         {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
@@ -629,7 +673,7 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
     assert payload["ppn"] == 64
 
 
-def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_value() -> None:
+def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_value(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
             "clash": Profile(name="clash", kind="clash", backend="clash_api"),
@@ -678,7 +722,7 @@ def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_val
             QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
         ],
     )
-    service = DashboardService(broker)
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
     uploads = [
         {"filename": "cp2k_test/md.inp", "file": _bytes_file(b"&GLOBAL\n")},
         {"filename": "cp2k_test/coord.xyz", "file": _bytes_file(b"2\nSi C\n")},
@@ -699,7 +743,7 @@ def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_val
     assert payload["job_id"] == "777"
 
 
-def test_dashboard_service_submit_generated_task_builds_slurm_cp2k_script_for_gengzi() -> None:
+def test_dashboard_service_submit_generated_task_builds_slurm_cp2k_script_for_gengzi(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
             "hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app"),
@@ -746,7 +790,7 @@ def test_dashboard_service_submit_generated_task_builds_slurm_cp2k_script_for_ge
             QueueRecommendation(resource="cpu", queue="cpu", reason="ok"),
         ],
     )
-    service = DashboardService(broker)
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
     uploads = [
         {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
         {"filename": "case/coord.xyz", "file": _bytes_file(b"2\nSi C\n")},
@@ -842,7 +886,7 @@ def test_dashboard_service_submit_generated_task_creates_automation_run_for_cp2k
     assert runs[0]["job_id"] == "777"
 
 
-def test_dashboard_service_submit_task_auto_generates_when_script_missing() -> None:
+def test_dashboard_service_submit_task_auto_generates_when_script_missing(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
             "clash": Profile(name="clash", kind="clash", backend="clash_api"),
@@ -891,7 +935,7 @@ def test_dashboard_service_submit_task_auto_generates_when_script_missing() -> N
             QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
         ],
     )
-    service = DashboardService(broker)
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
     uploads = [
         {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
         {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
@@ -915,7 +959,7 @@ def test_dashboard_service_submit_task_auto_generates_when_script_missing() -> N
     assert payload["ppn"] == 64
 
 
-def test_dashboard_post_submit_task_endpoint_supports_generated_mode() -> None:
+def test_dashboard_post_submit_task_endpoint_supports_generated_mode(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
             "clash": Profile(name="clash", kind="clash", backend="clash_api"),
@@ -964,7 +1008,7 @@ def test_dashboard_post_submit_task_endpoint_supports_generated_mode() -> None:
             QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
         ],
     )
-    service = DashboardService(broker)
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
     server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1132,6 +1176,39 @@ def test_dashboard_post_import_remote_endpoint_returns_409_with_existing_run(tmp
         thread.join(timeout=5)
 
 
+def test_dashboard_post_cancel_endpoint_cancels_remote_job(tmp_path: Path) -> None:
+    service, broker = _automation_dashboard_service(tmp_path)
+    broker.runner.job_state = "R"
+    imported = service.import_remote_run(
+        software="cp2k",
+        target="zstu_grjin",
+        job_id="12345.node200",
+        remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+        input_file="SiC.inp",
+    )
+    run_id = imported["run"]["run_id"]
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            f"/api/runs/{run_id}/cancel",
+            body=json.dumps({}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["status"] == "cancelled"
+        assert broker.runner.cancelled_job_ids == ["12345.node200"]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_dashboard_post_delete_run_endpoint_removes_one_run(tmp_path: Path) -> None:
     service, _ = _automation_dashboard_service(tmp_path)
     input_dir = _write_cp2k_input_dir(tmp_path, "delete-one")
@@ -1277,6 +1354,15 @@ class FakeAutomation:
         record.status = "cancelled"
         return record
 
+
+class RefreshAwareAutomation(FakeAutomation):
+    def __init__(self) -> None:
+        self.refresh_calls: list[str | None] = []
+
+    def refresh_runs(self, run_id: str | None = None):
+        self.refresh_calls.append(run_id)
+        return {"polled": [], "monitored": []}
+
 def test_dashboard_run_endpoints_return_payloads() -> None:
     service = DashboardService(FakeBroker(_config()))
     service.automation = FakeAutomation()
@@ -1324,6 +1410,82 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["run"]["status"] == "cancelled"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
+    broker = FakeBroker(_config())
+    ensure_calls = 0
+    snapshot_calls = 0
+    original_ensure = broker.ensure
+    original_snapshot = broker.scheduler_snapshot
+
+    def counted_ensure(target_name: str):
+        nonlocal ensure_calls
+        ensure_calls += 1
+        return original_ensure(target_name)
+
+    def counted_snapshot(target_name: str, *, account: str = "default", timeout: float = 30.0):
+        nonlocal snapshot_calls
+        snapshot_calls += 1
+        return original_snapshot(target_name, account=account, timeout=timeout)
+
+    broker.ensure = counted_ensure
+    broker.scheduler_snapshot = counted_snapshot
+    service = DashboardService(broker)
+    service.target_payload("alpha", force_refresh=True)
+    ensure_calls = 0
+    snapshot_calls = 0
+    automation = RefreshAwareAutomation()
+    service.automation = automation
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/targets/alpha/snapshot")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["snapshot_meta"]["cached"] is True
+        assert ensure_calls == 0
+        assert snapshot_calls == 0
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/targets/alpha/snapshot?refresh=1")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["snapshot_meta"]["cached"] is False
+        assert ensure_calls == 1
+        assert snapshot_calls == 1
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["runs"][0]["run_id"] == "run-1"
+        assert automation.refresh_calls == []
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs?refresh=1")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["runs"][0]["run_id"] == "run-1"
+        assert automation.refresh_calls == [None]
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs/run-1?refresh=1")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["run_id"] == "run-1"
+        assert automation.refresh_calls == [None, "run-1"]
     finally:
         server.shutdown()
         server.server_close()

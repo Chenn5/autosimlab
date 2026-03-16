@@ -956,6 +956,7 @@ DASHBOARD_HTML = """<!doctype html>
       localRunsDataDir: "",
       localRunsDbPath: "",
       selectedRunId: null,
+      snapshotRetryTimer: null,
     };
 
     const sessionState = {
@@ -1286,6 +1287,30 @@ DASHBOARD_HTML = """<!doctype html>
     }
     const setClientError = (txt) => updateElementText(els.clientError, txt || "");
 
+    function clearSnapshotRetryTimer() {
+      if (state.snapshotRetryTimer) {
+        clearTimeout(state.snapshotRetryTimer);
+        state.snapshotRetryTimer = null;
+      }
+    }
+
+    function scheduleSnapshotRetry(targetName) {
+      clearSnapshotRetryTimer();
+      state.snapshotRetryTimer = setTimeout(() => {
+        if (state.selectedTarget === targetName) {
+          loadSnapshot({targetName, skipRuns: true, quiet: true});
+        }
+      }, 1500);
+    }
+
+    function updateSnapshotTimestamp(payload) {
+      const snapshotMeta = payload?.snapshot_meta || {};
+      const refreshedAt = Number(snapshotMeta.refreshed_at_epoch || 0);
+      const stamp = refreshedAt > 0 ? new Date(refreshedAt * 1000) : new Date();
+      const mode = snapshotMeta.cached ? (snapshotMeta.refreshing ? "cached, refreshing" : "cached") : "live";
+      updateElementText(els.lastUpdated, `Update: ${stamp.toLocaleString()} · ${mode}`);
+    }
+
     // Diff options for <select> elements to preserve selection
     function syncSelectOptions(selectEl, newValues, fallbackRecommend = null) {
       if (!selectEl) return;
@@ -1313,15 +1338,26 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     async function loadSnapshot(options = {}) {
-      if (!state.selectedTarget) return;
-      setStatus("Loading...", "");
+      const targetName = options.targetName || state.selectedTarget;
+      if (!targetName) return;
+      if (!options.quiet) {
+        setStatus(options.forceRefresh ? "Refreshing..." : "Loading...", "");
+      }
       try {
-        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/snapshot`);
+        const suffix = options.forceRefresh ? "?refresh=1" : "";
+        const res = await fetch(`/api/targets/${encodeURIComponent(targetName)}/snapshot${suffix}`);
         const payload = await res.json();
+        if (targetName !== state.selectedTarget) return;
+        clearSnapshotRetryTimer();
         renderSnapshot(payload);
-        await loadRuns(options);
+        if (!options.skipRuns) {
+          await loadRuns(options);
+        }
         setClientError("");
-        updateElementText(els.lastUpdated, `Update: ${new Date().toLocaleString()}`);
+        updateSnapshotTimestamp(payload);
+        if (payload?.snapshot_meta?.refreshing && !options.forceRefresh) {
+          scheduleSnapshotRetry(targetName);
+        }
       } catch (err) {
         setStatus("Fetch Failed", "danger");
         setClientError(String(err));
@@ -1331,6 +1367,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderSnapshot(payload) {
       state.currentPayload = payload;
       const { target, ensure, resources, submission_context: sub } = payload;
+      const snapshotMeta = payload.snapshot_meta || {};
       renderRunImportControls(payload);
       
       updateElementText(els.overviewTitle, target.name);
@@ -1392,7 +1429,13 @@ DASHBOARD_HTML = """<!doctype html>
       
       renderSubmissionModule(payload);
       renderTemplateLibraryModule(payload);
-      setStatus("Snapshot Updated", "ok");
+      if (snapshotMeta.cached && snapshotMeta.refreshing) {
+        setStatus("Cached Snapshot · Refreshing", "");
+      } else if (snapshotMeta.cached) {
+        setStatus(snapshotMeta.stale ? "Showing Cached Snapshot" : "Cached Snapshot", "");
+      } else {
+        setStatus("Snapshot Updated", "ok");
+      }
     }
 
     function renderSubmissionModule(payload) {
@@ -1533,12 +1576,15 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     async function loadRuns(options = {}) {
+      const targetName = state.selectedTarget;
       const preferredRunId = options.preferredRunId || null;
       const clearSelection = Boolean(options.clearSelection);
       try {
-        const res = await fetch("/api/runs");
+        const suffix = (options.forceRefresh || options.forceRefreshRuns) ? "?refresh=1" : "";
+        const res = await fetch(`/api/runs${suffix}`);
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || "Failed to load runs");
+        if (targetName !== state.selectedTarget) return;
         state.localRunsDataDir = payload.local_data_dir || "";
         state.localRunsDbPath = payload.local_runs_db || "";
         renderRunLocalDataMeta();
@@ -1555,7 +1601,10 @@ DASHBOARD_HTML = """<!doctype html>
         }
         renderRunsPanel();
         if (state.selectedRunId) {
-          await loadRunDetail(state.selectedRunId);
+          const detailOptions = (options.forceRefresh || options.forceRefreshRuns)
+            ? {...options, forceRefresh: false, forceRefreshRuns: false}
+            : options;
+          await loadRunDetail(state.selectedRunId, detailOptions);
         } else {
           if (state.runGroups.length > 0) {
             renderRunDetailEmpty("点击左侧 attempt 以查看当前监测详情。");
@@ -1617,11 +1666,13 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.runList, html);
     }
 
-    async function loadRunDetail(runId) {
+    async function loadRunDetail(runId, options = {}) {
       try {
-        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}`);
+        const suffix = (options.forceRefresh || options.forceRefreshRuns) ? "?refresh=1" : "";
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}${suffix}`);
         const detail = await res.json();
         if (!res.ok) throw new Error(detail.error || `Failed to load run ${runId}`);
+        if (runId !== state.selectedRunId) return;
         renderRunDetail(detail);
       } catch (err) {
         renderRunDetailEmpty(String(err));
@@ -2156,6 +2207,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     window.selectTarget = (name) => {
+      clearSnapshotRetryTimer();
       state.selectedTarget = name;
       state.submitQueueDirty = false;
       state.templateQueueDirty = false;
@@ -2186,12 +2238,12 @@ DASHBOARD_HTML = """<!doctype html>
       if (state.currentPayload) renderTemplateLibraryModule(state.currentPayload);
     };
 
-    els.refreshButton.addEventListener("click", loadSnapshot);
+    els.refreshButton.addEventListener("click", () => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}));
     els.autoButton.addEventListener("click", () => {
       state.autoRefresh = !state.autoRefresh;
       els.autoButton.textContent = `自动刷新：${state.autoRefresh ? "开启" : "关闭"}`;
       if(state.timer) clearInterval(state.timer);
-      if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
+      if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
     els.runLocalDataOpenButton.addEventListener("click", openLocalRunsDataDir);
     els.runImportToggleButton.addEventListener("click", () => toggleRunImportForm());
@@ -2287,7 +2339,7 @@ DASHBOARD_HTML = """<!doctype html>
     startSessionHeartbeat();
     loadTargets().then(() => {
         loadSnapshot();
-        if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
+        if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
   </script>
 </body>

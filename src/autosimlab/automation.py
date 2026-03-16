@@ -603,6 +603,29 @@ class RunRepository:
             return metrics
         return metrics
 
+    def step_metrics_summary(self, run_id: str) -> tuple[float | None, RunStepMetric | None]:
+        with self._connect() as conn:
+            average_row = conn.execute(
+                """
+                SELECT AVG(duration_seconds) AS average_duration_seconds
+                FROM run_step_metrics
+                WHERE run_id = ? AND duration_seconds IS NOT NULL
+                """,
+                (run_id,),
+            ).fetchone()
+            latest_row = conn.execute(
+                """
+                SELECT * FROM run_step_metrics
+                WHERE run_id = ?
+                ORDER BY step_index DESC
+                LIMIT 1
+                """,
+                (run_id,),
+            ).fetchone()
+        average = None if average_row is None else _safe_float(average_row["average_duration_seconds"])
+        latest = _step_metric_from_row(latest_row) if latest_row is not None else None
+        return average, latest
+
     def acquire_worker_lease(self, *, lease_name: str, owner_id: str, ttl_seconds: int) -> bool:
         now = _utcnow()
         with self._connect() as conn:
@@ -1005,10 +1028,16 @@ class CP2KWorkflowAdapter:
                 },
             )
 
-        metrics = repo.list_step_metrics(run.run_id)
-        durations = [item.duration_seconds for item in metrics if item.duration_seconds is not None]
-        average_duration = (sum(durations) / len(durations)) if durations else None
-        latest_metric = metrics[-1] if metrics else None
+        average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+        recent_metrics = repo.list_step_metrics(run.run_id, limit=20, descending=True)
+        if changed or _load_cached_live_curves(run) is None:
+            _write_live_curves_cache(
+                run,
+                _load_cp2k_live_curves(
+                    run,
+                    energy_path=str(snapshot.get("energy_file_path") or "") or None,
+                ),
+            )
         live["remote_files"] = remote_files
         live["progress_source"] = snapshot["progress_source"]
         live["current_step"] = current_step or previous_step or None
@@ -1041,7 +1070,7 @@ class CP2KWorkflowAdapter:
 
         snapshot["scheduler_state"] = run.status
         snapshot["ppn"] = int(run.ppn or 0)
-        decision = evaluate_cp2k_aimd_health(live, metrics[-20:], snapshot, rules, now_iso=now)
+        decision = evaluate_cp2k_aimd_health(live, recent_metrics, snapshot, rules, now_iso=now)
         live["health_state"] = decision["health_state"]
         live["recommendation"] = decision["recommendation"]
         live["reasons"] = decision["reasons"]
@@ -1237,7 +1266,10 @@ class AutomationService:
 
     def get_run_detail(self, run_id: str) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
-        live_curves = _load_cp2k_live_curves(run)
+        live_curves = _load_cached_live_curves(run)
+        if live_curves is None:
+            live_curves = _load_cp2k_live_curves(run)
+            _write_live_curves_cache(run, live_curves)
         return {
             "run": self.serialize_run(run),
             "approvals": [asdict(item) for item in self.repo.list_approvals(run_id)],
@@ -1271,7 +1303,16 @@ class AutomationService:
         run = self.repo.get_run(run_id)
         if run.status in {"completed", "cancelled"}:
             return run
+        if run.job_id:
+            self._cancel_remote_job(run)
         run.status = "cancelled"
+        live = _normalize_live_monitor(run.live_monitor)
+        live["scheduler_state"] = "cancelled"
+        live["health_state"] = "cancelled"
+        live["health_message"] = "Run was cancelled."
+        live["recommendation"] = None
+        live["reasons"] = []
+        run.live_monitor = live
         run.updated_at = _utcnow()
         self.repo.update_run(run)
         self.repo.add_event(
@@ -1279,7 +1320,7 @@ class AutomationService:
             event_type="run.cancelled",
             status=run.status,
             message="Cancelled run",
-            payload={"note": note or ""},
+            payload={"note": note or "", "job_id": run.job_id or ""},
         )
         return run
 
@@ -1548,6 +1589,21 @@ class AutomationService:
             return CP2KWorkflowAdapter()
         raise RuntimeError(f"Automation workflow is not implemented for {software!r}")
 
+    def _cancel_remote_job(self, run: RunRecord) -> None:
+        target = self.broker.config.target(run.target)
+        scheduler = run.scheduler or infer_scheduler(target.submit_command, target.scheduler)
+        if not run.job_id:
+            return
+        command = self.broker.build_login_command(
+            run.target,
+            account=run.account,
+            extra=[build_remote_job_cancel_command(scheduler, run.job_id)],
+        )
+        result = self.broker.runner.run(command, timeout=30)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+            raise RuntimeError(f"Could not cancel remote job {run.job_id} on {run.target}: {detail}")
+
     def _delete_runs(self, run_ids: list[str]) -> list[RunRecord]:
         deleted = self.repo.delete_runs(run_ids)
         cleanup_errors: list[str] = []
@@ -1602,6 +1658,28 @@ def build_remote_job_status_command(scheduler: str, job_id: str) -> str:
                 "  fi",
                 "fi",
                 f"printf '%s\\n' {REMOTE_STATUS_MARKER + 'MISSING'!r}",
+            ]
+        )
+        return "/bin/bash -lc " + shlex.quote(script)
+    raise RuntimeError(f"Unsupported scheduler: {scheduler}")
+
+
+def build_remote_job_cancel_command(scheduler: str, job_id: str) -> str:
+    if scheduler == "pbs":
+        script = "\n".join(
+            [
+                "set -e",
+                f"job_id={shlex.quote(job_id)}",
+                'qdel "$job_id"',
+            ]
+        )
+        return "/bin/bash -lc " + shlex.quote(script)
+    if scheduler == "slurm":
+        script = "\n".join(
+            [
+                "set -e",
+                f"job_id={job_id!r}",
+                'scancel "$job_id"',
             ]
         )
         return "/bin/bash -lc " + shlex.quote(script)
@@ -2326,11 +2404,57 @@ def _last_non_nan(series: list[dict[str, float]], key: str) -> float | None:
     return None
 
 
-def _load_cp2k_live_curves(run: RunRecord, *, max_points: int = 400) -> dict[str, Any]:
+def _live_curves_cache_path(run: RunRecord) -> Path:
+    return Path(run.parsed_dir) / "live_curves.json"
+
+
+def _load_cached_live_curves(run: RunRecord) -> dict[str, Any] | None:
+    path = _live_curves_cache_path(run)
+    if not path.exists():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    source_path = str(payload.get("source_path") or "").strip()
+    if not source_path:
+        return payload
+    source = Path(source_path)
+    if not source.exists():
+        return None
+    stat_result = source.stat()
+    cached_size = _safe_int(payload.get("source_size"))
+    cached_mtime = _safe_int(payload.get("source_mtime"))
+    if cached_size and cached_size != int(stat_result.st_size):
+        return None
+    if cached_mtime and cached_mtime != int(stat_result.st_mtime):
+        return None
+    return payload
+
+
+def _write_live_curves_cache(run: RunRecord, live_curves: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(live_curves)
+    source_path = str(payload.get("source_path") or "").strip()
+    if source_path:
+        source = Path(source_path)
+        if source.exists():
+            stat_result = source.stat()
+            payload["source_size"] = int(stat_result.st_size)
+            payload["source_mtime"] = int(stat_result.st_mtime)
+    payload["cached_at"] = _utcnow()
+    path = _live_curves_cache_path(run)
+    ensure_parent(path)
+    path.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return payload
+
+
+def _load_cp2k_live_curves(run: RunRecord, *, max_points: int = 400, energy_path: str | None = None) -> dict[str, Any]:
     if run.software != "cp2k":
         return {"energy_points": [], "temperature_points": []}
-    energy_path = str((run.live_monitor or {}).get("energy_file_path") or "").strip()
-    path = Path(energy_path) if energy_path else None
+    preferred_energy_path = str(energy_path or (run.live_monitor or {}).get("energy_file_path") or "").strip()
+    path = Path(preferred_energy_path) if preferred_energy_path else None
     if not path or not path.exists():
         candidates = sorted(Path(run.raw_results_dir).rglob("*.ener"))
         path = candidates[0] if candidates else None

@@ -30,6 +30,7 @@ class FakeRunner:
         self.fetch_output = True
         self.fetch_payloads: dict[str, str] = {}
         self.monitor_files: dict[str, dict[str, int]] = {}
+        self.cancelled_job_ids: list[str] = []
 
     def run(self, args, *, check=False, input_text=None, timeout=None):
         command = list(args)
@@ -51,6 +52,10 @@ class FakeRunner:
             payload = json.dumps({"Jobs": {"12345.node200": {"job_state": self.job_state}}})
             stdout = "__AUTOSIMLAB_JOB_STATE__:PBS_JSON\n" + payload + "\n"
             return CommandResult(returncode=0, stdout=stdout, stderr="")
+        if command[:1] == ["ssh"] and "qdel" in command[-1]:
+            self.cancelled_job_ids.append("12345.node200")
+            self.job_state = "X"
+            return CommandResult(returncode=0, stdout="", stderr="")
         if command[:1] == ["ssh"] and "python3 -c" in command[-1]:
             lines = [
                 f"{name}|{meta['size']}|{meta['mtime']}"
@@ -385,6 +390,31 @@ def test_cp2k_automation_flow_completes_without_postprocessing(tmp_path: Path) -
     assert run.status == "completed"
 
 
+def test_cancel_remote_cp2k_run_cancels_scheduler_job(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    run = service.cancel(run.run_id)
+
+    assert run.status == "cancelled"
+    assert run.live_monitor["scheduler_state"] == "cancelled"
+    assert broker.runner.cancelled_job_ids == ["12345.node200"]
+
+
 def test_import_remote_cp2k_run_registers_existing_job(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -604,6 +634,12 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert run.live_monitor["estimated_remaining_seconds"] == 300.0
     assert run.live_monitor["estimated_total_runtime_seconds"] == 600.0
     assert run.live_monitor["estimated_core_hours"] == 10.666666666666666
+    assert (Path(run.parsed_dir) / "live_curves.json").exists()
+    monkeypatch.setattr(
+        automation_module,
+        "_load_cp2k_live_curves",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("live curves should come from cache")),
+    )
     detail = service.get_run_detail(run.run_id)
     assert detail["live_curves"]["energy_points"][-1]["value"] == -12.0
     assert detail["live_curves"]["temperature_points"][-1]["value"] == 304.0

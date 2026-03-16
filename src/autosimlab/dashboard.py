@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import fnmatch
 import io
 import json
@@ -23,7 +24,7 @@ from typing import Any
 import errno
 import urllib.error
 import urllib.request
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
 from .job_templates import (
@@ -106,12 +107,46 @@ class DashboardService:
         self.broker = broker
         self.config: AppConfig = broker.config
         self.automation = AutomationService(broker)
+        self._target_payload_cache: dict[str, dict[str, Any]] = {}
+        self._target_payload_refreshing: set[str] = set()
+        self._target_payload_lock = threading.Lock()
+        self._target_payload_ttl_seconds = 15.0
 
     def list_targets(self) -> list[dict[str, Any]]:
         targets = [target for target in self.config.targets.values() if target.kind == "hpc"]
+        for target in targets:
+            self._schedule_target_payload_refresh(target.name)
         return [self._serialize_target(target) for target in sorted(targets, key=lambda item: item.name)]
 
-    def target_payload(self, target_name: str) -> dict[str, Any]:
+    def target_payload(self, target_name: str, *, force_refresh: bool = False) -> dict[str, Any]:
+        target = self.config.target(target_name)
+        if target.kind != "hpc":
+            raise RuntimeError(f"Target {target_name} is not an HPC target")
+        if force_refresh:
+            return self._refresh_target_payload(target_name)
+        with self._target_payload_lock:
+            cached = self._target_payload_cache.get(target_name)
+            refreshing = target_name in self._target_payload_refreshing
+        if cached is None:
+            return self._refresh_target_payload(target_name)
+        refreshed_at = float(cached.get("refreshed_at") or 0.0)
+        age_seconds = max(0.0, time.time() - refreshed_at)
+        stale = age_seconds >= self._target_payload_ttl_seconds
+        if stale:
+            self._schedule_target_payload_refresh(target_name)
+            with self._target_payload_lock:
+                refreshing = target_name in self._target_payload_refreshing
+        payload = copy.deepcopy(cached["payload"])
+        payload["snapshot_meta"] = {
+            "cached": True,
+            "stale": stale,
+            "refreshing": refreshing,
+            "age_seconds": round(age_seconds, 3),
+            "refreshed_at_epoch": refreshed_at,
+        }
+        return payload
+
+    def _build_target_payload(self, target_name: str) -> dict[str, Any]:
         target = self.config.target(target_name)
         if target.kind != "hpc":
             raise RuntimeError(f"Target {target_name} is not an HPC target")
@@ -142,6 +177,51 @@ class DashboardService:
             selected_snapshot=resources,
         )
         return payload
+
+    def _refresh_target_payload(self, target_name: str) -> dict[str, Any]:
+        payload = self._build_target_payload(target_name)
+        refreshed_at = time.time()
+        cached_payload = copy.deepcopy(payload)
+        cached_payload["snapshot_meta"] = {
+            "cached": False,
+            "stale": False,
+            "refreshing": False,
+            "age_seconds": 0.0,
+            "refreshed_at_epoch": refreshed_at,
+        }
+        with self._target_payload_lock:
+            self._target_payload_cache[target_name] = {
+                "payload": copy.deepcopy(cached_payload),
+                "refreshed_at": refreshed_at,
+            }
+            self._target_payload_refreshing.discard(target_name)
+        return cached_payload
+
+    def _schedule_target_payload_refresh(self, target_name: str) -> bool:
+        with self._target_payload_lock:
+            cached = self._target_payload_cache.get(target_name)
+            fresh_enough = False
+            if cached is not None:
+                refreshed_at = float(cached.get("refreshed_at") or 0.0)
+                fresh_enough = (time.time() - refreshed_at) < self._target_payload_ttl_seconds
+            if target_name in self._target_payload_refreshing or fresh_enough:
+                return False
+            self._target_payload_refreshing.add(target_name)
+        thread = threading.Thread(
+            target=self._refresh_target_payload_background,
+            args=(target_name,),
+            daemon=True,
+            name=f"autosimlab-target-refresh-{target_name}",
+        )
+        thread.start()
+        return True
+
+    def _refresh_target_payload_background(self, target_name: str) -> None:
+        try:
+            self._refresh_target_payload(target_name)
+        except Exception:
+            with self._target_payload_lock:
+                self._target_payload_refreshing.discard(target_name)
 
     def submit_task(
         self,
@@ -578,15 +658,17 @@ class DashboardService:
         ]
         return context
 
-    def list_runs(self) -> dict[str, Any]:
-        self._refresh_automation_runs()
+    def list_runs(self, *, force_refresh: bool = False) -> dict[str, Any]:
+        if force_refresh:
+            self._refresh_automation_runs()
         return {
             "runs": self.automation.list_runs(),
             **self._runs_local_data_payload(),
         }
 
-    def run_detail(self, run_id: str) -> dict[str, Any]:
-        self._refresh_automation_runs(run_id)
+    def run_detail(self, run_id: str, *, force_refresh: bool = False) -> dict[str, Any]:
+        if force_refresh:
+            self._refresh_automation_runs(run_id)
         try:
             return self.automation.get_run_detail(run_id)
         except RuntimeError as exc:
@@ -730,18 +812,12 @@ class DashboardService:
 def create_dashboard_handler(service: DashboardService, session_controller: DashboardSessionController | None = None):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            parsed = urlparse(self.path)
+            path = parsed.path
+            query = parse_qs(parsed.query)
             if path == "/":
                 requested_target = None
-                if "?" in self.path:
-                    try:
-                        query = self.path.split("?", 1)[1]
-                        for token in query.split("&"):
-                            if token.startswith("target="):
-                                requested_target = unquote(token.split("=", 1)[1])
-                                break
-                    except Exception:
-                        requested_target = None
+                requested_target = next(iter(query.get("target", [])), None)
                 self._send_html(render_dashboard_html(service, requested_target, session_controller=session_controller))
                 return
 
@@ -752,8 +828,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             if path.startswith("/api/targets/") and path.endswith("/snapshot"):
                 encoded_name = path[len("/api/targets/") : -len("/snapshot")].strip("/")
                 target_name = unquote(encoded_name)
+                force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
                 try:
-                    self._send_json(service.target_payload(target_name))
+                    self._send_json(service.target_payload(target_name, force_refresh=force_refresh))
                 except KeyError:
                     self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
                 except DashboardRequestError as exc:
@@ -763,8 +840,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 return
 
             if path == "/api/runs":
+                force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
                 try:
-                    self._send_json(service.list_runs())
+                    self._send_json(service.list_runs(force_refresh=force_refresh))
                 except DashboardRequestError as exc:
                     self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
@@ -773,8 +851,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
 
             if path.startswith("/api/runs/"):
                 run_id = unquote(path[len("/api/runs/") :].strip("/"))
+                force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
                 try:
-                    self._send_json(service.run_detail(run_id))
+                    self._send_json(service.run_detail(run_id, force_refresh=force_refresh))
                 except DashboardRequestError as exc:
                     self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
