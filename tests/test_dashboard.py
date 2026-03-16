@@ -673,6 +673,77 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits(tmp_p
     assert payload["ppn"] == 64
 
 
+def test_dashboard_service_submit_generated_task_infers_software_from_uploaded_files(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                    "vasp": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
+    ]
+    payload = service.submit_generated_task(
+        "zstu_grjin",
+        uploads,
+        software=None,
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
+        input_file=None,
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "sugon"
+    assert payload["job_id"] == "777"
+
+
 def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_value(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
@@ -957,6 +1028,78 @@ def test_dashboard_service_submit_task_auto_generates_when_script_missing(tmp_pa
     assert payload["queue"] == "sugon"
     assert payload["job_id"] == "777"
     assert payload["ppn"] == 64
+
+
+def test_dashboard_service_submit_task_auto_inferrs_template_when_script_missing(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                    "vasp": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "case/SiC.cif", "file": _bytes_file(b"data\n")},
+    ]
+    payload = service.submit_task(
+        "zstu_grjin",
+        uploads,
+        mode="auto",
+        software=None,
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
+        input_file=None,
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "sugon"
+    assert payload["job_id"] == "777"
 
 
 def test_dashboard_post_submit_task_endpoint_supports_generated_mode(tmp_path: Path) -> None:

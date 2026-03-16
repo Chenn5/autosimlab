@@ -89,6 +89,86 @@ def supported_templates(target_name: str) -> list[str]:
     return sorted(TEMPLATE_SPECS.get(target_name, {}).keys())
 
 
+def recommend_software_template(target_name: str, local_dir: Path) -> dict[str, Any] | None:
+    specs = TEMPLATE_SPECS.get(target_name, {})
+    if not specs:
+        return None
+    relative_files = sorted(
+        str(path.relative_to(local_dir)).replace("\\", "/")
+        for path in local_dir.rglob("*")
+        if path.is_file()
+    )
+    if not relative_files:
+        return None
+    lowered_paths = [path.lower() for path in relative_files]
+    basenames = {PurePosixPath(path).name.lower() for path in relative_files}
+    candidates: list[dict[str, Any]] = []
+    for software, spec in sorted(specs.items()):
+        matched_required = [
+            name
+            for name in spec.required_files
+            if name.lower() in basenames or name.lower() in lowered_paths
+        ]
+        matched_inputs = [
+            path
+            for path in relative_files
+            if any(path.lower().endswith(ext.lower()) for ext in spec.input_extensions)
+        ]
+        score = 0
+        confidence = ""
+        reason = ""
+        if spec.required_files and len(matched_required) == len(spec.required_files):
+            score = 1000 + len(matched_required) * 20 + min(len(matched_inputs), 9)
+            confidence = "high"
+            reason = f"Matched required files: {', '.join(matched_required)}."
+        elif spec.required_files and matched_required:
+            score = 100 + len(matched_required) * 20 + min(len(matched_inputs), 9)
+            confidence = "medium"
+            reason = f"Matched some required files: {', '.join(matched_required)}."
+        elif matched_inputs:
+            score = 300 + min(len(matched_inputs), 99)
+            confidence = "medium"
+            reason = f"Found matching input files: {', '.join(matched_inputs[:3])}."
+        if score <= 0:
+            continue
+        candidates.append(
+            {
+                "software": software,
+                "score": score,
+                "confidence": confidence,
+                "reason": reason,
+                "matched_required_files": matched_required,
+                "matched_input_files": matched_inputs,
+            }
+        )
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda item: (
+            -int(item["score"]),
+            -len(item["matched_required_files"]),
+            -len(item["matched_input_files"]),
+            str(item["software"]),
+        )
+    )
+    top = candidates[0]
+    tied = [
+        item
+        for item in candidates
+        if int(item["score"]) == int(top["score"])
+        and len(item["matched_required_files"]) == len(top["matched_required_files"])
+        and len(item["matched_input_files"]) == len(top["matched_input_files"])
+    ]
+    if len(tied) > 1:
+        return {
+            "software": None,
+            "confidence": "ambiguous",
+            "reason": "Multiple templates match the uploaded files equally well.",
+            "ambiguous_matches": [item["software"] for item in tied],
+        }
+    return top
+
+
 def template_defaults(
     target: Target,
     snapshot: SchedulerSnapshot | None,
@@ -304,6 +384,15 @@ def validate_generated_inputs(
 
     if family == "cp2k":
         if not input_file:
+            matches = sorted(
+                str(path.relative_to(local_dir)).replace("\\", "/")
+                for path in local_dir.rglob("*")
+                if path.is_file() and any(path.name.lower().endswith(ext.lower()) for ext in spec.input_extensions)
+            )
+            if len(matches) == 1:
+                return matches[0]
+            if not matches:
+                raise RuntimeError("CP2K template submission requires a main .inp input file")
             raise RuntimeError("CP2K template submission requires selecting an input file")
         normalized_input = normalize_generated_input_file(local_dir, input_file)
         path = local_dir / normalized_input

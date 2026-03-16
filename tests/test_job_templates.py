@@ -11,6 +11,7 @@ from autosimlab.job_templates import (
     TEMPLATE_SPECS,
     TemplateSpec,
     normalize_generated_input_file,
+    recommend_software_template,
     render_generated_script,
     supported_templates,
     template_defaults,
@@ -92,6 +93,24 @@ def test_template_defaults_choose_queue_by_software_preference() -> None:
     assert defaults["vasp"]["recommended_queue"] == "sugon"
     assert defaults["cp2k"]["recommended_walltime"] == "120:00:00"
     assert defaults["cp2k"]["recommended_ppn"] == 64
+
+
+def test_recommend_software_template_prefers_complete_required_file_match(tmp_path: Path) -> None:
+    for name in ("INCAR", "KPOINTS", "POSCAR", "POTCAR"):
+        (tmp_path / name).write_text("test\n", encoding="utf-8")
+    (tmp_path / "notes.inp").write_text("&GLOBAL\n", encoding="utf-8")
+    recommendation = recommend_software_template("zstu_grjin", tmp_path)
+    assert recommendation is not None
+    assert recommendation["software"] == "vasp"
+
+
+def test_recommend_software_template_detects_cp2k_from_inp_files(tmp_path: Path) -> None:
+    nested = tmp_path / "nested"
+    nested.mkdir()
+    (nested / "md.inp").write_text("&GLOBAL\n", encoding="utf-8")
+    recommendation = recommend_software_template("zstu_grjin", tmp_path)
+    assert recommendation is not None
+    assert recommendation["software"] == "cp2k"
 
 
 def test_render_generated_cp2k_script_uses_selected_input() -> None:

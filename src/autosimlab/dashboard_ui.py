@@ -949,6 +949,7 @@ DASHBOARD_HTML = """<!doctype html>
       autoRefresh: true,
       timer: null,
       submitQueueDirty: false,
+      templateSoftwareDirty: false,
       templateQueueDirty: false,
       templatePpnDirty: false,
       runs: [],
@@ -1463,6 +1464,71 @@ DASHBOARD_HTML = """<!doctype html>
 
       renderSubmitPanel(payload);
       renderTemplatePanel(payload);
+    }
+
+    function uploadedRelativeNames(files) {
+      return files
+        .map(file => {
+          const full = file.webkitRelativePath || file.name;
+          const parts = full.split('/').filter(Boolean);
+          const relative = parts.length > 1 ? parts.slice(1).join('/') : parts[0];
+          return relative || full;
+        })
+        .filter(Boolean);
+    }
+
+    function recommendTemplateSoftwareFromFiles(templates, files) {
+      const names = uploadedRelativeNames(files);
+      if (!templates?.length || !names.length) return null;
+      const lowered = names.map(name => name.toLowerCase());
+      const basenames = new Set(names.map(name => name.split('/').pop().toLowerCase()));
+      const candidates = [];
+      for (const tpl of templates) {
+        const required = (tpl.required_files || []).map(item => String(item));
+        const exts = (tpl.input_extensions || []).map(item => String(item).toLowerCase());
+        const matchedRequired = required.filter(name => basenames.has(name.toLowerCase()) || lowered.includes(name.toLowerCase()));
+        const matchedInputs = names.filter(name => exts.some(ext => name.toLowerCase().endsWith(ext)));
+        let score = 0;
+        let reason = "";
+        if (required.length && matchedRequired.length === required.length) {
+          score = 1000 + matchedRequired.length * 20 + Math.min(matchedInputs.length, 9);
+          reason = `Matched required files: ${matchedRequired.join(", ")}.`;
+        } else if (required.length && matchedRequired.length) {
+          score = 100 + matchedRequired.length * 20 + Math.min(matchedInputs.length, 9);
+          reason = `Matched some required files: ${matchedRequired.join(", ")}.`;
+        } else if (matchedInputs.length) {
+          score = 300 + Math.min(matchedInputs.length, 99);
+          reason = `Found matching input files: ${matchedInputs.slice(0, 3).join(", ")}.`;
+        }
+        if (score <= 0) continue;
+        candidates.push({
+          software: tpl.software,
+          score,
+          reason,
+          matchedRequiredCount: matchedRequired.length,
+          matchedInputCount: matchedInputs.length,
+        });
+      }
+      if (!candidates.length) return null;
+      candidates.sort((left, right) => (
+        right.score - left.score
+        || right.matchedRequiredCount - left.matchedRequiredCount
+        || right.matchedInputCount - left.matchedInputCount
+        || String(left.software).localeCompare(String(right.software))
+      ));
+      const best = candidates[0];
+      const tied = candidates.filter(item =>
+        item.score === best.score
+        && item.matchedRequiredCount === best.matchedRequiredCount
+        && item.matchedInputCount === best.matchedInputCount
+      );
+      if (tied.length > 1) {
+        return {
+          software: null,
+          reason: `Multiple templates match equally well: ${tied.map(item => item.software.toUpperCase()).join(", ")}.`,
+        };
+      }
+      return best;
     }
 
     function renderTemplateLibraryModule(payload) {
@@ -2043,9 +2109,14 @@ DASHBOARD_HTML = """<!doctype html>
     function renderTemplatePanel(payload) {
       const { ensure, target, resources, generated_templates: tpls, submission_context: sub } = payload;
       const disabled = !ensure.ok || !resources || !target.submit_root || !tpls || tpls.length===0;
+      const templateRecommendation = recommendTemplateSoftwareFromFiles(tpls || [], Array.from(els.tFolderInput.files || []));
 
       const items = (tpls||[]).map(t => ({label: t.software.toUpperCase(), value: t.software}));
-      syncSelectOptions(els.tSoftSelect, items);
+      const recommendedSoftware = (!state.templateSoftwareDirty && templateRecommendation?.software) ? templateRecommendation.software : null;
+      syncSelectOptions(els.tSoftSelect, items, recommendedSoftware);
+      if (recommendedSoftware && items.some(item => item.value === recommendedSoftware) && els.tSoftSelect.value !== recommendedSoftware) {
+        els.tSoftSelect.value = recommendedSoftware;
+      }
       
       const qOpts = resources ? resources.queues.map(q=>q.name) : [];
       const selectedTpl = (tpls||[]).find(t => t.software === els.tSoftSelect.value) || (tpls||[])[0];
@@ -2076,6 +2147,11 @@ DASHBOARD_HTML = """<!doctype html>
         if (!els.tWalltime.value && document.activeElement !== els.tWalltime) els.tWalltime.value = selectedTpl.recommended_walltime || "";
         const profile = findTaskProfile(sub, selectedTpl.task_profile);
         const noteBits = [selectedTpl.notes || ""];
+        if (templateRecommendation?.software === selectedTpl.software) {
+          noteBits.push(`Auto-recommended from local files: ${selectedTpl.software.toUpperCase()}. ${templateRecommendation.reason}`);
+        } else if (templateRecommendation && !templateRecommendation.software) {
+          noteBits.push(templateRecommendation.reason);
+        }
         if (profile?.recommended_now?.queue) noteBits.push(`Task profile ${profile.name} defaults to ${profile.recommended_now.queue}.`);
         if (defaultPpn) noteBits.push(`Whole-node default PPN: ${defaultPpn}.`);
         updateElementText(els.tNotes, noteBits.filter(Boolean).join(" "));
@@ -2210,6 +2286,7 @@ DASHBOARD_HTML = """<!doctype html>
       clearSnapshotRetryTimer();
       state.selectedTarget = name;
       state.submitQueueDirty = false;
+      state.templateSoftwareDirty = false;
       state.templateQueueDirty = false;
       state.templatePpnDirty = false;
       state.selectedTemplateSoftware = null;
@@ -2307,9 +2384,11 @@ DASHBOARD_HTML = """<!doctype html>
     els.tFolderInput.addEventListener("change", () => {
        const f = els.tFolderInput.files[0];
        if(f && !els.tJobNameInput.value) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+       state.templateSoftwareDirty = false;
        renderTemplatePanel(state.currentPayload); // refresh files
     });
     els.tSoftSelect.addEventListener("change", () => {
+      state.templateSoftwareDirty = true;
       state.templateQueueDirty = false;
       state.templatePpnDirty = false;
       if(state.currentPayload) renderTemplatePanel(state.currentPayload);

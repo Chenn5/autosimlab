@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
 from .job_templates import (
+    recommend_software_template,
     render_generated_script,
     supported_templates,
     template_defaults,
@@ -503,20 +504,33 @@ class DashboardService:
         walltime: str | None,
         input_file: str | None,
     ) -> dict[str, Any]:
-        if not software:
-            raise DashboardRequestError("Software is required for template submission", status=HTTPStatus.BAD_REQUEST)
-        if software not in supported_templates(target_name):
+        selected_software = (software or "").strip().lower()
+        if not selected_software:
+            recommendation = recommend_software_template(target_name, local_dir)
+            if not recommendation:
+                raise DashboardRequestError(
+                    "Software is required for template submission and could not be inferred from the uploaded files.",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            if not recommendation.get("software"):
+                ambiguous = ", ".join(recommendation.get("ambiguous_matches", []))
+                raise DashboardRequestError(
+                    f"Software is required for template submission; uploaded files match multiple templates equally well: {ambiguous}",
+                    status=HTTPStatus.BAD_REQUEST,
+                )
+            selected_software = str(recommendation["software"])
+        if selected_software not in supported_templates(target_name):
             raise DashboardRequestError(
-                f"Software {software!r} is not supported for {target_name}",
+                f"Software {selected_software!r} is not supported for {target_name}",
                 status=HTTPStatus.BAD_REQUEST,
             )
 
         snapshot = self.broker.scheduler_snapshot(target_name)
         generated = {item["software"]: item for item in template_defaults(target, snapshot)}
-        template_info = generated.get(software)
+        template_info = generated.get(selected_software)
         if template_info is None:
             raise DashboardRequestError(
-                f"Software {software!r} is not available for {target_name}",
+                f"Software {selected_software!r} is not available for {target_name}",
                 status=HTTPStatus.BAD_REQUEST,
             )
 
@@ -532,7 +546,7 @@ class DashboardService:
             task_profiles=task_profiles,
             selected_profile=selected_profile,
             queue=queue,
-            subject=software,
+            subject=selected_software,
         )
         try:
             selected_ppn = (
@@ -550,14 +564,14 @@ class DashboardService:
         try:
             normalized_input_file = validate_generated_inputs(
                 target_name,
-                software=software,
+                software=selected_software,
                 local_dir=local_dir,
                 input_file=normalized_input_file,
             )
-            if self.automation.supports_workflow(software):
+            if self.automation.supports_workflow(selected_software):
                 run = self.automation.create_run(
                     RunSpec(
-                        software=software,
+                        software=selected_software,
                         target=target_name,
                         input_dir=str(local_dir),
                         task_profile=selected_profile,
@@ -577,7 +591,7 @@ class DashboardService:
                     "job_id": run.job_id,
                     "remote_dir": run.remote_dir,
                     "submit_command": run.submit_command,
-                    "software": software,
+                    "software": selected_software,
                     "task_profile": run.task_profile,
                     "ppn": run.ppn,
                     "walltime": run.walltime,
@@ -586,7 +600,7 @@ class DashboardService:
                 }
             script_name, script_content = render_generated_script(
                 target_name,
-                software=software,
+                software=selected_software,
                 job_name=job_name or folder_name,
                 queue=selected_queue,
                 ppn=selected_ppn,
@@ -606,7 +620,7 @@ class DashboardService:
         )
         return {
             **asdict(result),
-            "software": software,
+            "software": selected_software,
             "task_profile": selected_profile,
             "ppn": selected_ppn,
             "walltime": selected_walltime,
