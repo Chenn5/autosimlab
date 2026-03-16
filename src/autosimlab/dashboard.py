@@ -3,8 +3,11 @@ from __future__ import annotations
 import fnmatch
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -22,11 +25,12 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, unquote
 
-from .automation import AutomationService
+from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
 from .job_templates import (
     render_generated_script,
     supported_templates,
     template_defaults,
+    template_library_payload,
     validate_generated_inputs,
 )
 from .models import AppConfig, Target
@@ -48,9 +52,10 @@ EXCLUDED_UPLOAD_DIR_NAMES = {
 
 
 class DashboardRequestError(RuntimeError):
-    def __init__(self, message: str, *, status: HTTPStatus) -> None:
+    def __init__(self, message: str, *, status: HTTPStatus, payload: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.status = status
+        self.payload = payload or {}
 
 
 @dataclass
@@ -118,6 +123,11 @@ class DashboardService:
             "resources": None,
             "submission_context": self._submission_context(target),
             "generated_templates": [],
+            "template_library": template_library_payload(
+                [item for item in self.config.targets.values() if item.kind == "hpc"],
+                selected_target_name=target_name,
+                selected_snapshot=None,
+            ),
         }
         if not ensure.ok:
             return payload
@@ -126,6 +136,11 @@ class DashboardService:
         payload["resources"] = asdict(resources)
         payload["submission_context"] = self._submission_context(target, resources)
         payload["generated_templates"] = template_defaults(target, resources)
+        payload["template_library"] = template_library_payload(
+            [item for item in self.config.targets.values() if item.kind == "hpc"],
+            selected_target_name=target_name,
+            selected_snapshot=resources,
+        )
         return payload
 
     def submit_task(
@@ -453,7 +468,42 @@ class DashboardService:
 
         normalized_input_file = input_file.strip() if input_file and input_file.strip() else None
         try:
-            validate_generated_inputs(target_name, software=software, local_dir=local_dir, input_file=normalized_input_file)
+            normalized_input_file = validate_generated_inputs(
+                target_name,
+                software=software,
+                local_dir=local_dir,
+                input_file=normalized_input_file,
+            )
+            if self.automation.supports_workflow(software):
+                run = self.automation.create_run(
+                    RunSpec(
+                        software=software,
+                        target=target_name,
+                        input_dir=str(local_dir),
+                        task_profile=selected_profile,
+                        input_file=normalized_input_file,
+                        job_name=job_name or folder_name,
+                        queue=selected_queue,
+                        ppn=selected_ppn,
+                        walltime=selected_walltime,
+                    )
+                )
+                run = self.automation.approve(run.run_id, action="submit", note="Submitted from dashboard.")
+                return {
+                    "target": run.target,
+                    "scheduler": run.scheduler,
+                    "queue": run.queue,
+                    "job_name": run.job_name,
+                    "job_id": run.job_id,
+                    "remote_dir": run.remote_dir,
+                    "submit_command": run.submit_command,
+                    "software": software,
+                    "task_profile": run.task_profile,
+                    "ppn": run.ppn,
+                    "walltime": run.walltime,
+                    "generated_script_name": _expected_script_for_target(target),
+                    "run_id": run.run_id,
+                }
             script_name, script_content = render_generated_script(
                 target_name,
                 software=software,
@@ -462,6 +512,7 @@ class DashboardService:
                 ppn=selected_ppn,
                 walltime=selected_walltime,
                 input_file=normalized_input_file,
+                local_dir=local_dir,
             )
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
@@ -528,16 +579,152 @@ class DashboardService:
         return context
 
     def list_runs(self) -> dict[str, Any]:
-        return {"runs": self.automation.list_runs()}
+        self._refresh_automation_runs()
+        return {
+            "runs": self.automation.list_runs(),
+            **self._runs_local_data_payload(),
+        }
 
     def run_detail(self, run_id: str) -> dict[str, Any]:
-        return self.automation.get_run_detail(run_id)
+        self._refresh_automation_runs(run_id)
+        try:
+            return self.automation.get_run_detail(run_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.NOT_FOUND) from exc
 
     def approve_run(self, run_id: str, *, action: str, note: str | None) -> dict[str, Any]:
-        return {"run": asdict(self.automation.approve(run_id, action=action, note=note))}
+        try:
+            return {"run": self._serialize_run_payload(self.automation.approve(run_id, action=action, note=note))}
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
     def cancel_run(self, run_id: str, *, note: str | None) -> dict[str, Any]:
-        return {"run": asdict(self.automation.cancel(run_id, note=note))}
+        try:
+            return {"run": self._serialize_run_payload(self.automation.cancel(run_id, note=note))}
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+    def import_remote_run(
+        self,
+        *,
+        software: str | None,
+        target: str | None,
+        job_id: str | None,
+        remote_dir: str | None,
+        task_profile: str | None = None,
+        input_file: str | None = None,
+        job_name: str | None = None,
+        queue: str | None = None,
+        ppn: str | None = None,
+        walltime: str | None = None,
+        account: str | None = None,
+    ) -> dict[str, Any]:
+        target_name = (target or "").strip()
+        software_name = (software or "").strip().lower()
+        job_id_value = (job_id or "").strip()
+        remote_dir_value = (remote_dir or "").strip()
+        if not target_name:
+            raise DashboardRequestError("Target is required for remote import", status=HTTPStatus.BAD_REQUEST)
+        if not software_name:
+            raise DashboardRequestError("Software is required for remote import", status=HTTPStatus.BAD_REQUEST)
+        if not self.automation.supports_import(software_name):
+            raise DashboardRequestError(
+                f"Remote import is not available for {software_name!r}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        if not job_id_value:
+            raise DashboardRequestError("job_id is required for remote import", status=HTTPStatus.BAD_REQUEST)
+        if not remote_dir_value:
+            raise DashboardRequestError("remote_dir is required for remote import", status=HTTPStatus.BAD_REQUEST)
+        self._submission_target(target_name)
+        selected_ppn: int | None = None
+        if ppn and ppn.strip():
+            try:
+                selected_ppn = int(ppn.strip())
+            except ValueError as exc:
+                raise DashboardRequestError("PPN must be an integer", status=HTTPStatus.BAD_REQUEST) from exc
+            if selected_ppn <= 0:
+                raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
+        try:
+            run = self.automation.import_remote_run(
+                ImportedRunSpec(
+                    software=software_name,
+                    target=target_name,
+                    job_id=job_id_value,
+                    remote_dir=remote_dir_value,
+                    task_profile=(task_profile or "").strip() or software_name,
+                    input_file=(input_file or "").strip() or None,
+                    job_name=(job_name or "").strip() or None,
+                    account=(account or "").strip() or "default",
+                    queue=(queue or "").strip() or None,
+                    ppn=selected_ppn,
+                    walltime=(walltime or "").strip() or None,
+                )
+            )
+        except DuplicateRunError as exc:
+            raise DashboardRequestError(
+                str(exc),
+                status=HTTPStatus.CONFLICT,
+                payload={"run": self._serialize_run_payload(exc.existing_run)},
+            ) from exc
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        return {"run": self._serialize_run_payload(run)}
+
+    def delete_run(self, run_id: str) -> dict[str, Any]:
+        try:
+            return self.automation.delete_run(run_id)
+        except RuntimeError as exc:
+            message = str(exc)
+            status = HTTPStatus.NOT_FOUND if message.startswith("Unknown run:") else HTTPStatus.BAD_REQUEST
+            raise DashboardRequestError(message, status=status) from exc
+
+    def delete_run_group(self, group_id: str) -> dict[str, Any]:
+        if not group_id.strip():
+            raise DashboardRequestError("group_id is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            return self.automation.delete_task_group(group_id.strip())
+        except RuntimeError as exc:
+            message = str(exc)
+            status = HTTPStatus.NOT_FOUND if message.startswith("Unknown task group:") else HTTPStatus.BAD_REQUEST
+            raise DashboardRequestError(message, status=status) from exc
+
+    def open_runs_local_data_dir(self) -> dict[str, Any]:
+        payload = self._runs_local_data_payload()
+        local_data_dir = Path(payload["local_data_dir"])
+        try:
+            _open_in_file_manager(local_data_dir)
+        except Exception as exc:
+            raise DashboardRequestError(
+                f"Could not open local runs data folder: {exc}",
+                status=HTTPStatus.INTERNAL_SERVER_ERROR,
+            ) from exc
+        return {"ok": True, **payload}
+
+    def _refresh_automation_runs(self, run_id: str | None = None) -> None:
+        refresh = getattr(self.automation, "refresh_runs", None)
+        if callable(refresh):
+            try:
+                refresh(run_id)
+            except Exception:
+                return
+
+    def _serialize_run_payload(self, run: Any) -> dict[str, Any]:
+        serializer = getattr(self.automation, "serialize_run", None)
+        if callable(serializer):
+            return serializer(run)
+        if hasattr(run, "__dataclass_fields__"):
+            return asdict(run)
+        return dict(run)
+
+    def _runs_local_data_payload(self) -> dict[str, str]:
+        repo = getattr(self.automation, "repo", None)
+        repo_path = getattr(repo, "path", None) or DEFAULT_RUNS_DB_PATH
+        path = Path(repo_path)
+        return {
+            "local_data_dir": str(path.parent),
+            "local_runs_db": str(path),
+        }
 
 
 def create_dashboard_handler(service: DashboardService, session_controller: DashboardSessionController | None = None):
@@ -578,6 +765,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             if path == "/api/runs":
                 try:
                     self._send_json(service.list_runs())
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -586,6 +775,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 run_id = unquote(path[len("/api/runs/") :].strip("/"))
                 try:
                     self._send_json(service.run_detail(run_id))
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -699,6 +890,41 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
 
+            if path == "/api/runs/import-remote":
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.import_remote_run(
+                            software=payload.get("software"),
+                            target=payload.get("target"),
+                            job_id=payload.get("job_id"),
+                            remote_dir=payload.get("remote_dir"),
+                            task_profile=payload.get("task_profile"),
+                            input_file=payload.get("input_file"),
+                            job_name=payload.get("job_name"),
+                            queue=payload.get("queue"),
+                            ppn=payload.get("ppn"),
+                            walltime=payload.get("walltime"),
+                            account=payload.get("account"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path == "/api/runs/open-local-data":
+                try:
+                    _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                    self._send_json(service.open_runs_local_data_dir())
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
             if path.startswith("/api/runs/") and path.endswith("/approve"):
                 run_id = unquote(path[len("/api/runs/") : -len("/approve")].strip("/"))
                 try:
@@ -711,6 +937,8 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             note=payload.get("note"),
                         )
                     )
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -721,6 +949,30 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     content_length = int(self.headers.get("Content-Length", "0") or "0")
                     payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
                     self._send_json(service.cancel_run(run_id, note=payload.get("note")))
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/delete"):
+                run_id = unquote(path[len("/api/runs/") : -len("/delete")].strip("/"))
+                try:
+                    _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                    self._send_json(service.delete_run(run_id))
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+
+            if path == "/api/run-groups/delete":
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(service.delete_run_group(str(payload.get("group_id") or "")))
+                except DashboardRequestError as exc:
+                    self._send_json({"error": str(exc), **exc.payload}, status=exc.status)
                 except Exception as exc:  # pragma: no cover - safety net
                     self._send_json({"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
                 return
@@ -811,6 +1063,16 @@ def render_dashboard_html(
     for key, value in replacements.items():
         html = html.replace(key, value)
     return html
+
+
+def _open_in_file_manager(path: Path) -> None:
+    if sys.platform == "darwin":
+        subprocess.run(["open", str(path)], check=True)
+        return
+    if sys.platform.startswith("win"):
+        os.startfile(str(path))  # type: ignore[attr-defined]
+        return
+    subprocess.run(["xdg-open", str(path)], check=True)
 
 
 def run_dashboard_server(

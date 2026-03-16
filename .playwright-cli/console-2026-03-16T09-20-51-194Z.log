@@ -1,0 +1,3 @@
+[     138ms] [ERROR] Failed to load resource: the server responded with a status of 404 (Not Found) @ http://127.0.0.1:8789/favicon.ico:0
+[   90137ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8789/api/targets/zstu_grjin/snapshot:0
+[  120133ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8789/api/targets/zstu_grjin/snapshot:0

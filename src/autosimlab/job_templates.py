@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .models import Target
@@ -19,6 +19,10 @@ class TemplateSpec:
     executable_label: str
     notes: str
     default_walltime: str | None = None
+    software_family: str | None = None
+    default_executable_name: str | None = None
+    gamma_only_executable_name: str | None = None
+    slurm_launcher: str | None = None
 
 
 TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
@@ -32,6 +36,8 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             input_extensions=(".inp",),
             executable_label="cp2k.psmp",
             notes="生成 PBS 脚本并使用 grjin 的 CP2K 2026.1 环境。",
+            software_family="cp2k",
+            default_executable_name="cp2k.psmp",
         ),
         "vasp": TemplateSpec(
             software="vasp",
@@ -40,8 +46,11 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             task_profile="vasp",
             required_files=("INCAR", "KPOINTS", "POSCAR", "POTCAR"),
             input_extensions=(),
-            executable_label="vasp_std",
-            notes="生成 PBS 脚本并使用 grjin 的 VASP 6.5.1 环境。",
+            executable_label="vasp_std / vasp_gam",
+            notes="生成 PBS 脚本并使用 grjin 的 VASP 6.5.1 环境。Gamma-only 1x1x1 KPOINTS 会自动切换到 vasp_gam。",
+            software_family="vasp",
+            default_executable_name="vasp_std",
+            gamma_only_executable_name="vasp_gam",
         ),
     },
     "zstu_zqjiang": {
@@ -54,6 +63,23 @@ TEMPLATE_SPECS: dict[str, dict[str, TemplateSpec]] = {
             input_extensions=(".inp",),
             executable_label="cp2k.psmp",
             notes="生成 PBS 脚本并使用 zqjiang 的 CP2K 2026.1 环境。",
+            software_family="cp2k",
+            default_executable_name="cp2k.psmp",
+        ),
+    },
+    "gengzi": {
+        "cp2k": TemplateSpec(
+            software="cp2k",
+            scheduler="slurm",
+            default_ppn=64,
+            task_profile="cp2k",
+            required_files=(),
+            input_extensions=(".inp",),
+            executable_label="cp2k.psmp",
+            notes="生成 Slurm 脚本并加载 gengzi 上的 CP2K/2024.3-intel 模块环境。经真实提交验证，使用 mpirun 启动。",
+            software_family="cp2k",
+            default_executable_name="cp2k.psmp",
+            slurm_launcher="mpirun",
         ),
     },
 }
@@ -84,10 +110,135 @@ def template_defaults(
                 "required_files": list(spec.required_files),
                 "input_extensions": list(spec.input_extensions),
                 "executable_label": spec.executable_label,
+                "software_family": spec.software_family or spec.software,
+                "default_executable_name": spec.default_executable_name,
+                "gamma_only_executable_name": spec.gamma_only_executable_name,
+                "slurm_launcher": spec.slurm_launcher,
                 "notes": spec.notes,
             }
         )
     return defaults
+
+
+def template_gap_candidates(target: Target) -> list[dict[str, Any]]:
+    existing = set(TEMPLATE_SPECS.get(target.name, {}))
+    gaps: list[dict[str, Any]] = []
+    for software, policy in sorted(target.resolved_task_profiles().items()):
+        if software == "default" or software in existing:
+            continue
+        gaps.append(
+            {
+                "software": software,
+                "task_profile": software,
+                "policy": policy,
+                "scheduler": target.scheduler,
+                "reason": f"Task profile {software} exists on {target.name}, but the template library does not have a submit script template yet.",
+            }
+        )
+    return gaps
+
+
+def template_library_payload(
+    targets: list[Target],
+    *,
+    selected_target_name: str,
+    selected_snapshot: SchedulerSnapshot | None,
+) -> dict[str, Any]:
+    visible_targets = sorted((target for target in targets if target.kind == "hpc"), key=lambda item: item.name)
+    target_cards: list[dict[str, Any]] = []
+    current_configured: list[dict[str, Any]] = []
+    current_missing: list[dict[str, Any]] = []
+    configured_total = 0
+    missing_total = 0
+    targets_with_templates = 0
+
+    for target in visible_targets:
+        snapshot = selected_snapshot if target.name == selected_target_name else None
+        configured = template_defaults(target, snapshot)
+        missing = template_gap_candidates(target)
+        configured_total += len(configured)
+        missing_total += len(missing)
+        if configured:
+            targets_with_templates += 1
+        target_cards.append(
+            {
+                "target": target.name,
+                "scheduler": target.scheduler,
+                "configured_count": len(configured),
+                "missing_count": len(missing),
+                "configured_softwares": [item["software"] for item in configured],
+                "missing_softwares": [item["software"] for item in missing],
+            }
+        )
+        if target.name == selected_target_name:
+            current_configured = [
+                {
+                    **item,
+                    "preview": template_preview(target, software=item["software"], snapshot=snapshot),
+                }
+                for item in configured
+            ]
+            current_missing = missing
+
+    return {
+        "summary": {
+            "hpc_targets": len(visible_targets),
+            "targets_with_templates": targets_with_templates,
+            "configured_templates": configured_total,
+            "missing_candidates": missing_total,
+        },
+        "targets": target_cards,
+        "current_target": {
+            "target": selected_target_name,
+            "configured": current_configured,
+            "missing": current_missing,
+            "configured_count": len(current_configured),
+            "missing_count": len(current_missing),
+        },
+    }
+
+
+def template_preview(
+    target: Target,
+    *,
+    software: str,
+    snapshot: SchedulerSnapshot | None,
+) -> dict[str, Any]:
+    defaults = {item["software"]: item for item in template_defaults(target, snapshot)}
+    template_info = defaults.get(software)
+    if template_info is None:
+        raise RuntimeError(f"Template {software!r} is not supported for {target.name}")
+
+    queue = template_info.get("recommended_queue") or "queue_name"
+    ppn = int(template_info.get("recommended_ppn") or template_info["default_ppn"])
+    walltime = template_info.get("recommended_walltime")
+    input_file = _preview_input_file(target.name, software=software)
+    job_name = f"preview-{software}"
+    preview: dict[str, Any] = {
+        "job_name": job_name,
+        "queue": queue,
+        "ppn": ppn,
+        "walltime": walltime,
+        "input_file": input_file,
+        "uses_placeholder_queue": template_info.get("recommended_queue") is None,
+    }
+    try:
+        script_name, content = render_generated_script(
+            target.name,
+            software=software,
+            job_name=job_name,
+            queue=queue,
+            ppn=ppn,
+            walltime=walltime,
+            input_file=input_file,
+        )
+    except RuntimeError as exc:
+        preview["error"] = str(exc)
+        return preview
+
+    preview["script_name"] = script_name
+    preview["content"] = content
+    return preview
 
 
 def render_generated_script(
@@ -99,21 +250,38 @@ def render_generated_script(
     ppn: int,
     walltime: str | None,
     input_file: str | None,
+    local_dir: Path | None = None,
 ) -> tuple[str, str]:
     spec = TEMPLATE_SPECS.get(target_name, {}).get(software)
     if spec is None:
         raise RuntimeError(f"Template {software!r} is not supported for {target_name}")
+    family = spec.software_family or software
 
-    if spec.scheduler != "pbs":
-        raise RuntimeError(f"Only PBS template rendering is supported right now for {software}")
-
-    if software == "cp2k":
+    if family == "cp2k":
         if not input_file:
             raise RuntimeError("CP2K template submission requires a main .inp input file")
-        return "job.pbs", _render_cp2k_pbs(target_name, job_name=job_name, queue=queue, ppn=ppn, walltime=walltime, input_file=input_file)
+        return _render_cp2k_family_script(
+            target_name,
+            spec=spec,
+            job_name=job_name,
+            queue=queue,
+            ppn=ppn,
+            walltime=walltime,
+            input_file=input_file,
+        )
 
-    if software == "vasp":
-        return "job.pbs", _render_vasp_pbs(target_name, job_name=job_name, queue=queue, ppn=ppn, walltime=walltime)
+    if family == "vasp":
+        if spec.scheduler != "pbs":
+            raise RuntimeError(f"Only PBS template rendering is supported right now for {software}")
+        return "job.pbs", _render_vasp_family_pbs(
+            target_name,
+            spec=spec,
+            job_name=job_name,
+            queue=queue,
+            ppn=ppn,
+            walltime=walltime,
+            local_dir=local_dir,
+        )
 
     raise RuntimeError(f"Unsupported software template: {software}")
 
@@ -124,21 +292,40 @@ def validate_generated_inputs(
     software: str,
     local_dir: Path,
     input_file: str | None,
-) -> None:
+) -> str | None:
     spec = TEMPLATE_SPECS.get(target_name, {}).get(software)
     if spec is None:
         raise RuntimeError(f"Template {software!r} is not supported for {target_name}")
+    family = spec.software_family or software
 
     missing = [name for name in spec.required_files if not (local_dir / name).exists()]
     if missing:
         raise RuntimeError(f"Task directory is missing required files for {software}: {', '.join(missing)}")
 
-    if software == "cp2k":
+    if family == "cp2k":
         if not input_file:
             raise RuntimeError("CP2K template submission requires selecting an input file")
-        path = local_dir / input_file
+        normalized_input = normalize_generated_input_file(local_dir, input_file)
+        path = local_dir / normalized_input
         if not path.exists():
             raise RuntimeError(f"Selected CP2K input file does not exist: {input_file}")
+        return normalized_input
+    return input_file
+
+
+def normalize_generated_input_file(local_dir: Path, input_file: str) -> str:
+    raw = str(input_file).replace("\\", "/").strip().lstrip("/")
+    pure = PurePosixPath(raw)
+    if not pure.parts or any(part in {"", ".."} for part in pure.parts):
+        raise RuntimeError(f"Selected input file path is invalid: {input_file}")
+    direct = Path(*pure.parts)
+    if (local_dir / direct).exists():
+        return direct.as_posix()
+    if len(pure.parts) > 1:
+        stripped = Path(*pure.parts[1:])
+        if (local_dir / stripped).exists():
+            return stripped.as_posix()
+    return direct.as_posix()
 
 
 def _task_profile_recommendation(target: Target, snapshot: SchedulerSnapshot | None, spec: TemplateSpec):
@@ -155,6 +342,15 @@ def _recommended_walltime(snapshot: SchedulerSnapshot | None, queue_name: str | 
     return spec.default_walltime
 
 
+def _preview_input_file(target_name: str, *, software: str) -> str | None:
+    spec = TEMPLATE_SPECS.get(target_name, {}).get(software)
+    if spec is None:
+        return None
+    if spec.input_extensions:
+        return f"main{spec.input_extensions[0]}"
+    return None
+
+
 def _cp2k_env(target_name: str) -> tuple[str, str]:
     if target_name == "zstu_grjin":
         setup = "/public/home/grjin/cwh/cp2k-2026.1/tools/toolchain/install/setup"
@@ -167,6 +363,59 @@ def _cp2k_env(target_name: str) -> tuple[str, str]:
     raise RuntimeError(f"CP2K environment is not configured for {target_name}")
 
 
+def _cp2k_module_name(target_name: str) -> str:
+    if target_name == "gengzi":
+        return "CP2K/2024.3-intel"
+    raise RuntimeError(f"CP2K module environment is not configured for {target_name}")
+
+
+def _cp2k_data_dir(target_name: str) -> str | None:
+    if target_name == "gengzi":
+        return "/opt/gengzi/pub/softwares/CP2K/2024.3-intel/data"
+    return None
+
+
+def _render_cp2k_family_script(
+    target_name: str,
+    *,
+    spec: TemplateSpec,
+    job_name: str,
+    queue: str,
+    ppn: int,
+    walltime: str | None,
+    input_file: str,
+) -> tuple[str, str]:
+    executable_name = spec.default_executable_name or "cp2k.psmp"
+    if spec.scheduler == "pbs":
+        return (
+            "job.pbs",
+            _render_cp2k_pbs(
+                target_name,
+                job_name=job_name,
+                queue=queue,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+                executable_name=executable_name,
+            ),
+        )
+    if spec.scheduler == "slurm":
+        return (
+            "job.slurm",
+            _render_cp2k_slurm(
+                target_name,
+                spec=spec,
+                job_name=job_name,
+                queue=queue,
+                ppn=ppn,
+                walltime=walltime,
+                input_file=input_file,
+                executable_name=executable_name,
+            ),
+        )
+    raise RuntimeError(f"Unsupported scheduler for CP2K template: {spec.scheduler}")
+
+
 def _render_cp2k_pbs(
     target_name: str,
     *,
@@ -175,6 +424,7 @@ def _render_cp2k_pbs(
     ppn: int,
     walltime: str | None,
     input_file: str,
+    executable_name: str,
 ) -> str:
     setup_path, cp2k_home = _cp2k_env(target_name)
     output_file = f"{Path(input_file).stem}.out"
@@ -203,12 +453,65 @@ def _render_cp2k_pbs(
             f'INPUT_FILE="{input_file}"',
             f'OUTPUT_FILE="{output_file}"',
             'echo "Starting CP2K job..."',
-            'mpirun -np $MPI_RANKS -x OMP_NUM_THREADS=$OMP_NUM_THREADS cp2k.psmp -i $INPUT_FILE > $OUTPUT_FILE',
+            f'mpirun -np $MPI_RANKS -x OMP_NUM_THREADS=$OMP_NUM_THREADS {executable_name} -i $INPUT_FILE > $OUTPUT_FILE',
             'echo "CP2K job finished."',
             "",
         ]
     )
     return "\n".join(lines)
+
+
+def _render_cp2k_slurm(
+    target_name: str,
+    *,
+    spec: TemplateSpec,
+    job_name: str,
+    queue: str,
+    ppn: int,
+    walltime: str | None,
+    input_file: str,
+    executable_name: str,
+) -> str:
+    module_name = _cp2k_module_name(target_name)
+    data_dir = _cp2k_data_dir(target_name)
+    launcher = spec.slurm_launcher or "srun"
+    output_file = f"{Path(input_file).stem}.out"
+    lines = [
+        "#!/bin/bash",
+        f"#SBATCH --job-name={job_name}",
+        f"#SBATCH --partition={queue}",
+        "#SBATCH --nodes=1",
+        f"#SBATCH --ntasks-per-node={ppn}",
+        "#SBATCH --output=slurm-%j.out",
+    ]
+    if walltime:
+        lines.append(f"#SBATCH --time={walltime}")
+    lines.extend(
+        [
+            "",
+            "cd $SLURM_SUBMIT_DIR",
+            "",
+            "# Auto-generated CP2K submission script",
+            f"module load {module_name}",
+            *( [f"export CP2K_DATA_DIR={data_dir}"] if data_dir else [] ),
+            "export OMP_NUM_THREADS=1",
+            f'INPUT_FILE="{input_file}"',
+            f'OUTPUT_FILE="{output_file}"',
+            'echo "Starting CP2K job..."',
+            _cp2k_slurm_launcher_line(launcher, executable_name),
+            'echo "CP2K job finished."',
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _cp2k_slurm_launcher_line(launcher: str, executable_name: str) -> str:
+    if launcher == "mpirun":
+        return f"mpirun -np ${{SLURM_NTASKS:-1}} {executable_name} -i $INPUT_FILE > $OUTPUT_FILE"
+    if launcher == "srun":
+        return f"srun {executable_name} -i $INPUT_FILE > $OUTPUT_FILE"
+    raise RuntimeError(f"Unsupported Slurm launcher for CP2K template: {launcher}")
 
 
 def _render_vasp_pbs(
@@ -218,6 +521,7 @@ def _render_vasp_pbs(
     queue: str,
     ppn: int,
     walltime: str | None,
+    executable_name: str,
 ) -> str:
     if target_name != "zstu_grjin":
         raise RuntimeError(f"VASP template is not available for {target_name}")
@@ -239,7 +543,7 @@ def _render_vasp_pbs(
             "source $HOME/intel/oneapi/setvars.sh",
             "module load mathlib/hdf5/intel/1.12.0",
             "NP=`cat $PBS_NODEFILE | wc -l`",
-            "VASP_EXEC=$HOME/cwh/vasp.6.5.1/vasp.6.5.1/bin/vasp_std",
+            f"VASP_EXEC=$HOME/cwh/vasp.6.5.1/vasp.6.5.1/bin/{executable_name}",
             'echo "Starting VASP job on $NP processors"',
             'echo "Running: $VASP_EXEC"',
             "mpirun -np $NP $VASP_EXEC > vasp.out",
@@ -248,3 +552,54 @@ def _render_vasp_pbs(
         ]
     )
     return "\n".join(lines)
+
+
+def _render_vasp_family_pbs(
+    target_name: str,
+    *,
+    spec: TemplateSpec,
+    job_name: str,
+    queue: str,
+    ppn: int,
+    walltime: str | None,
+    local_dir: Path | None,
+) -> str:
+    executable_name = _resolve_vasp_family_executable(spec, local_dir=local_dir)
+    return _render_vasp_pbs(
+        target_name,
+        job_name=job_name,
+        queue=queue,
+        ppn=ppn,
+        walltime=walltime,
+        executable_name=executable_name,
+    )
+
+
+def _resolve_vasp_family_executable(spec: TemplateSpec, *, local_dir: Path | None) -> str:
+    default_executable = spec.default_executable_name or "vasp_std"
+    gamma_executable = spec.gamma_only_executable_name
+    if local_dir is None or not gamma_executable:
+        return default_executable
+    kpoints_path = local_dir / "KPOINTS"
+    if _is_gamma_only_kpoints(kpoints_path):
+        return gamma_executable
+    return default_executable
+
+
+def _is_gamma_only_kpoints(path: Path) -> bool:
+    if not path.exists():
+        return False
+    lines = [line.strip() for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if line.strip()]
+    if len(lines) < 4:
+        return False
+    mode = lines[2].lower()
+    if "line" in mode:
+        return False
+    tokens = lines[3].split()
+    if len(tokens) < 3:
+        return False
+    try:
+        mesh = [int(float(token)) for token in tokens[:3]]
+    except ValueError:
+        return False
+    return mesh == [1, 1, 1]

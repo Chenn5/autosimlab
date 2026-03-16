@@ -88,6 +88,13 @@ class DummyAutomation:
             },
         }
 
+    def import_remote_run(self, spec):
+        run = _run_record("run-imported")
+        run.job_id = spec.job_id
+        run.remote_dir = spec.remote_dir
+        run.status = "running"
+        return run
+
 
 def test_parser_accepts_run_create_command() -> None:
     parser = build_parser()
@@ -106,6 +113,27 @@ def test_parser_accepts_run_create_command() -> None:
     assert args.command == "run"
     assert args.run_command == "create"
     assert args.software == "cp2k"
+
+
+def test_parser_accepts_run_import_remote_command() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "run",
+            "import-remote",
+            "--software",
+            "cp2k",
+            "--target",
+            "gengzi",
+            "--job-id",
+            "4050228",
+            "--remote-dir",
+            "/remote/cp2k_test",
+        ]
+    )
+    assert args.command == "run"
+    assert args.run_command == "import-remote"
+    assert args.job_id == "4050228"
 
 
 def test_main_run_list_json_uses_automation(monkeypatch, capsys) -> None:
@@ -141,6 +169,31 @@ def test_main_run_show_prints_decision_summary(monkeypatch, capsys) -> None:
     assert "recommendation: inspect_or_stop" in captured
     assert "temperature_current_k: 355.0" in captured
     assert "Temperature drift detected." in captured
+
+
+def test_main_run_import_remote_json_uses_automation(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("autosimlab.hpcctl.load_config", lambda profiles_path=None, targets_path=None: AppConfig(profiles={}, targets={}))
+    monkeypatch.setattr("autosimlab.hpcctl.AutoSimLabBroker", DummyBroker)
+    monkeypatch.setattr("autosimlab.hpcctl.AutomationService", DummyAutomation)
+
+    assert main(
+        [
+            "run",
+            "import-remote",
+            "--json",
+            "--software",
+            "cp2k",
+            "--target",
+            "gengzi",
+            "--job-id",
+            "4050228",
+            "--remote-dir",
+            "/remote/cp2k_test",
+        ]
+    ) == 0
+    captured = capsys.readouterr().out
+    assert '"run_id": "run-imported"' in captured
+    assert '"job_id": "4050228"' in captured
 
 
 def test_default_worker_interval_reads_monitoring_config() -> None:

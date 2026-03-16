@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from .automation import AutomationService, RunSpec
+from .automation import AutomationService, ImportedRunSpec, RunSpec
 from .config import load_config
 from .dashboard import DashboardSessionController, run_dashboard_server
 from .orchestrator import AutoSimLabBroker
@@ -85,6 +85,20 @@ def build_parser() -> argparse.ArgumentParser:
     run_create.add_argument("--input-file", default=None)
     run_create.add_argument("--job-name", default=None)
     run_create.add_argument("--account", default="default")
+
+    run_import = run_subparsers.add_parser("import-remote")
+    run_import.add_argument("--json", action="store_true")
+    run_import.add_argument("--software", required=True)
+    run_import.add_argument("--target", required=True)
+    run_import.add_argument("--job-id", required=True)
+    run_import.add_argument("--remote-dir", required=True)
+    run_import.add_argument("--task-profile", default=None)
+    run_import.add_argument("--input-file", default=None)
+    run_import.add_argument("--job-name", default=None)
+    run_import.add_argument("--queue", default=None)
+    run_import.add_argument("--ppn", type=int, default=None)
+    run_import.add_argument("--walltime", default=None)
+    run_import.add_argument("--account", default="default")
 
     run_list = run_subparsers.add_parser("list")
     run_list.add_argument("--json", action="store_true")
@@ -203,6 +217,27 @@ def main(argv: list[str] | None = None) -> int:
                 print(dumps_pretty({"run": run}))
             else:
                 _print_run_created(run)
+            return 0
+        if args.run_command == "import-remote":
+            run = automation.import_remote_run(
+                ImportedRunSpec(
+                    software=args.software,
+                    target=args.target,
+                    job_id=args.job_id,
+                    remote_dir=args.remote_dir,
+                    task_profile=args.task_profile or args.software,
+                    input_file=args.input_file,
+                    job_name=args.job_name,
+                    account=args.account,
+                    queue=args.queue,
+                    ppn=args.ppn,
+                    walltime=args.walltime,
+                )
+            )
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Imported")
             return 0
         if args.run_command == "list":
             statuses = [item.strip() for item in (args.status or "").split(",") if item.strip()] or None

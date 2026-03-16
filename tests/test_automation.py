@@ -1,6 +1,9 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -8,7 +11,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from autosimlab import automation as automation_module
-from autosimlab.automation import AutomationService, RunRepository, RunSpec
+from autosimlab.automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunRepository, RunSpec
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
@@ -153,6 +156,13 @@ def _write_input_dir(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     return input_dir
+
+
+def _run_table_count(repo: RunRepository, table: str, run_id: str) -> int:
+    with repo._connect() as conn:
+        row = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE run_id = ?", (run_id,)).fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
@@ -373,6 +383,175 @@ def test_cp2k_automation_flow_completes_without_postprocessing(tmp_path: Path) -
     broker.runner.job_state = "F"
     [run] = service.poll_runs(run.run_id)
     assert run.status == "completed"
+
+
+def test_import_remote_cp2k_run_registers_existing_job(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    broker.runner.job_state = "R"
+
+    run = service.import_remote_run(
+        ImportedRunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            job_id="12345.node200",
+            remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+            input_file="SiC.inp",
+        )
+    )
+
+    assert run.job_id == "12345.node200"
+    assert run.remote_dir == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
+    assert run.status == "running"
+    assert run.input_file == "SiC.inp"
+    assert "remote:" in run.manifest["input_source"]
+    assert Path(run.run_dir).exists()
+    assert Path(run.inputs_dir, "SiC.inp").exists()
+
+
+def test_import_remote_cp2k_duplicate_is_rejected_deterministically(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+
+    run = service.import_remote_run(
+        ImportedRunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            job_id="12345.node200",
+            remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+            input_file="SiC.inp",
+        )
+    )
+
+    with pytest.raises(DuplicateRunError) as exc_info:
+        service.import_remote_run(
+            ImportedRunSpec(
+                software="cp2k",
+                target="zstu_grjin",
+                job_id="12345.node200",
+                remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+                input_file="SiC.inp",
+            )
+        )
+
+    assert exc_info.value.existing_run.run_id == run.run_id
+
+
+def test_delete_run_removes_local_rows_and_keeps_external_input_dir(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="sic-delete-me",
+        )
+    )
+    sibling = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="sic-keep-me",
+        )
+    )
+    repo.upsert_step_metric(
+        run.run_id,
+        step_index=1,
+        observed_at="2026-03-15T00:00:00+00:00",
+        duration_seconds=30.0,
+        source="test",
+        step_energy=-10.0,
+        step_temperature=300.0,
+    )
+
+    result = service.delete_run(run.run_id)
+
+    assert result["deleted_run_ids"] == [run.run_id]
+    with pytest.raises(RuntimeError, match=f"Unknown run: {run.run_id}"):
+        repo.get_run(run.run_id)
+    assert repo.get_run(sibling.run_id).run_id == sibling.run_id
+    assert _run_table_count(repo, "run_events", run.run_id) == 0
+    assert _run_table_count(repo, "approval_requests", run.run_id) == 0
+    assert _run_table_count(repo, "run_step_metrics", run.run_id) == 0
+    assert not Path(run.run_dir).exists()
+    assert Path(sibling.run_dir).exists()
+    assert input_dir.exists()
+
+
+def test_delete_task_group_removes_all_member_runs_and_workspaces(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    first = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="sic-group",
+        )
+    )
+    second = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="sic-group",
+        )
+    )
+    other = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="sic-other",
+        )
+    )
+    runs = service.list_runs()
+    group_id = next(item["task_group_id"] for item in runs if item["run_id"] == first.run_id)
+
+    result = service.delete_task_group(group_id)
+
+    assert set(result["deleted_run_ids"]) == {first.run_id, second.run_id}
+    assert result["deleted_group_id"] == group_id
+    remaining = service.list_runs()
+    assert [item["run_id"] for item in remaining] == [other.run_id]
+    assert not Path(first.run_dir).exists()
+    assert not Path(second.run_dir).exists()
+    assert Path(other.run_dir).exists()
+
+
+def test_build_remote_job_status_command_for_slurm_is_shell_safe(tmp_path: Path) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "squeue").write_text("#!/bin/bash\necho 'RUNNING|4050228'\n", encoding="utf-8")
+    (bin_dir / "sacct").write_text("#!/bin/bash\necho 'RUNNING|4050228'\n", encoding="utf-8")
+    (bin_dir / "squeue").chmod(0o755)
+    (bin_dir / "sacct").chmod(0o755)
+
+    command = automation_module.build_remote_job_status_command("slurm", "4050228")
+    completed = subprocess.run(
+        ["/bin/bash", "-lc", f"PATH={bin_dir}:$PATH {command}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0
+    status = automation_module.parse_remote_job_status("slurm", "4050228", completed.stdout)
+    assert status.state == "running"
 
 
 def test_worker_lease_prevents_double_acquire(tmp_path: Path) -> None:

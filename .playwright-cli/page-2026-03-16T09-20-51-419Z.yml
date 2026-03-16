@@ -1,0 +1,150 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - generic [ref=e5]: AutoSimLab Live Monitor
+      - heading "DFT / AIMD / ML-MD Live Ops" [level=1] [ref=e6]
+      - paragraph [ref=e7]: Track submit, queue, runtime health, and live scientific signals while AutoSimLab evolves toward a full simulation research pipeline.
+    - generic [ref=e8]:
+      - generic [ref=e9]:
+        - button "⟳ 刷新快照" [ref=e10] [cursor=pointer]
+        - button "自动刷新：开启" [ref=e11] [cursor=pointer]
+        - button "全部展开" [ref=e12] [cursor=pointer]
+        - button "全部折叠" [ref=e13] [cursor=pointer]
+      - generic [ref=e15]: Snapshot Updated
+      - generic [ref=e16]: "Update: 2026/3/16 17:20:51"
+  - generic [ref=e17]:
+    - complementary [ref=e18]:
+      - button "zstu_grjin PBS • easyconnect" [ref=e19] [cursor=pointer]:
+        - generic [ref=e20]: zstu_grjin
+        - generic [ref=e21]: PBS • easyconnect
+    - main [ref=e22]:
+      - generic [ref=e23]:
+        - generic [ref=e24] [cursor=pointer]:
+          - generic [ref=e25]:
+            - generic [ref=e26]: Overview
+            - heading "zstu_grjin" [level=2] [ref=e27]
+          - generic [ref=e28]:
+            - generic [ref=e29]: PBS • easyconnect • qsub
+            - generic [ref=e30]: ▼
+        - generic [ref=e32]:
+          - generic [ref=e33]:
+            - generic [ref=e34]: Queues
+            - generic [ref=e35]: "1"
+          - generic [ref=e36]:
+            - generic [ref=e37]: Nodes
+            - generic [ref=e38]: "0"
+          - generic [ref=e39]:
+            - generic [ref=e40]: Idle Nodes
+            - generic [ref=e41]: "0"
+          - generic [ref=e42]:
+            - generic [ref=e43]: GPU Nodes
+            - generic [ref=e44]: "0"
+          - generic [ref=e45]:
+            - generic [ref=e46]: Best Queue
+            - generic [ref=e47]: sugon
+      - generic [ref=e48]:
+        - generic [ref=e49] [cursor=pointer]:
+          - generic [ref=e50]:
+            - generic [ref=e51]: Automation
+            - heading "Runs" [level=2] [ref=e52]
+          - generic [ref=e54]: ▼
+        - generic [ref=e56]:
+          - generic [ref=e57]:
+            - generic [ref=e58]:
+              - generic [ref=e59]:
+                - button "Import Remote Run" [ref=e60] [cursor=pointer]
+                - button "Open Local Runs Folder" [ref=e61] [cursor=pointer]
+              - generic [ref=e62]: Delete actions remove only local tracking and local downloaded/generated files.
+            - generic [ref=e63]:
+              - text: "Local runs data:"
+              - code [ref=e64]: /var/folders/ql/72l8lrgn6vgdwr0pmsc7qknw0000gn/T/autosimlab-delete-debug-zzl9fx00
+              - text: "DB:"
+              - code [ref=e65]: /var/folders/ql/72l8lrgn6vgdwr0pmsc7qknw0000gn/T/autosimlab-delete-debug-zzl9fx00/runs.sqlite3
+            - generic [ref=e67]:
+              - generic [ref=e68]:
+                - generic [ref=e69]:
+                  - generic [ref=e70]: delete-debug
+                  - generic [ref=e71]: CP2K • zstu_grjin
+                  - generic [ref=e72]: "Source: /private/var/folders/ql/72l8lrgn6vgdwr0pmsc7qknw0000gn/T/autosimlab-delete-debug-zzl9fx00/case"
+                  - generic [ref=e74]: 2 attempts
+                - generic [ref=e75]:
+                  - generic [ref=e76]: awaiting approvals
+                  - button "Delete Task Group" [ref=e77] [cursor=pointer]
+              - generic [ref=e78]:
+                - generic [ref=e79] [cursor=pointer]:
+                  - generic [ref=e80]:
+                    - generic [ref=e81]: 20260316-172043-baf473ac
+                    - generic [ref=e82]: awaiting approvals • queue sugon • job -
+                    - generic [ref=e83]: Created 2026-03-16 09:20:43
+                  - button "Delete" [ref=e85]
+                - generic [ref=e86] [cursor=pointer]:
+                  - generic [ref=e87]:
+                    - generic [ref=e88]: 20260316-172043-9147c96d
+                    - generic [ref=e89]: awaiting approvals • queue sugon • job -
+                    - generic [ref=e90]: Created 2026-03-16 09:20:43
+                  - button "Delete" [ref=e92]
+          - generic [ref=e95]: 点击左侧 attempt 以查看当前监测详情。
+      - generic [ref=e97] [cursor=pointer]:
+        - generic [ref=e98]:
+          - generic [ref=e99]: Submission
+          - heading "Prepare & Submit" [level=2] [ref=e100]
+        - generic [ref=e102]: ▼
+      - generic [ref=e104] [cursor=pointer]:
+        - generic [ref=e105]:
+          - generic [ref=e106]: Template Library
+          - heading "Browse & Fill Gaps" [level=2] [ref=e107]
+        - generic [ref=e109]: ▼
+      - generic [ref=e110]:
+        - generic [ref=e111] [cursor=pointer]:
+          - generic [ref=e112]:
+            - generic [ref=e113]: Resource Planner
+            - heading "Recommendations, Nodes & Queues" [level=2] [ref=e114]
+          - generic [ref=e116]: ▼
+        - generic [ref=e117]:
+          - generic [ref=e118]:
+            - generic [ref=e120]:
+              - generic [ref=e121]: Dispatch Decisions
+              - generic [ref=e122]: 先看当前推荐和 fallback，再往下看节点与队列细节，判断是否需要手动改队列。
+            - generic [ref=e123]:
+              - article [ref=e124]:
+                - generic [ref=e125]: Recommended (Submit Now)
+                - generic [ref=e126]: sugon
+                - generic [ref=e127]: ok
+              - article [ref=e128]:
+                - generic [ref=e129]: Fallback (When Full)
+                - generic [ref=e130]: sugon
+                - generic [ref=e131]: ok
+          - generic [ref=e132]:
+            - generic [ref=e134]:
+              - generic [ref=e135]: Node Layout
+              - generic [ref=e136]: 按当前快照归并 CPU、GPU 和 mixed 节点，便于快速判断资源分布。
+            - generic [ref=e137]:
+              - generic [ref=e138]:
+                - generic [ref=e139]: Pure CPU
+                - generic [ref=e140]: "-"
+              - generic [ref=e141]:
+                - generic [ref=e142]: GPUs
+                - generic [ref=e143]: "-"
+              - generic [ref=e144]:
+                - generic [ref=e145]: Mixed State
+                - generic [ref=e146]: "-"
+          - generic [ref=e147]:
+            - generic [ref=e149]:
+              - generic [ref=e150]: Queue Details
+              - generic [ref=e151]: 同一面板里查看队列类型、负载和成员节点，少一次来回切换。
+            - table [ref=e153]:
+              - rowgroup [ref=e154]:
+                - row "队列 类型 作业 节点 成员节点" [ref=e155]:
+                  - columnheader "队列" [ref=e156]
+                  - columnheader "类型" [ref=e157]
+                  - columnheader "作业" [ref=e158]
+                  - columnheader "节点" [ref=e159]
+                  - columnheader "成员节点" [ref=e160]
+              - rowgroup [ref=e161]:
+                - row "sugon CPU 0R / 0Q 0 idle / 0 busy" [ref=e162]:
+                  - cell "sugon" [ref=e163]:
+                    - strong [ref=e164]: sugon
+                  - cell "CPU" [ref=e165]
+                  - cell "0R / 0Q" [ref=e166]
+                  - cell "0 idle / 0 busy" [ref=e167]
+                  - cell [ref=e168]

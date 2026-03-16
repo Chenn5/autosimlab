@@ -10,9 +10,37 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from autosimlab import dashboard as dashboard_module
 from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler
-from autosimlab.models import AppConfig, EnsureResult, Profile, SubmissionResult, Target
+from autosimlab.automation import AutomationService, RunRepository, RunSpec
+from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+
+
+class FakeRunner:
+    def __init__(self) -> None:
+        self.job_state = "Q"
+        self.fetch_payloads: dict[str, str] = {}
+
+    def run(self, args, *, check=False, input_text=None, timeout=None):
+        command = list(args)
+        if command[:1] == ["fetch"]:
+            local_root = Path(command[2].rstrip("/"))
+            local_root.mkdir(parents=True, exist_ok=True)
+            payloads = self.fetch_payloads or {
+                "job.pbs": "#!/bin/bash\n",
+                "SiC.inp": "&GLOBAL\n&END GLOBAL\n",
+            }
+            for name, content in payloads.items():
+                target = local_root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8")
+            return CommandResult(returncode=0, stdout="", stderr="")
+        if command[:1] == ["ssh"] and "qstat -xf" in command[-1]:
+            payload = json.dumps({"Jobs": {"12345.node200": {"job_state": self.job_state}}})
+            stdout = "__AUTOSIMLAB_JOB_STATE__:PBS_JSON\n" + payload + "\n"
+            return CommandResult(returncode=0, stdout=stdout, stderr="")
+        raise AssertionError(f"Unexpected command: {command}")
 
 
 class FakeBroker:
@@ -20,6 +48,7 @@ class FakeBroker:
         self.config = config
         self.ensure_ok = ensure_ok
         self.submissions: list[tuple[str, str | None, str | None, str]] = []
+        self.runner = FakeRunner()
 
     def ensure(self, target_name: str):
         return EnsureResult(
@@ -30,7 +59,7 @@ class FakeBroker:
             message=None if self.ensure_ok else "VPN unavailable",
         )
 
-    def scheduler_snapshot(self, target_name: str):
+    def scheduler_snapshot(self, target_name: str, *, account: str = "default", timeout: float = 30.0):
         return SchedulerSnapshot(
             target=target_name,
             scheduler="slurm",
@@ -103,6 +132,12 @@ class FakeBroker:
             submit_command=f"ssh {target_name} sbatch -p {queue or 'gpu'} job.slurm",
         )
 
+    def build_fetch_command(self, target_name: str, *, remote_path: str, local_path: str, account: str = "default", includes=None):
+        return ["fetch", remote_path, local_path]
+
+    def build_login_command(self, target_name: str, account: str = "default", extra=None):
+        return ["ssh", target_name, *(extra or [])]
+
 
 def _config() -> AppConfig:
     return AppConfig(
@@ -135,6 +170,88 @@ def _config() -> AppConfig:
     )
 
 
+def _automation_config() -> AppConfig:
+    return AppConfig(
+        profiles={
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+
+
+def _automation_snapshot(target_name: str) -> SchedulerSnapshot:
+    return SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+
+
+def _write_cp2k_input_dir(tmp_path: Path, name: str) -> Path:
+    input_dir = tmp_path / name
+    input_dir.mkdir()
+    (input_dir / "SiC.inp").write_text(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  PROJECT SiC",
+                "&END GLOBAL",
+                "&MOTION",
+                "  &MD",
+                "    STEPS 10",
+                "  &END MD",
+                "&END MOTION",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return input_dir
+
+
+def _automation_dashboard_service(tmp_path: Path) -> tuple[DashboardService, FakeBroker]:
+    broker = FakeBroker(_automation_config())
+    broker.scheduler_snapshot = lambda target_name: _automation_snapshot(target_name)
+    service = DashboardService(broker)
+    service.automation = AutomationService(broker, repo=RunRepository(tmp_path / "runs.sqlite3"))
+    return service, broker
+
+
 def test_dashboard_service_lists_only_hpc_targets() -> None:
     service = DashboardService(FakeBroker(_config()))
     targets = service.list_targets()
@@ -150,6 +267,8 @@ def test_dashboard_service_payload_contains_submission_context() -> None:
     assert payload["resources"]["scheduler"] == "slurm"
     assert payload["submission_context"]["recommended_now"]["queue"] == "cpu"
     assert payload["submission_context"]["fallback_when_full"]["queue"] == "cpu"
+    assert payload["template_library"]["summary"]["hpc_targets"] == 1
+    assert payload["template_library"]["current_target"]["missing_count"] == 2
     profiles = {item["name"]: item for item in payload["submission_context"]["task_profiles"]}
     assert profiles["cp2k"]["recommended_now"]["queue"] == "cpu"
     assert profiles["cp2k"]["recommended_ppn"] == 64
@@ -418,6 +537,7 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     generated = {item["software"]: item for item in payload["generated_templates"]}
     assert generated["cp2k"]["recommended_queue"] == "sugon"
     assert generated["cp2k"]["recommended_ppn"] == 64
+    assert payload["template_library"]["current_target"]["configured_count"] == 2
 
 
 def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> None:
@@ -507,6 +627,219 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits() -> 
     assert payload["queue"] == "sugon"
     assert payload["job_id"] == "777"
     assert payload["ppn"] == 64
+
+
+def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_value() -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    uploads = [
+        {"filename": "cp2k_test/md.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "cp2k_test/coord.xyz", "file": _bytes_file(b"2\nSi C\n")},
+    ]
+    payload = service.submit_generated_task(
+        "zstu_grjin",
+        uploads,
+        software="cp2k",
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
+        input_file="cp2k_test/md.inp",
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "sugon"
+    assert payload["job_id"] == "777"
+
+
+def test_dashboard_service_submit_generated_task_builds_slurm_cp2k_script_for_gengzi() -> None:
+    config = AppConfig(
+        profiles={
+            "hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "gengzi": Target(
+                name="gengzi",
+                kind="hpc",
+                vpn_profile="hillstone",
+                scheduler="slurm",
+                submit_root="~/autosimlab-runs/gengzi",
+                ssh_alias="gengzi",
+                submit_command="sbatch",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="slurm",
+        queues=[
+            QueueInfo(
+                name="cpu",
+                state="up",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="cpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="cpu", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="cpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="cpu", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+        {"filename": "case/coord.xyz", "file": _bytes_file(b"2\nSi C\n")},
+    ]
+    payload = service.submit_generated_task(
+        "gengzi",
+        uploads,
+        software="cp2k",
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn=None,
+        walltime=None,
+        input_file="SiC.inp",
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "cpu"
+    assert payload["job_id"] == "777"
+    assert payload["generated_script_name"] == "job.slurm"
+
+
+def test_dashboard_service_submit_generated_task_creates_automation_run_for_cp2k(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={
+            "hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "gengzi": Target(
+                name="gengzi",
+                kind="hpc",
+                vpn_profile="hillstone",
+                scheduler="slurm",
+                submit_root="~/autosimlab-runs/gengzi",
+                ssh_alias="gengzi",
+                submit_command="sbatch",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="slurm",
+        queues=[
+            QueueInfo(
+                name="cpu",
+                state="up",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="cpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="cpu", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="cpu", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="cpu", reason="ok"),
+        ],
+    )
+    service = DashboardService(broker)
+    service.automation = AutomationService(broker, repo=RunRepository(tmp_path / "runs.sqlite3"))
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n")},
+        {"filename": "case/coord.xyz", "file": _bytes_file(b"2\nSi C\n")},
+    ]
+    payload = service.submit_generated_task(
+        "gengzi",
+        uploads,
+        software="cp2k",
+        queue=None,
+        job_name="sic-cp2k",
+        task_profile=None,
+        ppn="1",
+        walltime="00:05:00",
+        input_file="SiC.inp",
+    )
+    assert payload["software"] == "cp2k"
+    assert payload["queue"] == "cpu"
+    assert payload["job_id"] == "777"
+    assert payload["generated_script_name"] == "job.slurm"
+    assert payload["run_id"]
+    runs = service.automation.list_runs()
+    assert runs[0]["run_id"] == payload["run_id"]
+    assert runs[0]["job_id"] == "777"
 
 
 def test_dashboard_service_submit_task_auto_generates_when_script_missing() -> None:
@@ -711,6 +1044,171 @@ def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, by
         chunks.append(b"\r\n")
     chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
     return b"".join(chunks), f"multipart/form-data; boundary={boundary}"
+
+
+def test_dashboard_get_runs_includes_task_group_metadata(tmp_path: Path) -> None:
+    service, broker = _automation_dashboard_service(tmp_path)
+    broker.runner.job_state = "R"
+    imported = service.import_remote_run(
+        software="cp2k",
+        target="zstu_grjin",
+        job_id="12345.node200",
+        remote_dir="~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+        input_file="SiC.inp",
+    )
+
+    payload = service.list_runs()
+
+    assert payload["runs"][0]["run_id"] == imported["run"]["run_id"]
+    assert payload["runs"][0]["task_group_id"]
+    assert payload["runs"][0]["task_group_label"] == payload["runs"][0]["job_name"]
+    assert payload["runs"][0]["task_group_source"] == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
+    assert payload["runs"][0]["is_imported"] is True
+    assert payload["local_data_dir"] == str(tmp_path)
+    assert payload["local_runs_db"] == str(tmp_path / "runs.sqlite3")
+
+
+def test_dashboard_open_local_runs_data_dir_endpoint_opens_folder(tmp_path: Path, monkeypatch) -> None:
+    service, _ = _automation_dashboard_service(tmp_path)
+    opened: list[str] = []
+
+    monkeypatch.setattr(dashboard_module, "_open_in_file_manager", lambda path: opened.append(str(path)))
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/open-local-data",
+            body=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["ok"] is True
+        assert payload["local_data_dir"] == str(tmp_path)
+        assert opened == [str(tmp_path)]
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_post_import_remote_endpoint_returns_409_with_existing_run(tmp_path: Path) -> None:
+    service, broker = _automation_dashboard_service(tmp_path)
+    broker.runner.job_state = "R"
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    body = json.dumps(
+        {
+            "software": "cp2k",
+            "target": "zstu_grjin",
+            "job_id": "12345.node200",
+            "remote_dir": "~/autosimlab-runs/zstu_grjin/20260314-120000-sic",
+            "input_file": "SiC.inp",
+        }
+    ).encode("utf-8")
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("POST", "/api/runs/import-remote", body=body, headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        first_run_id = payload["run"]["run_id"]
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("POST", "/api/runs/import-remote", body=body, headers={"Content-Type": "application/json"})
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 409
+        assert payload["run"]["run_id"] == first_run_id
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_post_delete_run_endpoint_removes_one_run(tmp_path: Path) -> None:
+    service, _ = _automation_dashboard_service(tmp_path)
+    input_dir = _write_cp2k_input_dir(tmp_path, "delete-one")
+    run = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="delete-one",
+        )
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            f"/api/runs/{run.run_id}/delete",
+            body=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["deleted_run_ids"] == [run.run_id]
+        assert service.automation.list_runs() == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_post_delete_run_group_endpoint_removes_group(tmp_path: Path) -> None:
+    service, _ = _automation_dashboard_service(tmp_path)
+    input_dir = _write_cp2k_input_dir(tmp_path, "delete-group")
+    first = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="delete-group",
+        )
+    )
+    second = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="delete-group",
+        )
+    )
+    group_id = next(item["task_group_id"] for item in service.automation.list_runs() if item["run_id"] == first.run_id)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/run-groups/delete",
+            body=json.dumps({"group_id": group_id}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert set(payload["deleted_run_ids"]) == {first.run_id, second.run_id}
+        assert payload["deleted_group_id"] == group_id
+        assert service.automation.list_runs() == []
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 class FakeAutomation:

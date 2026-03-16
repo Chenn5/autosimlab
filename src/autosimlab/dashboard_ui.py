@@ -174,6 +174,21 @@ DASHBOARD_HTML = """<!doctype html>
       box-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
     }
 
+    .button.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+      border-color: rgba(239, 68, 68, 0.28);
+    }
+    .button.danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.2);
+      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.18);
+    }
+
+    .button.small {
+      padding: 8px 12px;
+      font-size: 12px;
+    }
+
     .button:disabled {
       opacity: 0.5;
       cursor: not-allowed;
@@ -324,6 +339,34 @@ DASHBOARD_HTML = """<!doctype html>
     .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
     .recommend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
     .bucket-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+    .template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .template-chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .template-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--glass-border);
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+    .template-chip.warn {
+      background: var(--warning-soft);
+      border-color: rgba(245, 158, 11, 0.3);
+      color: var(--warning);
+    }
+    .template-preview {
+      min-height: 280px;
+      max-height: 520px;
+      overflow: auto;
+    }
+    .template-preview-meta {
+      display: grid;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
 
     /* Cards */
     .data-card {
@@ -470,11 +513,82 @@ DASHBOARD_HTML = """<!doctype html>
     .hidden { display: none !important; }
     .muted { color: var(--text-muted); }
 
+    .run-toolbar {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .run-import-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .run-group-card {
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm);
+      background: rgba(255,255,255,0.02);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .run-group-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      margin-bottom: 14px;
+    }
+
+    .run-card-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+
+    .run-attempt-list {
+      display: grid;
+      gap: 10px;
+    }
+
+    .run-attempt-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: center;
+      padding: 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(255,255,255,0.08);
+      background: rgba(15, 23, 42, 0.35);
+      cursor: pointer;
+      transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
+    }
+
+    .run-attempt-row:hover {
+      background: rgba(255,255,255,0.05);
+      transform: translateY(-1px);
+    }
+
+    .run-attempt-row.active {
+      border-color: rgba(56, 189, 248, 0.3);
+      background: rgba(56, 189, 248, 0.1);
+    }
+
     /* Responsive */
     @media (max-width: 1024px) {
       .hero, .layout { grid-template-columns: 1fr; }
       .submit-grid { grid-template-columns: 1fr; }
       .bucket-grid { grid-template-columns: repeat(2, 1fr); }
+      .run-import-grid { grid-template-columns: 1fr; }
+      .run-group-header, .run-attempt-row { flex-direction: column; align-items: stretch; }
+      .run-card-actions { justify-content: flex-start; }
     }
     @media (max-width: 640px) {
       .shell { padding: 16px; }
@@ -539,6 +653,67 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="panel-body">
             <div class="submit-grid">
               <div class="data-card">
+                <div class="run-toolbar">
+                  <div class="run-card-actions">
+                    <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
+                    <button id="runLocalDataOpenButton" class="button">Open Local Runs Folder</button>
+                  </div>
+                  <div class="muted" style="font-size: 13px;">Delete actions remove only local tracking and local downloaded/generated files.</div>
+                </div>
+                <div id="runLocalDataMeta" class="muted" style="font-size: 12px; margin-bottom: 14px;">Local runs data: -</div>
+                <div id="runImportForm" class="form-grid-inner hidden">
+                  <div class="run-import-grid">
+                    <div class="form-group">
+                      <span class="form-label">Target</span>
+                      <input id="runImportTarget" class="input-control" type="text" disabled>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Software</span>
+                      <select id="runImportSoftware" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Job ID</span>
+                      <input id="runImportJobId" class="input-control" type="text" placeholder="Required">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Remote Dir</span>
+                      <input id="runImportRemoteDir" class="input-control" type="text" placeholder="Required">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Task Profile</span>
+                      <input id="runImportTaskProfile" class="input-control" type="text" value="cp2k">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Input File</span>
+                      <input id="runImportInputFile" class="input-control" type="text" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Job Name</span>
+                      <input id="runImportJobName" class="input-control" type="text" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Queue</span>
+                      <input id="runImportQueue" class="input-control" type="text" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">PPN</span>
+                      <input id="runImportPpn" class="input-control" type="number" min="1" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Walltime</span>
+                      <input id="runImportWalltime" class="input-control" type="text" placeholder="Optional">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Account</span>
+                      <input id="runImportAccount" class="input-control" type="text" placeholder="default">
+                    </div>
+                  </div>
+                  <div class="submit-actions">
+                    <button id="runImportSubmitButton" class="button primary">Import Remote Run</button>
+                    <button id="runImportCancelButton" class="button" type="button">Close</button>
+                  </div>
+                </div>
+                <div id="runImportResult" class="submit-result hidden"></div>
                 <div id="runList" class="bucket-body">No runs yet.</div>
               </div>
               <div class="data-card">
@@ -650,6 +825,56 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
+        <!-- Template Library -->
+        <section class="glass-panel panel collapsed">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
+              <div class="panel-kicker">Template Library</div>
+              <h2>Browse & Fill Gaps</h2>
+            </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+          </div>
+          <div class="panel-body">
+            <div class="summary-grid" id="templateLibrarySummary"></div>
+            <div class="data-card" style="margin-top: 16px;">
+              <div class="form-grid-inner">
+                <div class="form-group">
+                  <span class="form-label">Coverage by Target</span>
+                  <div class="muted">快速看每个 HPC target 已配置了多少模板、还缺多少模板入口，便于决定下一步先补哪里。</div>
+                </div>
+                <div class="template-grid" id="templateCoverageGrid"></div>
+              </div>
+            </div>
+            <div class="submit-grid" style="margin-top: 16px;">
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">Configured Templates</span>
+                    <div class="muted">当前 target 已可用于自动生成脚本提交的模板。点击卡片可查看脚本预览。</div>
+                  </div>
+                  <div class="template-grid" id="templateCatalogGrid"></div>
+                </div>
+                <div class="form-grid-inner" style="margin-top: 20px;">
+                  <div class="form-group">
+                    <span class="form-label">Gap Candidates</span>
+                    <div class="muted">根据 target 的 task profiles 推出的待补充模板候选，方便继续完善模版库。</div>
+                  </div>
+                  <div class="template-grid" id="templateGapGrid"></div>
+                </div>
+              </div>
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">Preview Script</span>
+                    <div id="templateLibraryPreviewMeta" class="template-preview-meta muted"></div>
+                  </div>
+                  <div id="templateLibraryPreview" class="submit-result template-preview"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Resource Planner -->
         <section class="glass-panel panel">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
@@ -720,12 +945,16 @@ DASHBOARD_HTML = """<!doctype html>
       selectedTarget: null,
       currentPayload: null,
       submissionMode: "auto",
+      selectedTemplateSoftware: null,
       autoRefresh: true,
       timer: null,
       submitQueueDirty: false,
       templateQueueDirty: false,
       templatePpnDirty: false,
       runs: [],
+      runGroups: [],
+      localRunsDataDir: "",
+      localRunsDbPath: "",
       selectedRunId: null,
     };
 
@@ -747,11 +976,35 @@ DASHBOARD_HTML = """<!doctype html>
       overviewTitle: document.getElementById("overviewTitle"),
       overviewMeta: document.getElementById("overviewMeta"),
       summaryGrid: document.getElementById("summaryGrid"),
+      templateLibrarySummary: document.getElementById("templateLibrarySummary"),
+      templateCoverageGrid: document.getElementById("templateCoverageGrid"),
+      templateCatalogGrid: document.getElementById("templateCatalogGrid"),
+      templateGapGrid: document.getElementById("templateGapGrid"),
+      templateLibraryPreviewMeta: document.getElementById("templateLibraryPreviewMeta"),
+      templateLibraryPreview: document.getElementById("templateLibraryPreview"),
       bucketGrid: document.getElementById("bucketGrid"),
       recommendGrid: document.getElementById("recommendGrid"),
       queueTable: document.getElementById("queueTable"),
       runList: document.getElementById("runList"),
       runDetail: document.getElementById("runDetail"),
+      runLocalDataMeta: document.getElementById("runLocalDataMeta"),
+      runLocalDataOpenButton: document.getElementById("runLocalDataOpenButton"),
+      runImportToggleButton: document.getElementById("runImportToggleButton"),
+      runImportForm: document.getElementById("runImportForm"),
+      runImportTarget: document.getElementById("runImportTarget"),
+      runImportSoftware: document.getElementById("runImportSoftware"),
+      runImportJobId: document.getElementById("runImportJobId"),
+      runImportRemoteDir: document.getElementById("runImportRemoteDir"),
+      runImportTaskProfile: document.getElementById("runImportTaskProfile"),
+      runImportInputFile: document.getElementById("runImportInputFile"),
+      runImportJobName: document.getElementById("runImportJobName"),
+      runImportQueue: document.getElementById("runImportQueue"),
+      runImportPpn: document.getElementById("runImportPpn"),
+      runImportWalltime: document.getElementById("runImportWalltime"),
+      runImportAccount: document.getElementById("runImportAccount"),
+      runImportSubmitButton: document.getElementById("runImportSubmitButton"),
+      runImportCancelButton: document.getElementById("runImportCancelButton"),
+      runImportResult: document.getElementById("runImportResult"),
 
       submissionModeSelect: document.getElementById("submissionModeSelect"),
       submissionModeHelp: document.getElementById("submissionModeHelp"),
@@ -782,6 +1035,8 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+    const encodeDataValue = (v) => encodeURIComponent(String(v ?? ""));
+    const decodeDataValue = (v) => decodeURIComponent(String(v || ""));
     const findQueue = (resources, queueName) => (resources?.queues || []).find(q => q.name === queueName) || null;
     const findTaskProfile = (sub, profileName) => (sub?.task_profiles || []).find(p => p.name === profileName) || null;
     const currentTaskProfile = (payload) => {
@@ -853,39 +1108,134 @@ DASHBOARD_HTML = """<!doctype html>
       sessionState.timer = null;
     }
     const displayRunStatus = (status) => {
-      return status;
+      const labels = {
+        awaiting_submit_approval: "awaiting approvals",
+        awaiting_retry_approval: "awaiting approvals",
+        submit_failed: "failed",
+      };
+      return labels[status] || status || "-";
     };
     const runPriority = (status) => {
       if (status === "running") return 0;
       if (status === "queued") return 1;
       if (status === "submitting") return 2;
-      if (status === "awaiting_submit_approval") return 3;
-      if (status === "awaiting_retry_approval") return 4;
-      if (status === "stalled") return 5;
-      if (status === "submit_failed") return 6;
-      if (status === "completed") return 7;
-      if (status === "cancelled") return 8;
+      if (status === "awaiting_submit_approval" || status === "awaiting_retry_approval") return 3;
+      if (status === "stalled") return 4;
+      if (status === "submit_failed") return 5;
+      if (status === "completed") return 6;
+      if (status === "cancelled") return 7;
       return 99;
     };
-    const taskGroupKey = (run) => `${run.target}::${run.software}::${run.job_name || ""}::${run.input_dir || ""}`;
-    function groupedRuns(runs) {
+    const statusPillClass = (status) => {
+      if (status === "running" || status === "completed") return "ok";
+      if (status === "queued" || status === "submitting" || status === "awaiting_submit_approval" || status === "awaiting_retry_approval") return "warn";
+      if (status === "stalled" || status === "submit_failed" || status === "cancelled") return "danger";
+      return "";
+    };
+    function pickRepresentativeRun(current, candidate) {
+      if (!current) return candidate;
+      const currentPriority = runPriority(current.status);
+      const candidatePriority = runPriority(candidate.status);
+      if (candidatePriority < currentPriority) return candidate;
+      if (candidatePriority > currentPriority) return current;
+      const currentStamp = String(current.updated_at || current.created_at || "");
+      const candidateStamp = String(candidate.updated_at || candidate.created_at || "");
+      return candidateStamp > currentStamp ? candidate : current;
+    }
+    function groupRunsByTask(runs) {
       const groups = new Map();
       for (const run of runs || []) {
-        const key = taskGroupKey(run);
-        const current = groups.get(key);
-        if (!current) {
-          groups.set(key, {key, selected: run, runs: [run]});
-          continue;
-        }
+        const key = run.task_group_id || `${run.target}::${run.software}::${run.run_id}`;
+        const current = groups.get(key) || {
+          group_id: key,
+          representative: null,
+          runs: [],
+          latest_stamp: "",
+        };
         current.runs.push(run);
-        const better =
-          runPriority(run.status) < runPriority(current.selected.status) ||
-          (runPriority(run.status) === runPriority(current.selected.status) && String(run.created_at || "") > String(current.selected.created_at || ""));
-        if (better) current.selected = run;
+        current.representative = pickRepresentativeRun(current.representative, run);
+        current.latest_stamp = [current.latest_stamp, String(run.updated_at || run.created_at || "")]
+          .sort((left, right) => right.localeCompare(left))[0];
+        groups.set(key, current);
       }
       return Array.from(groups.values())
-        .map(group => ({...group.selected, task_attempts: group.runs.length, task_runs: group.runs}))
-        .sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+        .map(group => {
+          const representative = group.representative || group.runs[0];
+          const attempts = [...group.runs].sort((left, right) => String(right.created_at || "").localeCompare(String(left.created_at || "")));
+          return {
+            group_id: group.group_id,
+            representative,
+            runs: attempts,
+            latest_stamp: group.latest_stamp,
+            task_group_label: representative.task_group_label || representative.job_name || representative.run_id,
+            task_group_source: representative.task_group_source || representative.input_dir || "-",
+            software: representative.software,
+            target: representative.target,
+            status: representative.status,
+            attempt_count: attempts.length,
+            is_imported: attempts.some(item => Boolean(item.is_imported)),
+          };
+        })
+        .sort((left, right) => String(right.latest_stamp || "").localeCompare(String(left.latest_stamp || "")));
+    }
+    function findRun(runId) {
+      return (state.runs || []).find(run => run.run_id === runId) || null;
+    }
+    function findRunGroup(groupId) {
+      return (state.runGroups || []).find(group => group.group_id === groupId) || null;
+    }
+    function findRunGroupByRunId(runId) {
+      return (state.runGroups || []).find(group => group.runs.some(run => run.run_id === runId)) || null;
+    }
+    function renderRunDetailEmpty(message) {
+      updateElementHTML(els.runDetail, `<div class="muted">${escapeHtml(message)}</div>`);
+    }
+    function renderRunLocalDataMeta() {
+      const dir = state.localRunsDataDir || "-";
+      const db = state.localRunsDbPath || "-";
+      updateElementHTML(
+        els.runLocalDataMeta,
+        `Local runs data: <code>${escapeHtml(dir)}</code><br>DB: <code>${escapeHtml(db)}</code>`,
+      );
+      if (els.runLocalDataOpenButton) {
+        els.runLocalDataOpenButton.disabled = !state.localRunsDataDir;
+      }
+    }
+    function availableImportWorkflows(payload) {
+      return (payload?.generated_templates || []).filter(item => String(item.software || "").toLowerCase() === "cp2k");
+    }
+    function renderRunImportControls(payload) {
+      const workflows = availableImportWorkflows(payload);
+      const options = workflows.map(item => ({label: String(item.software || "").toUpperCase(), value: item.software}));
+      const enabled = Boolean(state.selectedTarget && options.length);
+      els.runImportTarget.value = state.selectedTarget || "";
+      syncSelectOptions(els.runImportSoftware, options, "cp2k");
+      if (!els.runImportTaskProfile.value || els.runImportTaskProfile.value === "cp2k") {
+        els.runImportTaskProfile.value = els.runImportSoftware.value || (options[0]?.value || "");
+      }
+      if (!els.runImportAccount.value) els.runImportAccount.value = "default";
+      [
+        els.runImportToggleButton,
+        els.runImportSoftware,
+        els.runImportJobId,
+        els.runImportRemoteDir,
+        els.runImportTaskProfile,
+        els.runImportInputFile,
+        els.runImportJobName,
+        els.runImportQueue,
+        els.runImportPpn,
+        els.runImportWalltime,
+        els.runImportAccount,
+        els.runImportSubmitButton,
+      ].forEach(el => {
+        if (el) el.disabled = !enabled;
+      });
+      if (!enabled) {
+        els.runImportForm.classList.add("hidden");
+        updateElementText(els.runImportToggleButton, "Import Remote Run");
+      } else if (els.runImportToggleButton.textContent.trim() === "") {
+        updateElementText(els.runImportToggleButton, "Import Remote Run");
+      }
     }
     function renderTrendChart(points, {title, color, unit}) {
       if (!points || points.length < 2) {
@@ -962,14 +1312,14 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
-    async function loadSnapshot() {
+    async function loadSnapshot(options = {}) {
       if (!state.selectedTarget) return;
       setStatus("Loading...", "");
       try {
         const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/snapshot`);
         const payload = await res.json();
         renderSnapshot(payload);
-        await loadRuns();
+        await loadRuns(options);
         setClientError("");
         updateElementText(els.lastUpdated, `Update: ${new Date().toLocaleString()}`);
       } catch (err) {
@@ -981,6 +1331,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderSnapshot(payload) {
       state.currentPayload = payload;
       const { target, ensure, resources, submission_context: sub } = payload;
+      renderRunImportControls(payload);
       
       updateElementText(els.overviewTitle, target.name);
       updateElementText(els.overviewMeta, `${target.scheduler.toUpperCase()} • ${target.vpn_profile} • ${target.submit_command || "-"}`);
@@ -992,6 +1343,7 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.recommendGrid, "");
         updateElementHTML(els.queueTable, "");
         renderSubmissionModule(payload);
+        renderTemplateLibraryModule(payload);
         setStatus("VPN Unreachable", "danger");
         return;
       }
@@ -1039,6 +1391,7 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.queueTable, tbHtml);
       
       renderSubmissionModule(payload);
+      renderTemplateLibraryModule(payload);
       setStatus("Snapshot Updated", "ok");
     }
 
@@ -1069,46 +1422,197 @@ DASHBOARD_HTML = """<!doctype html>
       renderTemplatePanel(payload);
     }
 
-    async function loadRuns() {
+    function renderTemplateLibraryModule(payload) {
+      const library = payload?.template_library || {};
+      const summary = library.summary || {};
+      const coverage = library.targets || [];
+      const current = library.current_target || {};
+      const configured = current.configured || [];
+      const missing = current.missing || [];
+
+      if (!configured.some(item => item.software === state.selectedTemplateSoftware)) {
+        state.selectedTemplateSoftware = configured[0]?.software || null;
+      }
+      const selected = configured.find(item => item.software === state.selectedTemplateSoftware) || configured[0] || null;
+
+      const summaryHtml = [
+        {label: "Configured", value: summary.configured_templates ?? 0, caption: "模版库里已配置的软件模板总数"},
+        {label: "Targets Ready", value: summary.targets_with_templates ?? 0, caption: "至少已有一个模板的 HPC target"},
+        {label: "Gap Candidates", value: summary.missing_candidates ?? 0, caption: "根据 task profiles 推导出的待补充模板候选"},
+        {label: "HPC Targets", value: summary.hpc_targets ?? 0, caption: "当前配置中纳入模板覆盖扫描的集群"},
+      ].map(item => `
+        <div class="data-card">
+          <div class="data-label">${escapeHtml(item.label)}</div>
+          <div class="metric-value">${escapeHtml(String(item.value))}</div>
+          <div class="data-caption">${escapeHtml(item.caption)}</div>
+        </div>
+      `).join("");
+      updateElementHTML(els.templateLibrarySummary, summaryHtml);
+
+      const coverageHtml = coverage.length
+        ? coverage.map(item => {
+            const active = item.target === payload?.target?.name ? " active" : "";
+            const configuredSoftwares = (item.configured_softwares || []).join(", ") || "none";
+            const missingSoftwares = (item.missing_softwares || []).join(", ") || "none";
+            return `
+              <div class="target-card${active}" style="cursor:default">
+                <div class="target-name">${escapeHtml(item.target)}</div>
+                <div class="target-meta">${escapeHtml(String(item.scheduler || "-").toUpperCase())} • ${escapeHtml(`${item.configured_count} configured / ${item.missing_count} gaps`)}</div>
+                <div class="target-meta" style="margin-top: 8px;">Configured: ${escapeHtml(configuredSoftwares)}</div>
+                <div class="target-meta">Gaps: ${escapeHtml(missingSoftwares)}</div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="muted">No template coverage data yet.</div>`;
+      updateElementHTML(els.templateCoverageGrid, coverageHtml);
+
+      const catalogHtml = configured.length
+        ? configured.map(item => {
+            const active = item.software === (selected?.software || "") ? " active" : "";
+            const reqFiles = item.required_files?.length ? item.required_files.join(", ") : "no fixed file set";
+            const inputExts = item.input_extensions?.length ? item.input_extensions.join(", ") : "none";
+            const previewStatus = item.preview?.error ? "Preview blocked" : "Preview ready";
+            return `
+              <button class="target-card${active}" onclick="selectTemplateLibraryTemplate('${escapeHtml(item.software)}')">
+                <div class="target-name">${escapeHtml(String(item.software || "-").toUpperCase())}</div>
+                <div class="target-meta">${escapeHtml(String(item.scheduler || "-").toUpperCase())} • profile ${escapeHtml(item.task_profile || "-")}</div>
+                <div class="target-meta" style="margin-top: 8px;">Queue: ${escapeHtml(item.recommended_queue || "-")} • PPN: ${escapeHtml(String(item.recommended_ppn || item.default_ppn || "-"))}</div>
+                <div class="target-meta">Required files: ${escapeHtml(reqFiles)}</div>
+                <div class="target-meta">Input extensions: ${escapeHtml(inputExts)}</div>
+                <div class="template-chip-row">
+                  <span class="template-chip">${escapeHtml(previewStatus)}</span>
+                </div>
+              </button>
+            `;
+          }).join("")
+        : `<div class="muted">Current target has no configured script templates yet.</div>`;
+      updateElementHTML(els.templateCatalogGrid, catalogHtml);
+
+      const gapHtml = missing.length
+        ? missing.map(item => `
+          <div class="data-card">
+            <div class="data-label">Gap Candidate</div>
+            <div class="target-name" style="margin-top: 8px;">${escapeHtml(String(item.software || "-").toUpperCase())}</div>
+            <div class="target-meta">${escapeHtml(String(item.scheduler || "-").toUpperCase())} • policy ${escapeHtml(item.policy || "-")}</div>
+            <div class="data-caption" style="margin-top: 10px;">${escapeHtml(item.reason || "")}</div>
+            <div class="template-chip-row">
+              <span class="template-chip warn">todo template</span>
+            </div>
+          </div>
+        `).join("")
+        : `<div class="muted">Current target has no obvious template gaps from its task profiles.</div>`;
+      updateElementHTML(els.templateGapGrid, gapHtml);
+
+      if (!selected) {
+        updateElementHTML(
+          els.templateLibraryPreviewMeta,
+          `<div>当前 target 暂无可预览模板。可以先从左侧 Gap Candidates 里决定下一步优先补哪个模板。</div>`,
+        );
+        updateElementText(els.templateLibraryPreview, "No template preview available yet.");
+        return;
+      }
+
+      const preview = selected.preview || {};
+      const metaBits = [
+        `Target: ${selected.target || payload?.target?.name || "-"}`,
+        `Software: ${String(selected.software || "-").toUpperCase()}`,
+        `Queue: ${preview.queue || selected.recommended_queue || "-"}`,
+        `PPN: ${preview.ppn || selected.recommended_ppn || selected.default_ppn || "-"}`,
+        `Walltime: ${preview.walltime || "-"}`,
+        `Input file: ${preview.input_file || "-"}`,
+      ];
+      if (preview.uses_placeholder_queue) {
+        metaBits.push("Preview queue uses a placeholder because no live recommendation is available.");
+      }
+      if (selected.notes) metaBits.push(selected.notes);
+      updateElementHTML(
+        els.templateLibraryPreviewMeta,
+        metaBits.map(item => `<div>${escapeHtml(String(item))}</div>`).join(""),
+      );
+      updateElementText(els.templateLibraryPreview, preview.error || preview.content || "Preview content is not available.");
+    }
+
+    async function loadRuns(options = {}) {
+      const preferredRunId = options.preferredRunId || null;
+      const clearSelection = Boolean(options.clearSelection);
       try {
         const res = await fetch("/api/runs");
         const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "Failed to load runs");
+        state.localRunsDataDir = payload.local_data_dir || "";
+        state.localRunsDbPath = payload.local_runs_db || "";
+        renderRunLocalDataMeta();
         const filtered = (payload.runs || []).filter(run => !state.selectedTarget || run.target === state.selectedTarget);
-        state.runs = groupedRuns(filtered);
-        if (!state.selectedRunId || !state.runs.some(run => run.run_id === state.selectedRunId)) {
+        state.runs = filtered;
+        state.runGroups = groupRunsByTask(filtered);
+        const availableRunIds = new Set(filtered.map(run => run.run_id));
+        if (preferredRunId && availableRunIds.has(preferredRunId)) {
+          state.selectedRunId = preferredRunId;
+        } else if (clearSelection) {
+          state.selectedRunId = null;
+        } else if (state.selectedRunId && !availableRunIds.has(state.selectedRunId)) {
           state.selectedRunId = null;
         }
         renderRunsPanel();
         if (state.selectedRunId) {
           await loadRunDetail(state.selectedRunId);
         } else {
-          if (state.runs.length > 0) {
-            updateElementHTML(els.runDetail, '<div class="muted">点击左侧任务列表中的任务以查看在此处的监测详情。</div>');
+          if (state.runGroups.length > 0) {
+            renderRunDetailEmpty("点击左侧 attempt 以查看当前监测详情。");
           } else {
-            updateElementHTML(els.runDetail, '<div class="muted">当前集群暂无任务。</div>');
+            renderRunDetailEmpty("当前集群暂无任务。");
           }
         }
       } catch (err) {
         updateElementHTML(els.runList, `<div class="muted">${escapeHtml(String(err))}</div>`);
+        renderRunDetailEmpty(String(err));
       }
     }
 
     function renderRunsPanel() {
-      if (!state.runs.length) {
+      if (!state.runGroups.length) {
         updateElementHTML(els.runList, '<div class="muted">No runs for this target yet.</div>');
         return;
       }
-      const html = state.runs.map(run => {
-        const active = run.run_id === state.selectedRunId ? " active" : "";
-        const attemptsLabel = run.task_attempts > 1 ? ` • ${run.task_attempts} attempts` : "";
-        const timestepFs = run.live_monitor && run.live_monitor.timestep_fs !== null && run.live_monitor.timestep_fs !== undefined
-          ? `${formatNumeric(run.live_monitor.timestep_fs, 3)} fs`
-          : "-";
-        return `<button class="target-card${active}" onclick="selectRun('${escapeHtml(run.run_id)}')" style="width:100%; margin-bottom:10px; text-align:left">
-          <div class="target-name">${escapeHtml(run.job_name || run.run_id)}</div>
-          <div class="target-meta">${escapeHtml(run.software.toUpperCase())} • ${escapeHtml(displayRunStatus(run.status))} • ${escapeHtml(run.queue || "-")}${escapeHtml(attemptsLabel)}</div>
-          <div class="target-meta">time step ${escapeHtml(timestepFs)}</div>
-        </button>`;
+      const html = state.runGroups.map(group => {
+        const importedChip = group.is_imported ? `<span class="template-chip">imported</span>` : "";
+        const attemptsChip = `<span class="template-chip">${escapeHtml(`${group.attempt_count} attempt${group.attempt_count === 1 ? "" : "s"}`)}</span>`;
+        const headerActions = `
+          <div class="run-card-actions">
+            <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
+            <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">Delete Task Group</button>
+          </div>
+        `;
+        const attemptRows = group.runs.map(run => {
+          const active = run.run_id === state.selectedRunId ? " active" : "";
+          const createdAt = String(run.created_at || "").replace("T", " ").slice(0, 19) || "-";
+          return `
+            <div class="run-attempt-row${active}" data-run-action="select-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">
+              <div>
+                <div class="target-name" style="font-size:14px; margin-bottom:6px">${escapeHtml(run.run_id)}</div>
+                <div class="target-meta">${escapeHtml(displayRunStatus(run.status))} • queue ${escapeHtml(run.queue || "-")} • job ${escapeHtml(run.job_id || "-")}</div>
+                <div class="target-meta">Created ${escapeHtml(createdAt)}${run.is_imported ? " • imported" : ""}</div>
+              </div>
+              <div class="run-card-actions">
+                <button class="button danger small" data-run-action="delete-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">Delete</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+        return `
+          <div class="run-group-card">
+            <div class="run-group-header">
+              <div>
+                <div class="target-name">${escapeHtml(group.task_group_label)}</div>
+                <div class="target-meta">${escapeHtml(String(group.software || "-").toUpperCase())} • ${escapeHtml(group.target || "-")}</div>
+                <div class="target-meta">Source: ${escapeHtml(group.task_group_source || "-")}</div>
+                <div class="template-chip-row">${attemptsChip}${importedChip}</div>
+              </div>
+              ${headerActions}
+            </div>
+            <div class="run-attempt-list">${attemptRows}</div>
+          </div>
+        `;
       }).join("");
       updateElementHTML(els.runList, html);
     }
@@ -1120,7 +1624,7 @@ DASHBOARD_HTML = """<!doctype html>
         if (!res.ok) throw new Error(detail.error || `Failed to load run ${runId}`);
         renderRunDetail(detail);
       } catch (err) {
-        updateElementHTML(els.runDetail, `<div class="muted">${escapeHtml(String(err))}</div>`);
+        renderRunDetailEmpty(String(err));
       }
     }
 
@@ -1191,9 +1695,11 @@ DASHBOARD_HTML = """<!doctype html>
       const approvals = detail.approvals || [];
       const pending = approvals.find(item => item.status === "pending");
       const actionButtons = [];
-      if (pending?.action === "submit") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','submit')">批准提交</button>`);
-      if (pending?.action === "retry") actionButtons.push(`<button class="button primary" onclick="approveRun('${escapeHtml(run.run_id)}','retry')">批准重试</button>`);
-      if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" onclick="cancelRun('${escapeHtml(run.run_id)}')">取消任务</button>`);
+      const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
+      if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="submit">批准提交</button>`);
+      if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="retry">批准重试</button>`);
+      if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
+      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Local Attempt</button>`);
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
       const reasons = Array.isArray(live.reasons) ? live.reasons : [];
@@ -1265,8 +1771,11 @@ DASHBOARD_HTML = """<!doctype html>
       const html = `
         <div class="form-group"><span class="form-label">Run ID</span><div>${escapeHtml(run.run_id)}</div></div>
         <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(shownStatus)}</div></div>
+        <div class="form-group"><span class="form-label">Task Group</span><div>${escapeHtml(run.task_group_label || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Task Source</span><div>${escapeHtml(run.task_group_source || "-")}</div></div>
         <div class="form-group"><span class="form-label">Job</span><div>${escapeHtml(run.job_id || "-")}</div></div>
         <div class="form-group"><span class="form-label">Queue / PPN</span><div>${escapeHtml(run.queue || "-")} / ${escapeHtml(String(run.ppn || "-"))}</div></div>
+        <div class="form-group"><span class="form-label">Imported</span><div>${escapeHtml(run.is_imported ? "yes" : "no")}</div></div>
         <div class="form-group"><span class="form-label">Approvals</span><div>${pending ? escapeHtml(`Pending ${pending.action}`) : "None pending"}</div></div>
         <div class="submit-actions">${actionButtons.join(" ") || "<span class='muted'>No actions available.</span>"}</div>
         <div class="form-group"><span class="form-label">AIMD Live Monitor</span><div>${liveHtml}</div></div>
@@ -1277,28 +1786,170 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.runDetail, html);
     }
 
+    function setRunImportResult(kind, message) {
+      if (!message) {
+        els.runImportResult.className = "submit-result hidden";
+        els.runImportResult.textContent = "";
+        return;
+      }
+      els.runImportResult.className = kind ? `submit-result ${kind}` : "submit-result";
+      els.runImportResult.textContent = message;
+    }
+
+    function toggleRunImportForm(forceOpen) {
+      const shouldOpen = forceOpen === null || forceOpen === undefined
+        ? els.runImportForm.classList.contains("hidden")
+        : Boolean(forceOpen);
+      els.runImportForm.classList.toggle("hidden", !shouldOpen);
+      updateElementText(els.runImportToggleButton, shouldOpen ? "Hide Remote Import" : "Import Remote Run");
+      if (shouldOpen) els.runImportJobId.focus();
+    }
+
+    async function submitRunImport() {
+      const payload = {
+        software: els.runImportSoftware.value,
+        target: state.selectedTarget,
+        job_id: els.runImportJobId.value.trim(),
+        remote_dir: els.runImportRemoteDir.value.trim(),
+        task_profile: els.runImportTaskProfile.value.trim(),
+        input_file: els.runImportInputFile.value.trim(),
+        job_name: els.runImportJobName.value.trim(),
+        queue: els.runImportQueue.value.trim(),
+        ppn: els.runImportPpn.value.trim(),
+        walltime: els.runImportWalltime.value.trim(),
+        account: els.runImportAccount.value.trim() || "default",
+      };
+      if (!payload.job_id || !payload.remote_dir) {
+        setRunImportResult("error", "job_id and remote_dir are required.");
+        return;
+      }
+      els.runImportSubmitButton.disabled = true;
+      setRunImportResult("", "Importing remote run...");
+      try {
+        const res = await fetch("/api/runs/import-remote", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(payload),
+        });
+        const result = await res.json();
+        if (res.status === 409) {
+          const existingRunId = result.run?.run_id || null;
+          setRunImportResult("error", `Already tracked\nRun ID: ${existingRunId || "-"}\nRemote import was not duplicated.`);
+          toggleRunImportForm(false);
+          await loadRuns({preferredRunId: existingRunId});
+          return;
+        }
+        if (!res.ok) throw new Error(result.error || "Failed to import remote run");
+        setRunImportResult("success", `Imported remote run\nRun ID: ${result.run.run_id}\nJob ID: ${result.run.job_id || payload.job_id}`);
+        els.runImportJobId.value = "";
+        els.runImportRemoteDir.value = "";
+        els.runImportInputFile.value = "";
+        els.runImportJobName.value = "";
+        els.runImportQueue.value = "";
+        els.runImportPpn.value = "";
+        els.runImportWalltime.value = "";
+        toggleRunImportForm(false);
+        await loadRuns({preferredRunId: result.run.run_id});
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      } finally {
+        renderRunImportControls(state.currentPayload);
+      }
+    }
+
+    async function openLocalRunsDataDir() {
+      try {
+        const res = await fetch("/api/runs/open-local-data", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}",
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "Failed to open local runs folder");
+        state.localRunsDataDir = payload.local_data_dir || state.localRunsDataDir;
+        state.localRunsDbPath = payload.local_runs_db || state.localRunsDbPath;
+        renderRunLocalDataMeta();
+        setRunImportResult("success", `Opened local runs folder\n${payload.local_data_dir || "-"}`);
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      }
+    }
+
+    function runDeleteMessage(subject) {
+      return `${subject}\n\nThis only removes local tracking and local downloaded/generated files.\nThe remote job and the remote directory will not be touched.`;
+    }
+
+    async function deleteRunAttempt(runId) {
+      try {
+        const run = findRun(runId);
+        if (!run) return;
+        if (!window.confirm(runDeleteMessage(`Delete local attempt ${runId}?`))) return;
+        const group = findRunGroupByRunId(runId);
+        const sibling = group ? group.runs.find(item => item.run_id !== runId) : null;
+        const deletedSelected = state.selectedRunId === runId;
+        const nextRunId = deletedSelected ? (sibling?.run_id || null) : state.selectedRunId;
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/delete`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}",
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to delete ${runId}`);
+        setRunImportResult("success", `Deleted local attempt\nRun ID: ${runId}`);
+        await loadRuns({preferredRunId: nextRunId, clearSelection: deletedSelected && !sibling});
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      }
+    }
+
+    async function deleteRunGroup(groupId) {
+      try {
+        const group = findRunGroup(groupId);
+        if (!group) return;
+        if (!window.confirm(runDeleteMessage(`Delete local task group ${group.task_group_label}?`))) return;
+        const selectedInside = group.runs.some(run => run.run_id === state.selectedRunId);
+        const res = await fetch("/api/run-groups/delete", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({group_id: groupId}),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to delete ${group.task_group_label}`);
+        setRunImportResult("success", `Deleted local task group\nGroup: ${group.task_group_label}\nRuns removed: ${(payload.deleted_run_ids || []).length}`);
+        await loadRuns({preferredRunId: selectedInside ? null : state.selectedRunId, clearSelection: selectedInside});
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      }
+    }
+
     async function approveRun(runId, action) {
-      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approve`, {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({action})
-      });
-      const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || `Failed to approve ${action}`);
-      await loadRuns();
-      await loadSnapshot();
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approve`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({action})
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to approve ${action}`);
+        await loadSnapshot({preferredRunId: runId});
+      } catch (err) {
+        setClientError(String(err));
+      }
     }
 
     async function cancelRun(runId) {
-      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({})
-      });
-      const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || "Failed to cancel run");
-      await loadRuns();
-      await loadSnapshot();
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/cancel`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({})
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "Failed to cancel run");
+        await loadSnapshot({preferredRunId: runId});
+      } catch (err) {
+        setClientError(String(err));
+      }
     }
 
     function renderSubmitPanel(payload) {
@@ -1396,8 +2047,15 @@ DASHBOARD_HTML = """<!doctype html>
         els.tInputFileSelect.disabled = true;
         return;
       }
-      const valid = files.map(f=>f.webkitRelativePath||f.name).filter(n => exts.some(e=>n.toLowerCase().endsWith(e)));
-      syncSelectOptions(els.tInputFileSelect, valid.map(v => ({label: v.split('/').slice(1).join('/')||v, value: v})));
+      const valid = files
+        .map(f => {
+          const full = f.webkitRelativePath || f.name;
+          const parts = full.split('/').filter(Boolean);
+          const relative = parts.length > 1 ? parts.slice(1).join('/') : parts[0];
+          return relative || full;
+        })
+        .filter(n => exts.some(e=>n.toLowerCase().endsWith(e)));
+      syncSelectOptions(els.tInputFileSelect, valid.map(v => ({label: v, value: v})));
       els.tInputFileSelect.disabled = false;
     }
 
@@ -1460,7 +2118,8 @@ DASHBOARD_HTML = """<!doctype html>
         if(!res.ok) throw new Error(data.error);
         els.tSubResult.className = "submit-result success";
         const extraLine = data.ppn ? `\nPPN: ${data.ppn}` : "";
-        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}\nQueue: ${data.queue}${extraLine}\nRemote: ${data.remote_dir}`;
+        const runLine = data.run_id ? `\nRun ID: ${data.run_id}` : "";
+        els.tSubResult.textContent = `Success\nJob ID: ${data.job_id}${runLine}\nQueue: ${data.queue}${extraLine}\nRemote: ${data.remote_dir}`;
         els.tSubStatus.textContent = "Done";
         loadSnapshot();
       } catch (err) {
@@ -1501,7 +2160,17 @@ DASHBOARD_HTML = """<!doctype html>
       state.submitQueueDirty = false;
       state.templateQueueDirty = false;
       state.templatePpnDirty = false;
+      state.selectedTemplateSoftware = null;
+      state.runs = [];
+      state.runGroups = [];
+      state.localRunsDataDir = "";
+      state.localRunsDbPath = "";
       state.selectedRunId = null;
+      els.runImportTarget.value = name;
+      els.runImportForm.classList.add("hidden");
+      updateElementText(els.runImportToggleButton, "Import Remote Run");
+      setRunImportResult("", "");
+      renderRunLocalDataMeta();
       renderTargetRail();
       loadSnapshot();
     };
@@ -1512,12 +2181,62 @@ DASHBOARD_HTML = """<!doctype html>
       loadRunDetail(runId);
     };
 
+    window.selectTemplateLibraryTemplate = (software) => {
+      state.selectedTemplateSoftware = software;
+      if (state.currentPayload) renderTemplateLibraryModule(state.currentPayload);
+    };
+
     els.refreshButton.addEventListener("click", loadSnapshot);
     els.autoButton.addEventListener("click", () => {
       state.autoRefresh = !state.autoRefresh;
       els.autoButton.textContent = `自动刷新：${state.autoRefresh ? "开启" : "关闭"}`;
       if(state.timer) clearInterval(state.timer);
       if(state.autoRefresh) state.timer = setInterval(loadSnapshot, 30000);
+    });
+    els.runLocalDataOpenButton.addEventListener("click", openLocalRunsDataDir);
+    els.runImportToggleButton.addEventListener("click", () => toggleRunImportForm());
+    els.runImportCancelButton.addEventListener("click", () => toggleRunImportForm(false));
+    els.runImportSubmitButton.addEventListener("click", submitRunImport);
+    els.runList.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-run-action]");
+      if (!target || !els.runList.contains(target)) return;
+      const action = target.dataset.runAction || "";
+      if (action === "delete-run") {
+        event.stopPropagation();
+        deleteRunAttempt(decodeDataValue(target.dataset.runId || ""));
+        return;
+      }
+      if (action === "delete-group") {
+        event.stopPropagation();
+        deleteRunGroup(decodeDataValue(target.dataset.groupId || ""));
+        return;
+      }
+      if (action === "select-run") {
+        window.selectRun(decodeDataValue(target.dataset.runId || ""));
+      }
+    });
+    els.runDetail.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-run-detail-action]");
+      if (!target || !els.runDetail.contains(target)) return;
+      const action = target.dataset.runDetailAction || "";
+      const runId = decodeDataValue(target.dataset.runId || "");
+      if (!runId) return;
+      if (action === "approve") {
+        approveRun(runId, target.dataset.approvalAction || "");
+        return;
+      }
+      if (action === "cancel") {
+        cancelRun(runId);
+        return;
+      }
+      if (action === "delete") {
+        deleteRunAttempt(runId);
+      }
+    });
+    els.runImportSoftware.addEventListener("change", () => {
+      if (!els.runImportTaskProfile.value || els.runImportTaskProfile.value === "cp2k") {
+        els.runImportTaskProfile.value = els.runImportSoftware.value || "";
+      }
     });
 
     els.submissionModeSelect.addEventListener("change", () => {

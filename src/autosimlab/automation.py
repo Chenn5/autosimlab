@@ -56,6 +56,24 @@ class RunSpec:
     input_file: str | None = None
     job_name: str | None = None
     account: str = "default"
+    queue: str | None = None
+    ppn: int | None = None
+    walltime: str | None = None
+
+
+@dataclass
+class ImportedRunSpec:
+    software: str
+    target: str
+    job_id: str
+    remote_dir: str
+    task_profile: str | None = None
+    input_file: str | None = None
+    job_name: str | None = None
+    account: str = "default"
+    queue: str | None = None
+    ppn: int | None = None
+    walltime: str | None = None
 
 
 @dataclass
@@ -138,6 +156,12 @@ class SchedulerJobStatus:
     raw_state: str
     found: bool = True
     detail: str | None = None
+
+
+class DuplicateRunError(RuntimeError):
+    def __init__(self, existing_run: RunRecord) -> None:
+        self.existing_run = existing_run
+        super().__init__(f"Run for job {existing_run.job_id or '-'} on {existing_run.target} is already registered")
 
 
 class RunRepository:
@@ -346,6 +370,19 @@ class RunRepository:
             raise RuntimeError(f"Unknown run: {run_id}")
         return _run_from_row(row)
 
+    def get_run_by_target_job_id(self, target: str, job_id: str) -> RunRecord | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM runs
+                WHERE target = ? AND job_id = ?
+                ORDER BY created_at DESC
+                LIMIT 1
+                """,
+                (target, job_id),
+            ).fetchone()
+        return _run_from_row(row) if row is not None else None
+
     def list_runs(
         self,
         *,
@@ -368,6 +405,38 @@ class RunRepository:
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
         return [_run_from_row(row) for row in rows]
+
+    def delete_run(self, run_id: str) -> RunRecord:
+        return self.delete_runs([run_id])[0]
+
+    def delete_runs(self, run_ids: list[str]) -> list[RunRecord]:
+        ordered_ids: list[str] = []
+        seen: set[str] = set()
+        for run_id in run_ids:
+            if run_id in seen:
+                continue
+            seen.add(run_id)
+            ordered_ids.append(run_id)
+        if not ordered_ids:
+            return []
+        placeholders = ", ".join("?" for _ in ordered_ids)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                f"SELECT * FROM runs WHERE run_id IN ({placeholders})",
+                ordered_ids,
+            ).fetchall()
+            deleted_by_id = {str(row["run_id"]): _run_from_row(row) for row in rows}
+            missing = [run_id for run_id in ordered_ids if run_id not in deleted_by_id]
+            if missing:
+                conn.rollback()
+                raise RuntimeError(f"Unknown run: {missing[0]}")
+            conn.execute(f"DELETE FROM run_step_metrics WHERE run_id IN ({placeholders})", ordered_ids)
+            conn.execute(f"DELETE FROM approval_requests WHERE run_id IN ({placeholders})", ordered_ids)
+            conn.execute(f"DELETE FROM run_events WHERE run_id IN ({placeholders})", ordered_ids)
+            conn.execute(f"DELETE FROM runs WHERE run_id IN ({placeholders})", ordered_ids)
+            conn.commit()
+        return [deleted_by_id[run_id] for run_id in ordered_ids]
 
     def add_event(
         self,
@@ -619,13 +688,16 @@ class CP2KWorkflowAdapter:
         ensured = broker.ensure(spec.target)
         if not ensured.ok:
             raise RuntimeError(ensured.message or f"Could not prepare {spec.target}")
-        snapshot = broker.scheduler_snapshot(spec.target, account=spec.account)
+        snapshot = _scheduler_snapshot_for_run(broker, spec.target, account=spec.account)
         defaults = {item["software"]: item for item in template_defaults(target, snapshot)}[self.name]
         recommended_queue = defaults.get("recommended_queue")
         if not recommended_queue:
             raise RuntimeError(f"No queue recommendation is available for {self.name} on {spec.target}")
         recommended_ppn = int(defaults.get("recommended_ppn") or defaults["default_ppn"])
         recommended_walltime = defaults.get("recommended_walltime")
+        selected_queue = spec.queue or recommended_queue
+        selected_ppn = spec.ppn or recommended_ppn
+        selected_walltime = spec.walltime or recommended_walltime
         scheduler = infer_scheduler(target.submit_command, target.scheduler)
 
         run_id = _build_run_id()
@@ -674,9 +746,9 @@ class CP2KWorkflowAdapter:
             recommended_queue=recommended_queue,
             recommended_ppn=recommended_ppn,
             recommended_walltime=recommended_walltime,
-            queue=recommended_queue,
-            ppn=recommended_ppn,
-            walltime=recommended_walltime,
+            queue=selected_queue,
+            ppn=selected_ppn,
+            walltime=selected_walltime,
             manifest=manifest,
             live_monitor=_initial_live_monitor(
                 scheduler_state="not_submitted",
@@ -712,6 +784,128 @@ class CP2KWorkflowAdapter:
             status=run.status,
             message="Submission approval requested",
             payload={"action": "submit"},
+        )
+        return run
+
+    def import_run(
+        self,
+        broker: AutoSimLabBroker,
+        repo: RunRepository,
+        spec: ImportedRunSpec,
+    ) -> RunRecord:
+        target = broker.config.target(spec.target)
+        if target.kind != "hpc":
+            raise RuntimeError(f"Target {spec.target} is not an HPC target")
+        if self.name not in supported_templates(spec.target):
+            raise RuntimeError(f"Software {self.name!r} is not supported for target {spec.target}")
+
+        existing = repo.get_run_by_target_job_id(spec.target, spec.job_id)
+        if existing is not None:
+            raise DuplicateRunError(existing)
+
+        ensured = broker.ensure(spec.target)
+        if not ensured.ok:
+            raise RuntimeError(ensured.message or f"Could not prepare {spec.target}")
+        snapshot = _scheduler_snapshot_for_run(broker, spec.target, account=spec.account)
+        defaults = {item["software"]: item for item in template_defaults(target, snapshot)}[self.name]
+        recommended_queue = defaults.get("recommended_queue")
+        recommended_ppn = int(defaults.get("recommended_ppn") or defaults["default_ppn"])
+        recommended_walltime = defaults.get("recommended_walltime")
+        scheduler = infer_scheduler(target.submit_command, target.scheduler)
+
+        run_id = _build_run_id()
+        run_root = _imported_runs_root() / run_id
+        inputs_dir = run_root / "inputs"
+        submit_dir = run_root / "submit"
+        raw_results_dir = run_root / "raw_results"
+        parsed_dir = run_root / "parsed"
+        figures_dir = run_root / "figures"
+        report_dir = run_root / "report"
+        for path in (inputs_dir, submit_dir, raw_results_dir, parsed_dir, figures_dir, report_dir):
+            path.mkdir(parents=True, exist_ok=True)
+
+        fetch_command = broker.build_fetch_command(
+            spec.target,
+            remote_path=f"{spec.remote_dir.rstrip('/')}/",
+            local_path=f"{inputs_dir}/",
+            account=spec.account,
+            includes=self._import_fetch_patterns(target),
+        )
+        result = broker.runner.run(fetch_command, timeout=60)
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+            raise RuntimeError(f"Could not import remote inputs from {spec.remote_dir}: {detail}")
+
+        imported_input = self._resolve_input_file(inputs_dir, spec.input_file)
+        parsed_submit = _parse_imported_submit_settings(target, inputs_dir)
+        job_name = spec.job_name or parsed_submit.get("job_name") or Path(spec.remote_dir.rstrip("/")).name
+        queue = spec.queue or parsed_submit.get("queue") or recommended_queue
+        ppn = spec.ppn or parsed_submit.get("ppn") or recommended_ppn
+        walltime = spec.walltime or parsed_submit.get("walltime") or recommended_walltime
+        input_text = (inputs_dir / imported_input).read_text(encoding="utf-8", errors="replace")
+        aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
+        monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
+        manifest = {
+            "input_source": f"remote:{spec.remote_dir}",
+            "inputs": sorted(_relative_files(inputs_dir)),
+            "imported_remote_dir": spec.remote_dir,
+            "imported_job_id": spec.job_id,
+        }
+        created_at = _utcnow()
+        run = RunRecord(
+            run_id=run_id,
+            software=self.name,
+            target=spec.target,
+            scheduler=scheduler,
+            task_profile=spec.task_profile or self.name,
+            analysis_recipe="default",
+            report_mode="markdown",
+            status="queued",
+            job_name=_normalize_job_name(job_name),
+            account=spec.account,
+            input_dir=str(inputs_dir),
+            run_dir=str(run_root),
+            inputs_dir=str(inputs_dir),
+            submit_dir=str(submit_dir),
+            raw_results_dir=str(raw_results_dir),
+            parsed_dir=str(parsed_dir),
+            figures_dir=str(figures_dir),
+            report_dir=str(report_dir),
+            input_file=imported_input,
+            recommended_queue=recommended_queue,
+            recommended_ppn=recommended_ppn,
+            recommended_walltime=recommended_walltime,
+            queue=queue,
+            ppn=ppn,
+            walltime=walltime,
+            job_id=spec.job_id,
+            remote_dir=spec.remote_dir,
+            submit_command=None,
+            manifest=manifest,
+            live_monitor=_initial_live_monitor(
+                scheduler_state="queued",
+                is_aimd=aimd_metadata["is_aimd"],
+                target_steps=aimd_metadata["target_steps"],
+                health_state="queued",
+                health_message="Imported remote run; waiting for scheduler refresh.",
+                monitor_profile=monitor_profile,
+                ensemble=str(aimd_metadata.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(aimd_metadata.get("temperature_target_k")),
+                timestep_fs=_safe_float(aimd_metadata.get("timestep_fs")),
+            ),
+            created_at=created_at,
+            updated_at=created_at,
+        )
+        repo.insert_run(run)
+        repo.add_event(
+            run.run_id,
+            event_type="run.imported",
+            status=run.status,
+            message="Imported existing remote scheduler job",
+            payload={
+                "job_id": run.job_id,
+                "remote_dir": run.remote_dir,
+            },
         )
         return run
 
@@ -931,7 +1125,12 @@ class CP2KWorkflowAdapter:
         submit_dir = Path(run.submit_dir)
         _reset_directory(submit_dir)
         _copy_tree_contents(Path(run.inputs_dir), submit_dir)
-        validate_generated_inputs(run.target, software=self.name, local_dir=submit_dir, input_file=run.input_file)
+        normalized_input = validate_generated_inputs(
+            run.target,
+            software=self.name,
+            local_dir=submit_dir,
+            input_file=run.input_file,
+        )
         return render_generated_script(
             run.target,
             software=self.name,
@@ -939,7 +1138,8 @@ class CP2KWorkflowAdapter:
             queue=run.queue or "",
             ppn=int(run.ppn or 0),
             walltime=run.walltime,
-            input_file=run.input_file,
+            input_file=normalized_input,
+            local_dir=submit_dir,
         )
 
     def _monitor_fetch_patterns(self, remote_files: dict[str, dict[str, Any]]) -> list[str]:
@@ -966,6 +1166,23 @@ class CP2KWorkflowAdapter:
             )
         return matches[0]
 
+    def _import_fetch_patterns(self, target: Any) -> list[str]:
+        scheduler = infer_scheduler(target.submit_command, target.scheduler)
+        script_name = "job.pbs" if scheduler == "pbs" else "job.slurm"
+        return [
+            script_name,
+            "*.inp",
+            "*.xyz",
+            "*.cif",
+            "*.cell",
+            "*.pdb",
+            "*.psf",
+            "*.top",
+            "*.itp",
+            "*.inc",
+            "*.dat",
+        ]
+
 
 class AutomationService:
     def __init__(
@@ -982,6 +1199,30 @@ class AutomationService:
         workflow = self._workflow_for(spec.software)
         return workflow.create_run(self.broker, self.repo, spec)
 
+    def supports_workflow(self, software: str) -> bool:
+        try:
+            self._workflow_for(software)
+        except RuntimeError:
+            return False
+        return True
+
+    def supports_import(self, software: str) -> bool:
+        try:
+            workflow = self._workflow_for(software)
+        except RuntimeError:
+            return False
+        return hasattr(workflow, "import_run")
+
+    def import_remote_run(self, spec: ImportedRunSpec) -> RunRecord:
+        workflow = self._workflow_for(spec.software)
+        if not hasattr(workflow, "import_run"):
+            raise RuntimeError(f"Automation import is not implemented for {spec.software!r}")
+        run = workflow.import_run(self.broker, self.repo, spec)
+        refreshed = self.poll_runs(run.run_id)
+        if refreshed:
+            run = refreshed[0]
+        return run
+
     def list_runs(
         self,
         *,
@@ -991,11 +1232,14 @@ class AutomationService:
         runs = self.repo.list_runs(statuses=statuses, software=software)
         return [self._serialize_run(run) for run in runs]
 
+    def serialize_run(self, run: RunRecord) -> dict[str, Any]:
+        return self._serialize_run(run)
+
     def get_run_detail(self, run_id: str) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
         live_curves = _load_cp2k_live_curves(run)
         return {
-            "run": self._serialize_run(run),
+            "run": self.serialize_run(run),
             "approvals": [asdict(item) for item in self.repo.list_approvals(run_id)],
             "live_monitor": run.live_monitor,
             "step_metrics": [asdict(item) for item in self.repo.list_step_metrics(run_id, limit=20, descending=True)],
@@ -1038,6 +1282,25 @@ class AutomationService:
             payload={"note": note or ""},
         )
         return run
+
+    def delete_run(self, run_id: str) -> dict[str, Any]:
+        deleted = self._delete_runs([run_id])
+        return {"deleted_run_ids": [run.run_id for run in deleted]}
+
+    def delete_task_group(self, group_id: str) -> dict[str, Any]:
+        members = [run for run in self.repo.list_runs() if _task_group_metadata(run)["task_group_id"] == group_id]
+        if not members:
+            raise RuntimeError(f"Unknown task group: {group_id}")
+        deleted = self._delete_runs([run.run_id for run in members])
+        return {
+            "deleted_run_ids": [run.run_id for run in deleted],
+            "deleted_group_id": group_id,
+        }
+
+    def refresh_runs(self, run_id: str | None = None) -> dict[str, list[str]]:
+        polled = [run.run_id for run in self.poll_runs(run_id)]
+        monitored = [run.run_id for run in self.monitor_live_runs(run_id)]
+        return {"polled": polled, "monitored": monitored}
 
     def request_retry(self, run_id: str, *, note: str | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
@@ -1285,8 +1548,21 @@ class AutomationService:
             return CP2KWorkflowAdapter()
         raise RuntimeError(f"Automation workflow is not implemented for {software!r}")
 
+    def _delete_runs(self, run_ids: list[str]) -> list[RunRecord]:
+        deleted = self.repo.delete_runs(run_ids)
+        cleanup_errors: list[str] = []
+        for run in deleted:
+            try:
+                _delete_local_run_workspace(run)
+            except OSError as exc:
+                cleanup_errors.append(f"{run.run_id}: {exc}")
+        if cleanup_errors:
+            raise RuntimeError("Deleted run records, but failed to remove local workspaces: " + "; ".join(cleanup_errors))
+        return deleted
+
     def _serialize_run(self, run: RunRecord) -> dict[str, Any]:
         payload = asdict(run)
+        payload.update(_task_group_metadata(run))
         return payload
 
 
@@ -1309,30 +1585,26 @@ def build_remote_job_status_command(scheduler: str, job_id: str) -> str:
         )
         return "/bin/bash -lc " + shlex.quote(script)
     if scheduler == "slurm":
-        return (
-            "/bin/bash -lc "
-            + json.dumps(
-                "\n".join(
-                    [
-                        "set +e",
-                        f"job_id={job_id!r}",
-                        "if payload=$(squeue -h -j \"$job_id\" -o '%T|%i' 2>/dev/null); then",
-                        "  if [ -n \"$payload\" ]; then",
-                        f"    printf '%s\\n%s\\n' {REMOTE_STATUS_MARKER + 'SLURM_QUEUE'!r} \"$payload\"",
-                        "    exit 0",
-                        "  fi",
-                        "fi",
-                        "if payload=$(sacct -n -P -j \"$job_id\" -o State,JobIDRaw 2>/dev/null | head -n 20); then",
-                        "  if [ -n \"$payload\" ]; then",
-                        f"    printf '%s\\n%s\\n' {REMOTE_STATUS_MARKER + 'SLURM_ACCT'!r} \"$payload\"",
-                        "    exit 0",
-                        "  fi",
-                        "fi",
-                        f"printf '%s\\n' {REMOTE_STATUS_MARKER + 'MISSING'!r}",
-                    ]
-                )
-            )
+        script = "\n".join(
+            [
+                "set +e",
+                f"job_id={job_id!r}",
+                "if payload=$(squeue -h -j \"$job_id\" -o '%T|%i' 2>/dev/null); then",
+                "  if [ -n \"$payload\" ]; then",
+                f"    printf '%s\\n%s\\n' {REMOTE_STATUS_MARKER + 'SLURM_QUEUE'!r} \"$payload\"",
+                "    exit 0",
+                "  fi",
+                "fi",
+                "if payload=$(sacct -n -P -j \"$job_id\" -o State,JobIDRaw 2>/dev/null | head -n 20); then",
+                "  if [ -n \"$payload\" ]; then",
+                f"    printf '%s\\n%s\\n' {REMOTE_STATUS_MARKER + 'SLURM_ACCT'!r} \"$payload\"",
+                "    exit 0",
+                "  fi",
+                "fi",
+                f"printf '%s\\n' {REMOTE_STATUS_MARKER + 'MISSING'!r}",
+            ]
         )
+        return "/bin/bash -lc " + shlex.quote(script)
     raise RuntimeError(f"Unsupported scheduler: {scheduler}")
 
 
@@ -1512,10 +1784,109 @@ def _build_run_id() -> str:
     return f"{stamp}-{uuid.uuid4().hex[:8]}"
 
 
+def _scheduler_snapshot_for_run(broker: AutoSimLabBroker, target_name: str, *, account: str) -> Any:
+    try:
+        return broker.scheduler_snapshot(target_name, account=account)
+    except TypeError:
+        return broker.scheduler_snapshot(target_name)
+
+
+def _imported_runs_root() -> Path:
+    root = DEFAULT_RUNS_DB_PATH.parent / "imported_runs"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _parse_imported_submit_settings(target: Any, inputs_dir: Path) -> dict[str, Any]:
+    scheduler = infer_scheduler(target.submit_command, target.scheduler)
+    script = inputs_dir / ("job.pbs" if scheduler == "pbs" else "job.slurm")
+    if not script.exists():
+        return {}
+    text = script.read_text(encoding="utf-8", errors="replace")
+    if scheduler == "pbs":
+        return {
+            "job_name": _find_first_match(text, r"^#PBS -N\s+(.+)$"),
+            "queue": _find_first_match(text, r"^#PBS -q\s+(.+)$"),
+            "walltime": _find_first_match(text, r"^#PBS -l walltime=(.+)$"),
+            "ppn": _safe_int(_find_first_match(text, r"^#PBS -l nodes=\d+:ppn=(\d+)$")),
+        }
+    return {
+        "job_name": _find_first_match(text, r"^#SBATCH --job-name=(.+)$"),
+        "queue": _find_first_match(text, r"^#SBATCH --partition=(.+)$"),
+        "walltime": _find_first_match(text, r"^#SBATCH --time=(.+)$"),
+        "ppn": _safe_int(_find_first_match(text, r"^#SBATCH --ntasks-per-node=(\d+)$")),
+    }
+
+
+def _find_first_match(text: str, pattern: str) -> str | None:
+    match = re.search(pattern, text, flags=re.MULTILINE)
+    if not match:
+        return None
+    value = match.group(1).strip()
+    return value or None
+
+
 def _normalize_job_name(value: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", value.strip())
     cleaned = cleaned.strip(".-")
     return cleaned or "job"
+
+
+def _task_group_metadata(run: RunRecord) -> dict[str, Any]:
+    source = _task_group_source(run)
+    job_name = _normalize_job_name(run.job_name or "")
+    return {
+        "task_group_id": f"{run.target}::{run.software}::{job_name}::{source}",
+        "task_group_label": _task_group_label(run, source),
+        "task_group_source": source,
+        "is_imported": bool((run.manifest or {}).get("imported_remote_dir")),
+    }
+
+
+def _task_group_source(run: RunRecord) -> str:
+    manifest = run.manifest if isinstance(run.manifest, dict) else {}
+    candidates = [
+        manifest.get("imported_remote_dir"),
+        manifest.get("input_source"),
+        run.remote_dir,
+        run.input_dir,
+    ]
+    for candidate in candidates:
+        normalized = _normalize_task_group_source(candidate)
+        if normalized:
+            return normalized
+    return "-"
+
+
+def _task_group_label(run: RunRecord, source: str) -> str:
+    if run.job_name:
+        return run.job_name
+    source_label = source.removeprefix("remote:").rstrip("/")
+    parts = [part for part in source_label.split("/") if part and part != "~"]
+    return parts[-1] if parts else run.run_id
+
+
+def _normalize_task_group_source(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith("remote:"):
+        return "remote:" + _trim_path_separators(text[len("remote:") :].strip())
+    return _trim_path_separators(text)
+
+
+def _trim_path_separators(value: str) -> str:
+    normalized = value.replace("\\", "/")
+    if normalized in {"/", "~"}:
+        return normalized
+    trimmed = normalized.rstrip("/")
+    return trimmed or normalized
+
+
+def _delete_local_run_workspace(run: RunRecord) -> None:
+    run_dir = Path(run.run_dir)
+    if run_dir.exists():
+        shutil.rmtree(run_dir)
 
 
 def _initial_live_monitor(
