@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+import re
 
 from .models import Target
 from .scheduler import SchedulerSnapshot, task_profile_recommendation
@@ -336,6 +337,7 @@ def render_generated_script(
     if spec is None:
         raise RuntimeError(f"Template {software!r} is not supported for {target_name}")
     family = spec.software_family or software
+    normalized_walltime = normalize_walltime_for_scheduler(spec.scheduler, walltime)
 
     if family == "cp2k":
         if not input_file:
@@ -346,7 +348,7 @@ def render_generated_script(
             job_name=job_name,
             queue=queue,
             ppn=ppn,
-            walltime=walltime,
+            walltime=normalized_walltime,
             input_file=input_file,
         )
 
@@ -359,7 +361,7 @@ def render_generated_script(
             job_name=job_name,
             queue=queue,
             ppn=ppn,
-            walltime=walltime,
+            walltime=normalized_walltime,
             local_dir=local_dir,
         )
 
@@ -427,8 +429,74 @@ def _recommended_walltime(snapshot: SchedulerSnapshot | None, queue_name: str | 
     if snapshot and queue_name:
         for queue in snapshot.queues:
             if queue.name == queue_name and queue.time_limit:
-                return queue.time_limit
-    return spec.default_walltime
+                return normalize_walltime_for_scheduler(spec.scheduler, queue.time_limit)
+    return normalize_walltime_for_scheduler(spec.scheduler, spec.default_walltime)
+
+
+def normalize_walltime_for_scheduler(scheduler: str, walltime: str | None) -> str | None:
+    text = str(walltime or "").strip()
+    if not text:
+        return None
+    if text.upper() in {"UNLIMITED", "INFINITE", "INFINITY", "NONE", "N/A", "-"}:
+        return None
+    total_seconds = _parse_walltime_to_seconds(text)
+    if total_seconds is None:
+        raise RuntimeError(
+            f"Invalid walltime {text!r}. Use HH:MM[:SS], D-HH:MM[:SS], or forms like 2d 6h 30m."
+        )
+    scheduler_name = scheduler.lower()
+    if scheduler_name == "pbs":
+        return _format_pbs_walltime(total_seconds)
+    if scheduler_name == "slurm":
+        return _format_slurm_walltime(total_seconds)
+    raise RuntimeError(f"Unsupported scheduler for walltime normalization: {scheduler}")
+
+
+def _parse_walltime_to_seconds(text: str) -> int | None:
+    slurm_match = re.fullmatch(r"(?P<days>\d+)-(?P<hours>\d{1,2}):(?P<minutes>\d{1,2})(?::(?P<seconds>\d{1,2}))?", text)
+    if slurm_match:
+        days = int(slurm_match.group("days"))
+        hours = int(slurm_match.group("hours"))
+        minutes = int(slurm_match.group("minutes"))
+        seconds = int(slurm_match.group("seconds") or "0")
+        if hours >= 24 or minutes >= 60 or seconds >= 60:
+            return None
+        return (((days * 24) + hours) * 60 + minutes) * 60 + seconds
+
+    colon_parts = text.split(":")
+    if len(colon_parts) in {2, 3} and all(part.isdigit() for part in colon_parts):
+        hours = int(colon_parts[0])
+        minutes = int(colon_parts[1])
+        seconds = int(colon_parts[2]) if len(colon_parts) == 3 else 0
+        if minutes >= 60 or seconds >= 60:
+            return None
+        return (hours * 60 + minutes) * 60 + seconds
+
+    compact = text.replace(" ", "")
+    token_matches = list(re.finditer(r"(\d+)([dhmsDHMS])", compact))
+    if token_matches and "".join(match.group(0) for match in token_matches) == compact:
+        total_seconds = 0
+        multipliers = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+        for match in token_matches:
+            total_seconds += int(match.group(1)) * multipliers[match.group(2).lower()]
+        return total_seconds
+    return None
+
+
+def _format_pbs_walltime(total_seconds: int) -> str:
+    hours, remainder = divmod(max(total_seconds, 0), 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def _format_slurm_walltime(total_seconds: int) -> str:
+    total_seconds = max(total_seconds, 0)
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if days > 0:
+        return f"{days}-{hours:02d}:{minutes:02d}:{seconds:02d}"
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
 
 
 def _preview_input_file(target_name: str, *, software: str) -> str | None:

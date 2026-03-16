@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .job_templates import (
+    normalize_walltime_for_scheduler,
     render_generated_script,
     supported_templates,
     template_defaults,
@@ -728,8 +729,8 @@ class CP2KWorkflowAdapter:
         recommended_walltime = defaults.get("recommended_walltime")
         selected_queue = spec.queue or recommended_queue
         selected_ppn = spec.ppn or recommended_ppn
-        selected_walltime = spec.walltime or recommended_walltime
         scheduler = infer_scheduler(target.submit_command, target.scheduler)
+        selected_walltime = normalize_walltime_for_scheduler(scheduler, spec.walltime or recommended_walltime)
 
         run_id = _build_run_id()
         workspace_root = input_dir.parent / "runs"
@@ -883,7 +884,10 @@ class CP2KWorkflowAdapter:
         job_name = spec.job_name or parsed_submit.get("job_name") or Path(spec.remote_dir.rstrip("/")).name
         queue = spec.queue or parsed_submit.get("queue") or recommended_queue
         ppn = spec.ppn or parsed_submit.get("ppn") or recommended_ppn
-        walltime = spec.walltime or parsed_submit.get("walltime") or recommended_walltime
+        walltime = normalize_walltime_for_scheduler(
+            scheduler,
+            spec.walltime or parsed_submit.get("walltime") or recommended_walltime,
+        )
         input_text = (inputs_dir / imported_input).read_text(encoding="utf-8", errors="replace")
         aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
         monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None

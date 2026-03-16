@@ -1030,6 +1030,75 @@ def test_dashboard_service_submit_task_auto_generates_when_script_missing(tmp_pa
     assert payload["ppn"] == 64
 
 
+def test_dashboard_service_submit_task_auto_normalizes_pbs_walltime(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
+    uploads = [
+        {"filename": "case/SiC.inp", "file": _bytes_file(b"&GLOBAL\n")},
+    ]
+
+    payload = service.submit_task(
+        "zstu_grjin",
+        uploads,
+        mode="auto",
+        software="cp2k",
+        queue="sugon",
+        job_name="sic-cp2k",
+        task_profile="cp2k",
+        ppn="64",
+        walltime="5-00:00:00",
+        input_file="SiC.inp",
+    )
+
+    assert payload["walltime"] == "120:00:00"
+
+
 def test_dashboard_service_submit_task_auto_inferrs_template_when_script_missing(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
@@ -1323,6 +1392,8 @@ def test_dashboard_service_reuses_project_id_across_targets(tmp_path: Path) -> N
 def test_dashboard_service_submit_task_batches_subdirectories_into_one_project(tmp_path: Path) -> None:
     service, _ = _automation_dashboard_service(tmp_path)
     uploads = [
+        {"filename": "nengliang/README.md", "file": _bytes_file(b"batch root note\n")},
+        {"filename": "nengliang/.DS_Store", "file": _bytes_file(b"ignored\n")},
         {"filename": "nengliang/sic-nvt-300k/SiC.inp", "file": _bytes_file(b"&GLOBAL\n&MOTION\n&MD\nSTEPS 10\n&END MD\n&END MOTION\n")},
         {"filename": "nengliang/sic-nvt-500k/SiC.inp", "file": _bytes_file(b"&GLOBAL\n&MOTION\n&MD\nSTEPS 10\n&END MD\n&END MOTION\n")},
         {"filename": "nengliang/bad-case/README.txt", "file": _bytes_file(b"missing cp2k inputs\n")},

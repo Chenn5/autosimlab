@@ -29,6 +29,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
 from .job_templates import (
+    normalize_walltime_for_scheduler,
     recommend_software_template,
     render_generated_script,
     supported_templates,
@@ -713,7 +714,11 @@ class DashboardService:
             raise DashboardRequestError("PPN must be an integer", status=HTTPStatus.BAD_REQUEST) from exc
         if selected_ppn <= 0:
             raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
-        selected_walltime = walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime")
+        raw_walltime = walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime")
+        try:
+            selected_walltime = normalize_walltime_for_scheduler(template_info["scheduler"], raw_walltime)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
         normalized_input_file = input_file.strip() if input_file and input_file.strip() else None
         try:
@@ -1526,10 +1531,8 @@ def _materialize_uploaded_batches(
         if _should_exclude_upload(relative_path):
             continue
         if len(relative_path.parts) < 2:
-            raise DashboardRequestError(
-                "Batch subdirectory upload requires a parent folder that contains multiple top-level subdirectories.",
-                status=HTTPStatus.BAD_REQUEST,
-            )
+            # Root-level files are ignored in subdirectory batch mode; only child folders become attempts.
+            continue
         group_name = relative_path.parts[0]
         grouped.setdefault(group_name, []).append(
             {

@@ -1057,6 +1057,14 @@ DASHBOARD_HTML = """<!doctype html>
     const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
     const encodeDataValue = (v) => encodeURIComponent(String(v ?? ""));
     const decodeDataValue = (v) => decodeURIComponent(String(v || ""));
+    const excludedUploadDirNames = new Set(["__pycache__", ".pytest_cache"]);
+    const excludedUploadFilePatterns = [
+      /^slurm-.*$/i,
+      /^core.*$/i,
+      /^\\.DS_Store$/i,
+      /^.*\\.out$/i,
+      /^.*\\.err$/i,
+    ];
     const findQueue = (resources, queueName) => (resources?.queues || []).find(q => q.name === queueName) || null;
     const findTaskProfile = (sub, profileName) => (sub?.task_profiles || []).find(p => p.name === profileName) || null;
     const currentTaskProfile = (payload) => {
@@ -1174,17 +1182,19 @@ DASHBOARD_HTML = """<!doctype html>
     }
     function detectBatchSubdirectoryUpload(files) {
       const topDirectories = new Set();
-      let hasRootFiles = false;
       for (const name of uploadedRelativeNames(files)) {
         const parts = String(name).split('/').filter(Boolean);
+        if (!parts.length) continue;
+        if (parts.slice(0, -1).some(part => excludedUploadDirNames.has(part))) continue;
+        const leaf = parts[parts.length - 1] || "";
+        if (excludedUploadFilePatterns.some(pattern => pattern.test(leaf))) continue;
         if (parts.length <= 1) {
-          hasRootFiles = true;
           continue;
         }
         topDirectories.add(parts[0]);
       }
       return {
-        enabled: !hasRootFiles && topDirectories.size > 1,
+        enabled: topDirectories.size > 1,
         subdirectories: Array.from(topDirectories).sort((left, right) => left.localeCompare(right)),
       };
     }

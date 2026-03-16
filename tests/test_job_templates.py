@@ -10,6 +10,7 @@ from autosimlab import job_templates as job_templates_module
 from autosimlab.job_templates import (
     TEMPLATE_SPECS,
     TemplateSpec,
+    normalize_walltime_for_scheduler,
     normalize_generated_input_file,
     recommend_software_template,
     render_generated_script,
@@ -128,6 +129,36 @@ def test_render_generated_cp2k_script_uses_selected_input() -> None:
     assert "#PBS -q gpu" in content
     assert 'INPUT_FILE="SiC.inp"' in content
     assert 'OUTPUT_FILE="SiC.out"' in content
+
+
+def test_normalize_walltime_for_pbs_accepts_slurm_day_style() -> None:
+    assert normalize_walltime_for_scheduler("pbs", "5-00:00:00") == "120:00:00"
+
+
+def test_normalize_walltime_for_pbs_accepts_compact_duration_units() -> None:
+    assert normalize_walltime_for_scheduler("pbs", "2d 6h 30m") == "54:30:00"
+
+
+def test_render_generated_cp2k_script_normalizes_pbs_walltime() -> None:
+    _, content = render_generated_script(
+        "zstu_grjin",
+        software="cp2k",
+        job_name="aimd-sic",
+        queue="gpu",
+        ppn=64,
+        walltime="5-00:00:00",
+        input_file="SiC.inp",
+    )
+    assert "#PBS -l walltime=120:00:00" in content
+
+
+def test_normalize_walltime_rejects_invalid_minutes() -> None:
+    try:
+        normalize_walltime_for_scheduler("pbs", "12:99:00")
+    except RuntimeError as exc:
+        assert "Invalid walltime" in str(exc)
+    else:  # pragma: no cover - safety net
+        raise AssertionError("expected invalid walltime to raise RuntimeError")
 
 
 def test_normalize_generated_input_file_accepts_prefixed_folder_value(tmp_path: Path) -> None:
