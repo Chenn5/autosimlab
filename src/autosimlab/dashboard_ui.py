@@ -650,17 +650,47 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
-        <!-- Nodes -->
+        <!-- Resource Inspector -->
         <section class="glass-panel panel">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
-              <div class="panel-kicker">Node Resources</div>
-              <h2>Hardware Availability</h2>
+              <div class="panel-kicker">Resource Inspector</div>
+              <h2>Nodes & Queues</h2>
             </div>
             <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
           <div class="panel-body">
-            <div class="bucket-grid" id="bucketGrid"></div>
+            <div class="data-card" style="margin-bottom: 16px;">
+              <div class="form-grid-inner" style="margin-bottom: 8px;">
+                <div class="form-group">
+                  <span class="form-label">Node Layout</span>
+                  <div class="muted">按当前快照归并 CPU、GPU 和 mixed 节点，便于快速判断资源分布。</div>
+                </div>
+              </div>
+              <div class="bucket-grid" id="bucketGrid"></div>
+            </div>
+            <div class="data-card">
+              <div class="form-grid-inner" style="margin-bottom: 8px;">
+                <div class="form-group">
+                  <span class="form-label">Queue Details</span>
+                  <div class="muted">同一面板里查看队列类型、负载和成员节点，少一次来回切换。</div>
+                </div>
+              </div>
+              <div class="table-container">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>队列</th>
+                      <th>类型</th>
+                      <th>作业</th>
+                      <th>节点</th>
+                      <th>成员节点</th>
+                    </tr>
+                  </thead>
+                  <tbody id="queueTable"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -678,32 +708,6 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
-        <!-- Queue Details -->
-        <section class="glass-panel panel collapsed">
-          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
-            <div class="panel-title-area">
-              <div class="panel-kicker">Inspector</div>
-              <h2>Queue Details</h2>
-            </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
-          </div>
-          <div class="panel-body">
-            <div class="table-container">
-              <table>
-                <thead>
-                  <tr>
-                    <th>队列</th>
-                    <th>类型</th>
-                    <th>作业</th>
-                    <th>节点</th>
-                    <th>成员节点</th>
-                  </tr>
-                </thead>
-                <tbody id="queueTable"></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
       </main>
     </section>
   </div>
