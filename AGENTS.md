@@ -19,6 +19,8 @@
   - `./AutoSimLab Local Testing.command`
 - Remote dashboard launcher:
   - `./AutoSimLab Remote Access.command`
+- Stop launcher:
+  - `./Stop AutoSimLab.command`
 
 Useful commands:
 
@@ -29,6 +31,7 @@ Useful commands:
 - `python3 scripts/autosimlab dashboard-session --open`
 - `python3 scripts/autosimlab run list`
 - `python3 scripts/autosimlab worker --once`
+- `./Stop AutoSimLab.command`
 
 ## Repo Map
 

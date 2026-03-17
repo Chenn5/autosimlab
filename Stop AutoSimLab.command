@@ -1,0 +1,130 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+VENV_PYTHON="$ROOT/.venv/bin/python"
+NET_CLI_SCRIPT="$ROOT/scripts/autosimlab-net"
+WORKER_LABEL="com.chenn.autosimlab.worker"
+LAUNCHD_DOMAIN="gui/$(id -u)"
+WORKER_PLIST="$HOME/Library/LaunchAgents/$WORKER_LABEL.plist"
+STOPPED_ANY=0
+
+say() {
+  printf '%s\n' "$*"
+}
+
+collect_pids_for_needle() {
+  local needle="$1"
+  ps -axo pid=,command= | awk -v needle="$needle" '$2 != "awk" && index($0, needle) { print $1 }'
+}
+
+collect_pids_for_autosimlab_subcommand() {
+  local subcommand="$1"
+  ps -axo pid=,command= | awk -v script="$ROOT/scripts/autosimlab" -v subcommand="$subcommand" '
+    $2 == "awk" { next }
+    {
+      needle = script " " subcommand
+      pos = index($0, needle)
+      if (!pos) {
+        next
+      }
+      next_char = substr($0, pos + length(needle), 1)
+      if (next_char == "" || next_char == " ") {
+        print $1
+      }
+    }
+  '
+}
+
+stop_matching_processes() {
+  local label="$1"
+  local collector="$2"
+  local needle="$3"
+  local pids=()
+  local pid=""
+  local remaining=()
+
+  while IFS= read -r pid; do
+    [[ -n "$pid" ]] || continue
+    pids+=("$pid")
+  done < <("$collector" "$needle")
+
+  if (( ${#pids[@]} == 0 )); then
+    return 0
+  fi
+
+  STOPPED_ANY=1
+  say "Stopping $label: ${pids[*]}"
+  kill "${pids[@]}" >/dev/null 2>&1 || true
+  sleep 1
+
+  for pid in "${pids[@]}"; do
+    if kill -0 "$pid" >/dev/null 2>&1; then
+      remaining+=("$pid")
+    fi
+  done
+
+  if (( ${#remaining[@]} > 0 )); then
+    say "Force stopping $label: ${remaining[*]}"
+    kill -9 "${remaining[@]}" >/dev/null 2>&1 || true
+  fi
+}
+
+stop_launchd_worker() {
+  if ! command -v launchctl >/dev/null 2>&1; then
+    return 0
+  fi
+
+  if ! launchctl print "$LAUNCHD_DOMAIN/$WORKER_LABEL" >/dev/null 2>&1; then
+    return 0
+  fi
+
+  STOPPED_ANY=1
+  say "Stopping launchd worker: $WORKER_LABEL"
+  if [[ -f "$WORKER_PLIST" ]]; then
+    launchctl bootout "$LAUNCHD_DOMAIN" "$WORKER_PLIST" >/dev/null 2>&1 || true
+  else
+    launchctl bootout "$LAUNCHD_DOMAIN/$WORKER_LABEL" >/dev/null 2>&1 || true
+  fi
+}
+
+stop_pending_network_cleanup() {
+  stop_matching_processes "pending network cleanup" collect_pids_for_needle "$ROOT/scripts/autosimlab-net down"
+}
+
+shutdown_network() {
+  local python_bin=""
+
+  if [[ -x "$VENV_PYTHON" ]]; then
+    python_bin="$VENV_PYTHON"
+  elif command -v python3 >/dev/null 2>&1; then
+    python_bin="$(command -v python3)"
+  else
+    return 0
+  fi
+
+  if [[ ! -f "$NET_CLI_SCRIPT" ]]; then
+    return 0
+  fi
+
+  say "Closing AutoSimLab VPN/network session"
+  "$python_bin" "$NET_CLI_SCRIPT" down >/dev/null 2>&1 || true
+}
+
+say "Stopping AutoSimLab processes for checkout: $ROOT"
+
+stop_launchd_worker
+stop_matching_processes "worker" collect_pids_for_autosimlab_subcommand "worker"
+stop_matching_processes "dashboard-session" collect_pids_for_autosimlab_subcommand "dashboard-session"
+stop_matching_processes "dashboard" collect_pids_for_autosimlab_subcommand "dashboard"
+stop_matching_processes "local launcher" collect_pids_for_needle "$ROOT/AutoSimLab Local Testing.command"
+stop_matching_processes "remote launcher" collect_pids_for_needle "$ROOT/AutoSimLab Remote Access.command"
+sleep 1
+stop_pending_network_cleanup
+shutdown_network
+
+if (( STOPPED_ANY == 0 )); then
+  say "No AutoSimLab processes found for this checkout."
+else
+  say "AutoSimLab stop complete."
+fi
