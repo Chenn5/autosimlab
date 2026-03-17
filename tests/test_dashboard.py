@@ -480,6 +480,28 @@ def test_session_controller_stops_when_no_client_connects() -> None:
     assert controller.should_stop(now=30.1) is True
 
 
+def test_session_controller_keep_running_mode_consumes_idle_timeout_once_per_session() -> None:
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=2.0,
+        heartbeat_timeout_seconds=20.0,
+        disconnect_grace_seconds=5.0,
+        startup_timeout_seconds=30.0,
+        stop_server_on_timeout=False,
+        started_at=0.0,
+    )
+
+    assert controller.should_stop(now=30.1) is False
+    assert controller.consume_timeout(now=30.1) is False
+
+    controller.record_heartbeat(now=40.0)
+    assert controller.consume_timeout(now=59.9) is False
+    assert controller.consume_timeout(now=60.1) is True
+    assert controller.consume_timeout(now=60.2) is False
+
+    controller.record_heartbeat(now=90.0)
+    assert controller.consume_timeout(now=110.1) is True
+
+
 def test_dashboard_session_endpoints_update_controller() -> None:
     service = DashboardService(FakeBroker(_config()))
     controller = DashboardSessionController(
@@ -519,7 +541,7 @@ def test_watch_dashboard_session_runs_stop_hook_before_shutdown(monkeypatch) -> 
             events.append("shutdown")
 
     monkeypatch.setattr(dashboard_module.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(controller, "should_stop", lambda now=None: True)
+    monkeypatch.setattr(controller, "consume_timeout", lambda now=None: True)
 
     dashboard_module._watch_dashboard_session(
         DummyServer(),
@@ -528,6 +550,44 @@ def test_watch_dashboard_session_runs_stop_hook_before_shutdown(monkeypatch) -> 
     )
 
     assert events == ["hook", "shutdown"]
+
+
+def test_watch_dashboard_session_keeps_server_running_in_idle_cleanup_mode(monkeypatch) -> None:
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=0.1,
+        stop_server_on_timeout=False,
+    )
+    events: list[str] = []
+
+    class DummyServer:
+        def shutdown(self) -> None:
+            events.append("shutdown")
+
+    class LoopStop(RuntimeError):
+        pass
+
+    calls = 0
+
+    def fake_consume_timeout(*, now=None) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return True
+        raise LoopStop()
+
+    monkeypatch.setattr(dashboard_module.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(controller, "consume_timeout", fake_consume_timeout)
+
+    try:
+        dashboard_module._watch_dashboard_session(
+            DummyServer(),
+            controller,
+            session_stop_hook=lambda: events.append("hook"),
+        )
+    except LoopStop:
+        pass
+
+    assert events == ["hook"]
 
 
 def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> None:

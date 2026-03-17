@@ -63,6 +63,8 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard_session_parser.add_argument("--disconnect-grace", type=float, default=5.0)
     dashboard_session_parser.add_argument("--startup-timeout", type=float, default=60.0)
     dashboard_session_parser.add_argument("--close-vpn-on-exit", action="store_true")
+    dashboard_session_parser.add_argument("--close-vpn-on-idle", action="store_true")
+    dashboard_session_parser.add_argument("--keep-running-on-idle", action="store_true")
 
     prepare_parser = subparsers.add_parser("prepare-submit")
     prepare_parser.add_argument("--json", action="store_true")
@@ -161,7 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         if json_output:
             parser.error("dashboard-session does not support --json")
         session_stop_hook = None
-        if args.close_vpn_on_exit:
+        if args.close_vpn_on_exit or args.close_vpn_on_idle:
             def session_stop_hook() -> None:
                 actions = broker.down(args.focus_target)
                 for action in actions:
@@ -177,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
                 heartbeat_timeout_seconds=args.heartbeat_timeout,
                 disconnect_grace_seconds=args.disconnect_grace,
                 startup_timeout_seconds=args.startup_timeout,
+                stop_server_on_timeout=not args.keep_running_on_idle,
             ),
             session_stop_hook=session_stop_hook,
         )

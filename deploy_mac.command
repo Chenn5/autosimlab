@@ -169,6 +169,34 @@ install_project() {
   "$VENV_PYTHON" -m pip install -e "$ROOT"
 }
 
+refresh_launcher_apps() {
+  local app_name=""
+  local app_path=""
+  local root_file=""
+  local launcher_path=""
+
+  for app_name in "AutoSimLab Local Testing.app" "AutoSimLab Remote Access.app"; do
+    app_path="$ROOT/$app_name"
+    root_file="$app_path/Contents/Resources/autosimlab-root.txt"
+    launcher_path="$app_path/Contents/MacOS/launcher"
+
+    if [[ ! -d "$app_path" ]]; then
+      warn "Launcher app not found in repo: $app_name"
+      continue
+    fi
+
+    mkdir -p "$(dirname "$root_file")"
+    printf '%s\n' "$ROOT" > "$root_file"
+
+    if [[ -f "$launcher_path" ]]; then
+      chmod +x "$launcher_path"
+    fi
+
+    touch "$app_path"
+    say "Refreshed launcher app for this checkout: $app_name"
+  done
+}
+
 resolve_config_source_dir() {
   local source_path="$1"
   local root=""
@@ -340,6 +368,7 @@ main() {
   say "Using Python: $base_python"
   ensure_venv "$base_python"
   install_project
+  refresh_launcher_apps
   import_config_archive
 
   if [[ ! -d "$LOCAL_CONFIG_DIR" ]]; then
@@ -376,6 +405,9 @@ main() {
   printf '  open "%s"\n' "$LOCAL_CONFIG_DIR"
   printf '  python scripts/autosimlab-net doctor\n'
   printf '  python scripts/autosimlab dashboard-session --open\n'
+  printf '  ./AutoSimLab\\ Local\\ Testing.command\n'
+  printf '  ./AutoSimLab\\ Remote\\ Access.command\n'
+  printf '  Drag the refreshed .app launchers into Applications if you want Finder app icons there.\n'
 }
 
 main "$@"

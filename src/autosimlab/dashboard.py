@@ -75,16 +75,21 @@ class DashboardSessionController:
     heartbeat_timeout_seconds: float = 20.0
     disconnect_grace_seconds: float = 5.0
     startup_timeout_seconds: float = 60.0
+    stop_server_on_timeout: bool = True
     started_at: float = field(default_factory=time.monotonic)
     last_heartbeat_at: float | None = None
     disconnect_requested_at: float | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _session_seen_heartbeat: bool = field(default=False, init=False, repr=False)
+    _timeout_consumed: bool = field(default=False, init=False, repr=False)
 
     def record_heartbeat(self, *, now: float | None = None) -> None:
         stamp = time.monotonic() if now is None else now
         with self._lock:
             self.last_heartbeat_at = stamp
             self.disconnect_requested_at = None
+            self._session_seen_heartbeat = True
+            self._timeout_consumed = False
 
     def note_disconnect(self, *, now: float | None = None) -> None:
         stamp = time.monotonic() if now is None else now
@@ -95,11 +100,26 @@ class DashboardSessionController:
     def should_stop(self, *, now: float | None = None) -> bool:
         stamp = time.monotonic() if now is None else now
         with self._lock:
-            if self.last_heartbeat_at is None:
-                return (stamp - self.started_at) >= self.startup_timeout_seconds
-            if self.disconnect_requested_at is not None:
-                return (stamp - self.disconnect_requested_at) >= self.disconnect_grace_seconds
-            return (stamp - self.last_heartbeat_at) >= self.heartbeat_timeout_seconds
+            if not self.stop_server_on_timeout:
+                return False
+            return self._timed_out_locked(stamp)
+
+    def consume_timeout(self, *, now: float | None = None) -> bool:
+        stamp = time.monotonic() if now is None else now
+        with self._lock:
+            if self._timeout_consumed:
+                return False
+            if not self.stop_server_on_timeout and not self._session_seen_heartbeat:
+                return False
+            if not self._timed_out_locked(stamp):
+                return False
+            self._timeout_consumed = True
+            if not self.stop_server_on_timeout:
+                self.started_at = stamp
+                self.last_heartbeat_at = None
+                self.disconnect_requested_at = None
+                self._session_seen_heartbeat = False
+            return True
 
     def bootstrap_script(self) -> str:
         heartbeat_ms = max(int(self.heartbeat_interval_seconds * 1000), 1000)
@@ -107,6 +127,13 @@ class DashboardSessionController:
             "window.__AUTOSIMLAB_SESSION_ENABLED = true;"
             f"window.__AUTOSIMLAB_SESSION_HEARTBEAT_MS = {heartbeat_ms};"
         )
+
+    def _timed_out_locked(self, stamp: float) -> bool:
+        if self.last_heartbeat_at is None:
+            return (stamp - self.started_at) >= self.startup_timeout_seconds
+        if self.disconnect_requested_at is not None:
+            return (stamp - self.disconnect_requested_at) >= self.disconnect_grace_seconds
+        return (stamp - self.last_heartbeat_at) >= self.heartbeat_timeout_seconds
 
 
 from .dashboard_ui import DASHBOARD_HTML
@@ -1442,15 +1469,19 @@ def _watch_dashboard_session(
     interval = min(max(session_controller.heartbeat_interval_seconds, 1.0), 5.0)
     while True:
         time.sleep(interval)
-        if session_controller.should_stop():
-            print("Dashboard session ended; stopping server.")
+        if session_controller.consume_timeout():
+            if session_controller.stop_server_on_timeout:
+                print("Dashboard session ended; stopping server.")
+            else:
+                print("Dashboard session ended; running idle cleanup while keeping server alive.")
             if session_stop_hook is not None:
                 try:
                     session_stop_hook()
                 except Exception as exc:  # pragma: no cover - defensive cleanup
                     _log_terminal_exception("Dashboard session stop hook failed.", exc)
-            server.shutdown()
-            return
+            if session_controller.stop_server_on_timeout:
+                server.shutdown()
+                return
 
 
 def _recommendation_for(items: list[dict[str, Any]] | list[Any], resource: str) -> Any:

@@ -15,8 +15,10 @@
   - `python3 scripts/autosimlab ...`
 - Network / VPN CLI:
   - `python3 scripts/autosimlab-net ...`
-- Session dashboard launcher:
-  - `./launch_dashboard.command`
+- Local dashboard launcher:
+  - `./AutoSimLab Local Testing.command`
+- Remote dashboard launcher:
+  - `./AutoSimLab Remote Access.command`
 
 Useful commands:
 

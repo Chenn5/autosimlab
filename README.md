@@ -62,7 +62,10 @@ src/
   autosimlab/   # 主实现
   netbroker/    # 兼容导入层
 tests/
-launch_dashboard.command
+AutoSimLab Local Testing.command
+AutoSimLab Remote Access.command
+AutoSimLab Local Testing.app/
+AutoSimLab Remote Access.app/
 ```
 
 ## 快速开始
@@ -112,7 +115,12 @@ python3 scripts/autosimlab dashboard --open
 python3 scripts/autosimlab dashboard-session --open
 ```
 
-也可以直接双击仓库根目录里的 `launch_dashboard.command`。
+本地使用时，也可以直接双击仓库根目录里的 `AutoSimLab Local Testing.app` 或 `AutoSimLab Local Testing.command`。
+这个 launcher 默认会在网页空闲约 10 分钟后关闭 VPN，但保留 dashboard 服务常驻；如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。可通过 `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
+
+远程访问时，可以双击 `AutoSimLab Remote Access.app` 或 `AutoSimLab Remote Access.command`。
+它会绑定到 Tailscale 地址，并同时提供桌面版 `/` 和移动版 `/mobile` 页面；空闲约 10 分钟后会关闭 VPN，但保留服务常驻。如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。可通过 `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
+如果要把 `.app` 拖到“应用程序”，建议先在该机器上运行一次 `./deploy_mac.command`，它会把当前 checkout 路径写入 launcher app；如果之后仓库路径变了，重新跑一次 deploy 再重新拖拽即可。
 
 ### 4. 准备提交与 automation run
 
