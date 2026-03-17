@@ -510,6 +510,20 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 20px;
     }
 
+    .runs-workspace {
+      grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.38fr);
+      align-items: start;
+    }
+
+    .run-list-pane,
+    .run-detail-pane {
+      min-width: 0;
+    }
+
+    .run-detail-pane {
+      min-height: 320px;
+    }
+
     .form-group {
       display: flex;
       flex-direction: column;
@@ -647,6 +661,188 @@ DASHBOARD_HTML = """<!doctype html>
       background: rgba(56, 189, 248, 0.1);
     }
 
+    .run-detail-shell {
+      gap: 18px;
+    }
+
+    .run-detail-empty {
+      display: grid;
+      gap: 10px;
+      min-height: 260px;
+      align-content: center;
+      justify-items: start;
+      color: var(--text-muted);
+    }
+
+    .run-detail-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+
+    .run-detail-title {
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .run-detail-title h3 {
+      font-size: clamp(1.25rem, 2vw, 1.7rem);
+      line-height: 1.15;
+    }
+
+    .run-detail-meta-line {
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .run-detail-action-group {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
+    }
+
+    .run-summary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .run-summary-card {
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: var(--radius-sm);
+      background: rgba(15, 23, 42, 0.36);
+      padding: 14px 16px;
+      display: grid;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .run-summary-kicker {
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .run-summary-value {
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.15;
+      word-break: break-word;
+    }
+
+    .run-summary-meta {
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .run-detail-section {
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: var(--radius-sm);
+      background: rgba(255,255,255,0.02);
+      overflow: hidden;
+    }
+
+    .run-detail-section.collapsed .run-detail-section-body {
+      display: none;
+    }
+
+    .run-detail-section-toggle {
+      appearance: none;
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: inherit;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .run-detail-section-toggle:hover {
+      background: rgba(255,255,255,0.04);
+    }
+
+    .run-detail-section-heading {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .run-detail-section-heading strong {
+      font-size: 15px;
+      line-height: 1.3;
+    }
+
+    .run-detail-section-meta,
+    .run-detail-section-indicator {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .run-detail-section-indicator {
+      white-space: nowrap;
+    }
+
+    .run-detail-section-body {
+      padding: 0 16px 16px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .run-key-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .run-key-item {
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: var(--radius-sm);
+      background: rgba(15, 23, 42, 0.3);
+      padding: 12px 14px;
+      display: grid;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .run-key-value {
+      font-weight: 600;
+      line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .run-reason-list,
+    .run-chart-stack {
+      display: grid;
+      gap: 10px;
+    }
+
+    .run-reason-item {
+      border-radius: var(--radius-sm);
+      background: rgba(15, 23, 42, 0.35);
+      border: 1px solid rgba(255,255,255,0.06);
+      padding: 12px 14px;
+      line-height: 1.5;
+    }
+
+    body.mobile-focus-mode .runs-workspace[data-mobile-run-view="list"] .run-detail-pane { display: none; }
+    body.mobile-focus-mode .runs-workspace[data-mobile-run-view="detail"] .run-list-pane { display: none; }
+
     /* Responsive */
     @media (max-width: 1024px) {
       .hero, .layout { grid-template-columns: 1fr; }
@@ -685,6 +881,10 @@ DASHBOARD_HTML = """<!doctype html>
       .shell { padding: 16px; }
       .bucket-grid { grid-template-columns: 1fr; }
       .mobile-nav-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .run-detail-header { flex-direction: column; align-items: stretch; }
+      .run-summary-grid,
+      .run-key-grid { grid-template-columns: 1fr; }
+      .run-detail-action-group { justify-content: flex-start; }
     }
   </style>
 </head>
@@ -754,8 +954,8 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
           <div class="panel-body">
-            <div class="submit-grid">
-              <div class="data-card">
+            <div id="runsWorkspace" class="submit-grid runs-workspace" data-mobile-run-view="list">
+              <div id="runListPane" class="data-card run-list-pane">
                 <div class="run-toolbar">
                   <div class="run-card-actions">
                     <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
@@ -819,8 +1019,8 @@ DASHBOARD_HTML = """<!doctype html>
                 <div id="runImportResult" class="submit-result hidden"></div>
                 <div id="runList" class="bucket-body">No runs yet.</div>
               </div>
-              <div class="data-card">
-                <div class="form-grid-inner" id="runDetail"></div>
+              <div id="runDetailPane" class="data-card run-detail-pane">
+                <div class="form-grid-inner run-detail-shell" id="runDetail"></div>
               </div>
             </div>
           </div>
@@ -1080,6 +1280,8 @@ DASHBOARD_HTML = """<!doctype html>
       localRunsDataDir: "",
       localRunsDbPath: "",
       selectedRunId: null,
+      mobileRunView: "list",
+      runDetailSections: {},
       snapshotRetryTimer: null,
       mobileMode: false,
       mobileFocus: "runs",
@@ -1123,6 +1325,9 @@ DASHBOARD_HTML = """<!doctype html>
       bucketGrid: document.getElementById("bucketGrid"),
       recommendGrid: document.getElementById("recommendGrid"),
       queueTable: document.getElementById("queueTable"),
+      runsWorkspace: document.getElementById("runsWorkspace"),
+      runListPane: document.getElementById("runListPane"),
+      runDetailPane: document.getElementById("runDetailPane"),
       runList: document.getElementById("runList"),
       runDetail: document.getElementById("runDetail"),
       runLocalDataMeta: document.getElementById("runLocalDataMeta"),
@@ -1178,9 +1383,14 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
+    const mobileRunViews = new Set(["list", "detail"]);
     const normalizeMobileFocus = (value) => {
       const focus = String(value || "").trim().toLowerCase();
       return mobileFocuses.has(focus) ? focus : "runs";
+    };
+    const normalizeMobileRunView = (value) => {
+      const view = String(value || "").trim().toLowerCase();
+      return mobileRunViews.has(view) ? view : "list";
     };
     const readCurrentURL = () => new URL(window.location.href);
     const updateURLSearchParam = (name, value) => {
@@ -1209,6 +1419,15 @@ DASHBOARD_HTML = """<!doctype html>
         if (panel) panel.classList.remove("collapsed");
       });
     };
+    const syncRunsWorkspaceMode = () => {
+      if (!els.runsWorkspace) return;
+      els.runsWorkspace.dataset.mobileRunView = normalizeMobileRunView(state.mobileRunView);
+    };
+    const setMobileRunView = (view) => {
+      state.mobileRunView = normalizeMobileRunView(view);
+      syncRunsWorkspaceMode();
+      syncMobileFocusButtons();
+    };
     const syncMobileFocusButtons = () => {
       [
         ["runs", els.mobileRunsButton],
@@ -1223,7 +1442,11 @@ DASHBOARD_HTML = """<!doctype html>
       const bits = [];
       if (state.selectedTarget) bits.push(`Target ${state.selectedTarget}`);
       if (state.mobileFocus === "runs") {
-        bits.push("优先查看 run 列表、详情、审批和远程导入。");
+        if (state.mobileMode && state.mobileRunView === "detail" && state.selectedRunId) {
+          bits.push(`当前查看详情 ${state.selectedRunId}`);
+        } else {
+          bits.push("优先查看 run 列表、详情、审批和远程导入。");
+        }
       } else if (state.mobileFocus === "submit") {
         bits.push("优先显示 Prepare & Submit，适合手机上快速提交。");
       } else {
@@ -1237,12 +1460,14 @@ DASHBOARD_HTML = """<!doctype html>
       document.body.classList.toggle("mobile-focus-mode", mobile);
       document.body.dataset.mobileFocus = state.mobileFocus;
       if (mobile) ensureMobileFocusPanelsExpanded(state.mobileFocus);
+      syncRunsWorkspaceMode();
       syncMobileFocusButtons();
     };
     window.selectMobileFocus = (focus) => {
       state.mobileFocus = normalizeMobileFocus(focus);
       document.body.dataset.mobileFocus = state.mobileFocus;
       ensureMobileFocusPanelsExpanded(state.mobileFocus);
+      syncRunsWorkspaceMode();
       syncMobileFocusButtons();
       updateURLSearchParam("tab", state.mobileFocus);
     };
@@ -1445,8 +1670,26 @@ DASHBOARD_HTML = """<!doctype html>
     function findRunGroupByRunId(runId) {
       return (state.runGroups || []).find(group => group.runs.some(run => run.run_id === runId)) || null;
     }
+    function isRunDetailSectionOpen(sectionId, defaultOpen = false) {
+      if (Object.prototype.hasOwnProperty.call(state.runDetailSections, sectionId)) {
+        return Boolean(state.runDetailSections[sectionId]);
+      }
+      return defaultOpen;
+    }
+    function setRunDetailSectionOpen(sectionId, open) {
+      state.runDetailSections[sectionId] = Boolean(open);
+    }
     function renderRunDetailEmpty(message) {
-      updateElementHTML(els.runDetail, `<div class="muted">${escapeHtml(message)}</div>`);
+      updateElementHTML(
+        els.runDetail,
+        `
+          <div class="run-detail-empty">
+            <div class="run-summary-kicker">Run Detail</div>
+            <div style="font-size: 20px; font-weight: 700; color: var(--text-main);">等待查看详情</div>
+            <div>${escapeHtml(message)}</div>
+          </div>
+        `,
+      );
     }
     function renderRunLocalDataMeta() {
       const dir = state.localRunsDataDir || "-";
@@ -1925,9 +2168,10 @@ DASHBOARD_HTML = """<!doctype html>
         } else if (state.selectedRunId && !availableRunIds.has(state.selectedRunId)) {
           state.selectedRunId = null;
         }
-        if (!state.selectedRunId && state.mobileMode && state.runGroups.length > 0) {
-          state.selectedRunId = state.runGroups[0].runs[0]?.run_id || null;
+        if (state.mobileMode && !state.selectedRunId) {
+          setMobileRunView("list");
         }
+        syncRunsWorkspaceMode();
         renderRunsPanel();
         if (state.selectedRunId) {
           const detailOptions = (options.forceRefresh || options.forceRefreshRuns)
@@ -2069,13 +2313,45 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function formatTimestamp(value) {
+      const text = String(value || "").trim();
+      if (!text) return "-";
+      return text.replace("T", " ").replace("Z", "").slice(0, 19) || text;
+    }
+
+    function renderRunKeyItem(label, value) {
+      return `
+        <div class="run-key-item">
+          <span class="form-label">${escapeHtml(label)}</span>
+          <div class="run-key-value">${escapeHtml(value || "-")}</div>
+        </div>
+      `;
+    }
+
+    function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false) {
+      const open = isRunDetailSectionOpen(sectionId, defaultOpen);
+      return `
+        <section class="run-detail-section${open ? "" : " collapsed"}" data-section-id="${escapeHtml(sectionId)}">
+          <button class="run-detail-section-toggle" type="button" data-run-detail-action="toggle-section" data-section-id="${escapeHtml(sectionId)}" aria-expanded="${open ? "true" : "false"}">
+            <span class="run-detail-section-heading">
+              <strong>${escapeHtml(title)}</strong>
+              <span class="run-detail-section-meta">${escapeHtml(summary)}</span>
+            </span>
+            <span class="run-detail-section-indicator">${open ? "收起" : "展开"}</span>
+          </button>
+          <div class="run-detail-section-body">${content}</div>
+        </section>
+      `;
+    }
+
     function renderRunDetail(detail) {
-      const run = detail.run;
+      const run = detail.run || {};
       const shownStatus = displayRunStatus(run.status);
       const live = detail.live_monitor || {};
-      const stepMetrics = detail.step_metrics || [];
+      const hasLive = Boolean(live && Object.keys(live).length);
+      const stepMetrics = Array.isArray(detail.step_metrics) ? detail.step_metrics : [];
       const curves = detail.live_curves || {};
-      const approvals = detail.approvals || [];
+      const approvals = Array.isArray(detail.approvals) ? detail.approvals : [];
       const pending = approvals.find(item => item.status === "pending");
       const actionButtons = [];
       const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
@@ -2087,17 +2363,15 @@ DASHBOARD_HTML = """<!doctype html>
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
       const reasons = Array.isArray(live.reasons) ? live.reasons : [];
       const bannerStyle = decisionBannerStyle(live.health_state);
-      const decisionBanner = live.health_state ? `
-        <div style="margin:14px 0 18px; padding:16px 18px; border-radius:16px; border:1px solid ${bannerStyle.border}; background:${bannerStyle.bg}; color:${bannerStyle.text}">
-          <div style="font-size:12px; letter-spacing:0.08em; text-transform:uppercase; opacity:0.8">Decision Banner</div>
-          <div style="font-size:24px; font-weight:700; margin-top:4px">${escapeHtml(recommendationLabel(live.recommendation))}</div>
-          <div style="margin-top:6px; font-size:13px">Health: ${escapeHtml(live.health_state || "-")}${live.health_message ? ` · ${escapeHtml(live.health_message)}` : ""}</div>
-        </div>
-      ` : "";
+      const recommendationText = hasLive ? recommendationLabel(live.recommendation) : "暂无实时监测数据";
+      const healthText = hasLive
+        ? `${live.health_state || "-"}${live.health_message ? ` · ${live.health_message}` : ""}`
+        : "当前只显示任务元数据和操作。";
       const reasonsHtml = reasons.length
-        ? reasons.map(item => `<div style="margin-bottom:6px">• ${escapeHtml(String(item))}</div>`).join("")
+        ? `<div class="run-reason-list">${reasons.map(item => `<div class="run-reason-item">${escapeHtml(String(item))}</div>`).join("")}</div>`
         : "<div class='muted'>No structured reasons yet.</div>";
-      const stepFraction = Number(live.progress_percent || 0) / 100;
+      const progressPercent = Number(live.progress_percent || 0);
+      const stepFraction = progressPercent / 100;
       const stepPrimary = `${live.current_step || "-"} / ${live.target_steps || "-"} steps`;
       const stepSecondary = live.timestep_fs
         ? `${formatSimulationTimeFs(live.simulated_time_current_fs)} / ${formatSimulationTimeFs(live.simulated_time_target_fs)}`
@@ -2112,27 +2386,92 @@ DASHBOARD_HTML = """<!doctype html>
       const runtimeSecondary = runtimeTotal > 0
         ? `ETA ${formatSeconds(live.estimated_remaining_seconds)}`
         : "ETA -";
-      const liveHtml = live && Object.keys(live).length ? `
-        <div class="form-group"><span class="form-label">Recommendation</span><div>${escapeHtml(recommendationLabel(live.recommendation))}</div></div>
-        <div class="form-group"><span class="form-label">Reasons</span><div>${reasonsHtml}</div></div>
-        <div class="form-group"><span class="form-label">Ensemble</span><div>${escapeHtml(String(live.ensemble || "-").toUpperCase())}</div></div>
-        ${renderProgressBar("Step Progress", stepFraction, stepPrimary, stepSecondary, "#0f766e")}
-        ${renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a")}
-        <div class="form-group"><span class="form-label">Last Step Time</span><div>${escapeHtml(String(live.last_step_duration_seconds || "-"))}</div></div>
-        <div class="form-group"><span class="form-label">Average Step Time</span><div>${escapeHtml(String(live.average_step_duration_seconds || "-"))}</div></div>
-        <div class="form-group"><span class="form-label">Last Progress At</span><div>${escapeHtml(live.last_progress_at || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Current Temperature / Target</span><div>${escapeHtml(`${formatNumeric(live.temperature_current_k)} / ${formatNumeric(live.temperature_target_k)}`)}</div></div>
-        <div class="form-group"><span class="form-label">Energy (a.u.)</span><div>${escapeHtml(formatNumeric(live.energy_current_au, 6))}</div></div>
-        <div class="form-group"><span class="form-label">Estimated Core Hours</span><div>${escapeHtml(formatNumeric(live.estimated_core_hours, 1))}</div></div>
-        <div class="form-group"><span class="form-label">Health</span><div>${escapeHtml(`${live.health_state || "-"}${live.health_message ? " · " + live.health_message : ""}`)}</div></div>
-      ` : `<div class="muted">No live progress yet.</div>`;
+      const projectName = run.project_name || run.task_group_label || run.job_name || run.run_id;
+      const headerTitle = run.job_name || run.run_id;
+      const jobLabel = run.job_id || "-";
+      const queueLabel = `${run.queue || "-"} / ${String(run.ppn || "-")}`;
+      const updatedAt = formatTimestamp(run.updated_at || live.last_progress_at || run.created_at);
+      const createdAt = formatTimestamp(run.created_at);
+      const approvalLabel = pending ? `Pending ${pending.action}` : "None pending";
+      const importedLabel = run.is_imported ? "yes" : "no";
+      const mobileBackButton = state.mobileMode
+        ? `<button class="button small" type="button" data-run-detail-action="back-to-list">Back to List</button>`
+        : "";
+
+      const summaryCards = [
+        `
+          <div class="run-summary-card" style="background:${bannerStyle.bg}; border-color:${bannerStyle.border}; color:${bannerStyle.text}">
+            <div class="run-summary-kicker">Recommendation</div>
+            <div class="run-summary-value">${escapeHtml(recommendationText)}</div>
+            <div class="run-summary-meta">${escapeHtml(healthText)}</div>
+          </div>
+        `,
+        `
+          <div class="run-summary-card">
+            <div class="run-summary-kicker">Step Progress</div>
+            <div class="run-summary-value">${escapeHtml(stepPrimary)}</div>
+            <div class="run-summary-meta">${escapeHtml(stepSecondary)}</div>
+            ${renderProgressBar("Step Progress", stepFraction, stepPrimary, `${formatNumeric(progressPercent, 1)}%`, "#0f766e")}
+          </div>
+        `,
+        `
+          <div class="run-summary-card">
+            <div class="run-summary-kicker">Runtime / ETA</div>
+            <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
+            <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
+            ${renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a")}
+          </div>
+        `,
+        `
+          <div class="run-summary-card">
+            <div class="run-summary-kicker">Job / Queue</div>
+            <div class="run-summary-value">${escapeHtml(jobLabel)}</div>
+            <div class="run-summary-meta">${escapeHtml(`Queue / PPN ${queueLabel}`)}</div>
+            <div class="run-summary-meta">${escapeHtml(`Updated ${updatedAt}`)}</div>
+          </div>
+        `,
+      ].join("");
+
+      const metadataContent = `
+        <div class="run-key-grid">
+          ${renderRunKeyItem("Run ID", run.run_id || "-")}
+          ${renderRunKeyItem("Project Source", run.project_source || run.task_group_source || "-")}
+          ${renderRunKeyItem("Imported", importedLabel)}
+          ${renderRunKeyItem("Approvals", approvalLabel)}
+          ${renderRunKeyItem("Created", createdAt)}
+          ${renderRunKeyItem("Updated", updatedAt)}
+          ${renderRunKeyItem("Account", run.account || "-")}
+          ${renderRunKeyItem("Input File", run.input_file || "-")}
+          ${renderRunKeyItem("Remote Dir", run.remote_dir || "-")}
+          ${renderRunKeyItem("Target", run.target || "-")}
+        </div>
+      `;
+
+      const liveSignalsContent = hasLive ? `
+        ${reasonsHtml}
+        <div class="run-key-grid">
+          ${renderRunKeyItem("Health", healthText)}
+          ${renderRunKeyItem("Ensemble", String(live.ensemble || "-").toUpperCase())}
+          ${renderRunKeyItem("Last Step Time", formatSeconds(live.last_step_duration_seconds))}
+          ${renderRunKeyItem("Average Step Time", formatSeconds(live.average_step_duration_seconds))}
+          ${renderRunKeyItem("Last Progress At", formatTimestamp(live.last_progress_at))}
+          ${renderRunKeyItem("Output Updated", formatTimestamp(live.last_output_update_at))}
+          ${renderRunKeyItem("Current Temperature / Target", `${formatNumeric(live.temperature_current_k)} / ${formatNumeric(live.temperature_target_k)}`)}
+          ${renderRunKeyItem("Energy (a.u.)", formatNumeric(live.energy_current_au, 6))}
+          ${renderRunKeyItem("Estimated Core Hours", formatNumeric(live.estimated_core_hours, 1))}
+          ${renderRunKeyItem("Energy Drift Recent", formatNumeric(live.total_energy_drift_recent, 6))}
+          ${renderRunKeyItem("SCF Warnings Recent", String(live.scf_warning_count_recent ?? "-"))}
+          ${renderRunKeyItem("Progress Source", String(live.progress_source || "-"))}
+        </div>
+      ` : `<div class="muted">暂无实时监测数据。当前 run 还没有结构化 progress / health 信号。</div>`;
+
       const stepRows = stepMetrics.map(item => `
         <tr>
           <td>${escapeHtml(String(item.step_index))}</td>
-          <td>${escapeHtml(String(item.duration_seconds || "-"))}</td>
-          <td>${escapeHtml(String(item.step_energy || "-"))}</td>
-          <td>${escapeHtml(String(item.step_temperature || "-"))}</td>
-          <td>${escapeHtml(item.observed_at)}</td>
+          <td>${escapeHtml(formatSeconds(item.duration_seconds))}</td>
+          <td>${escapeHtml(formatNumeric(item.step_energy, 6))}</td>
+          <td>${escapeHtml(formatNumeric(item.step_temperature, 2))}</td>
+          <td>${escapeHtml(formatTimestamp(item.observed_at))}</td>
         </tr>
       `).join("");
       const stepTable = stepRows ? `
@@ -2152,19 +2491,24 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
       ` : `<div class="muted">No ionic steps recorded yet.</div>`;
       const html = `
-        <div class="form-group"><span class="form-label">Run ID</span><div>${escapeHtml(run.run_id)}</div></div>
-        <div class="form-group"><span class="form-label">Status</span><div>${escapeHtml(shownStatus)}</div></div>
-        <div class="form-group"><span class="form-label">Project</span><div>${escapeHtml(run.project_name || run.task_group_label || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Project Source</span><div>${escapeHtml(run.project_source || run.task_group_source || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Job</span><div>${escapeHtml(run.job_id || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Queue / PPN</span><div>${escapeHtml(run.queue || "-")} / ${escapeHtml(String(run.ppn || "-"))}</div></div>
-        <div class="form-group"><span class="form-label">Imported</span><div>${escapeHtml(run.is_imported ? "yes" : "no")}</div></div>
-        <div class="form-group"><span class="form-label">Approvals</span><div>${pending ? escapeHtml(`Pending ${pending.action}`) : "None pending"}</div></div>
-        <div class="submit-actions">${actionButtons.join(" ") || "<span class='muted'>No actions available.</span>"}</div>
-        <div class="form-group"><span class="form-label">AIMD Live Monitor</span><div>${liveHtml}</div></div>
-        ${decisionBanner}
-        <div class="form-group"><span class="form-label">Live Curves</span><div>${energyChart}${tempChart}</div></div>
-        <div class="form-group"><span class="form-label">Recent Ionic Steps</span><div>${stepTable}</div></div>
+        <div class="run-detail-header">
+          <div class="run-detail-title">
+            ${mobileBackButton}
+            <div class="run-summary-kicker">Run Overview</div>
+            <h3>${escapeHtml(headerTitle)}</h3>
+            <div class="run-detail-meta-line">${escapeHtml(projectName)}</div>
+            <div class="run-detail-meta-line">${escapeHtml(`${String(run.software || "-").toUpperCase()} · ${run.target || "-"}`)}</div>
+          </div>
+          <div class="run-detail-action-group">
+            <span class="status-pill ${statusPillClass(run.status)}">${escapeHtml(shownStatus)}</span>
+            ${actionButtons.join(" ") || "<span class='muted'>No actions available.</span>"}
+          </div>
+        </div>
+        <div class="run-summary-grid">${summaryCards}</div>
+        ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent)}
+        ${renderRunDetailSection("live-signals", "Live Signals", hasLive ? "Reasons, diagnostics, and detailed monitoring signals." : "No structured live signals yet.", liveSignalsContent)}
+        ${renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`)}
+        ${renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable)}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -2631,6 +2975,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.localRunsDataDir = "";
       state.localRunsDbPath = "";
       state.selectedRunId = null;
+      setMobileRunView("list");
       els.runImportTarget.value = name;
       els.runImportForm.classList.add("hidden");
       updateElementText(els.runImportToggleButton, "Import Remote Run");
@@ -2644,6 +2989,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     window.selectRun = (runId) => {
       state.selectedRunId = runId;
+      if (state.mobileMode) setMobileRunView("detail");
       renderRunsPanel();
       loadRunDetail(runId);
     };
@@ -2686,6 +3032,22 @@ DASHBOARD_HTML = """<!doctype html>
       const target = event.target.closest("[data-run-detail-action]");
       if (!target || !els.runDetail.contains(target)) return;
       const action = target.dataset.runDetailAction || "";
+      if (action === "back-to-list") {
+        setMobileRunView("list");
+        return;
+      }
+      if (action === "toggle-section") {
+        const sectionId = target.dataset.sectionId || "";
+        const section = target.closest(".run-detail-section");
+        if (!section || !sectionId) return;
+        const nextOpen = section.classList.contains("collapsed");
+        setRunDetailSectionOpen(sectionId, nextOpen);
+        section.classList.toggle("collapsed", !nextOpen);
+        target.setAttribute("aria-expanded", String(nextOpen));
+        const indicator = section.querySelector(".run-detail-section-indicator");
+        if (indicator) updateElementText(indicator, nextOpen ? "收起" : "展开");
+        return;
+      }
       const runId = decodeDataValue(target.dataset.runId || "");
       if (!runId) return;
       if (action === "approve") {

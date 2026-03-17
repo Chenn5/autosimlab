@@ -302,6 +302,10 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="mobileNav"' in html
     assert 'id="mobileRunsButton"' in html
     assert 'data-mobile-focus="submit"' in html
+    assert 'id="runsWorkspace"' in html
+    assert 'data-mobile-run-view="list"' in html
+    assert 'id="runListPane"' in html
+    assert 'id="runDetailPane"' in html
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html

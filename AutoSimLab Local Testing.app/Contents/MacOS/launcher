@@ -29,8 +29,8 @@ on run argv
   set rootPath to item 1 of argv
   set scriptPath to item 2 of argv
   tell application "Terminal"
-    activate
     do script "cd " & quoted form of rootPath & "; " & quoted form of scriptPath
+    activate
   end tell
 end run
 OSA
