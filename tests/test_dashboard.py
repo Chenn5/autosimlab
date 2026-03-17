@@ -11,7 +11,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from autosimlab import dashboard as dashboard_module
-from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler
+from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler, render_dashboard_html
 from autosimlab.automation import AutomationService, RunRepository, RunSpec
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
@@ -293,6 +293,21 @@ def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
     assert payload["resources"] is None
 
 
+def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) -> None:
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+
+    html = render_dashboard_html(service, "alpha")
+    mobile_html = render_dashboard_html(service, "alpha", mobile_mode=True)
+
+    assert 'id="mobileNav"' in html
+    assert 'id="mobileRunsButton"' in html
+    assert 'data-mobile-focus="submit"' in html
+    assert 'id="folderZipInput"' in html
+    assert 'id="templateZipInput"' in html
+    assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
+    assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
+
+
 def test_dashboard_service_submit_uploaded_task_uses_folder_name_and_queue() -> None:
     service = DashboardService(FakeBroker(_config()))
     uploads = [
@@ -318,6 +333,28 @@ def test_dashboard_service_submit_uploaded_task_uses_task_profile_recommendation
     payload = service.submit_uploaded_task("alpha", uploads, queue=None, job_name="", task_profile="cp2k")
     assert payload["queue"] == "cpu"
     assert payload["task_profile"] == "cp2k"
+
+
+def test_dashboard_service_submit_uploaded_task_accepts_single_zip_package() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    uploads = [
+        {
+            "filename": "aimd-case.zip",
+            "file": _bytes_file(
+                _zip_bytes(
+                    {
+                        "job.slurm": b"#!/bin/bash\n",
+                        "input.inp": b"&GLOBAL\n",
+                    }
+                )
+            ),
+        }
+    ]
+
+    payload = service.submit_uploaded_task("alpha", uploads, queue="gpu", job_name="", task_profile="gpumd")
+    assert payload["job_id"] == "777"
+    assert payload["queue"] == "gpu"
+    assert payload["job_name"] == "aimd-case"
 
 
 def test_dashboard_service_submit_uploaded_task_accepts_single_scheduler_suffix_script() -> None:
@@ -1294,10 +1331,40 @@ def test_dashboard_post_submit_task_endpoint_supports_auto_mode() -> None:
         thread.join(timeout=5)
 
 
+def test_dashboard_mobile_route_returns_mobile_bootstrap(tmp_path: Path) -> None:
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/mobile?target=alpha&tab=runs")
+        response = conn.getresponse()
+        payload = response.read().decode("utf-8")
+        assert response.status == 200
+        assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in payload
+        assert 'id="mobileRunsButton"' in payload
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def _bytes_file(payload: bytes):
     import io
 
     return io.BytesIO(payload)
+
+
+def _zip_bytes(files: dict[str, bytes]) -> bytes:
+    import io
+    import zipfile
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
 
 
 def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, bytes]]) -> tuple[bytes, str]:

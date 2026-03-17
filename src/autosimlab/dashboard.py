@@ -14,6 +14,7 @@ import threading
 import time
 import traceback
 import webbrowser
+import zipfile
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from email.parser import BytesParser
@@ -997,10 +998,17 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
-            if path == "/":
+            if path in {"/", "/mobile", "/mobile/"}:
                 requested_target = None
                 requested_target = next(iter(query.get("target", [])), None)
-                self._send_html(render_dashboard_html(service, requested_target, session_controller=session_controller))
+                self._send_html(
+                    render_dashboard_html(
+                        service,
+                        requested_target,
+                        session_controller=session_controller,
+                        mobile_mode=path in {"/mobile", "/mobile/"},
+                    )
+                )
                 return
 
             if path == "/api/targets":
@@ -1293,6 +1301,7 @@ def render_dashboard_html(
     focus_target: str | None,
     *,
     session_controller: DashboardSessionController | None = None,
+    mobile_mode: bool = False,
 ) -> str:
     targets = service.list_targets()
     target_name = focus_target if focus_target and any(item["name"] == focus_target for item in targets) else None
@@ -1332,6 +1341,8 @@ def render_dashboard_html(
             initial_last_updated = str(exc)
 
     html = DASHBOARD_HTML
+    bootstrap_script = session_controller.bootstrap_script() if session_controller else "window.__AUTOSIMLAB_SESSION_ENABLED = false;"
+    bootstrap_script += f"window.__AUTOSIMLAB_MOBILE_MODE = {'true' if mobile_mode else 'false'};"
     replacements = {
         "{{INITIAL_STATUS}}": _html_escape(initial_status),
         "{{INITIAL_LAST_UPDATED}}": _html_escape(initial_last_updated),
@@ -1343,7 +1354,7 @@ def render_dashboard_html(
         "{{INITIAL_RECOMMENDATIONS}}": recommendations,
         "{{INITIAL_SUBMISSION_BAR}}": submission_bar,
         "{{INITIAL_QUEUE_TABLE}}": queue_table,
-        "{{SESSION_BOOTSTRAP}}": session_controller.bootstrap_script() if session_controller else "window.__AUTOSIMLAB_SESSION_ENABLED = false;",
+        "{{SESSION_BOOTSTRAP}}": bootstrap_script,
     }
     for key, value in replacements.items():
         html = html.replace(key, value)
@@ -1597,6 +1608,19 @@ def _materialize_uploaded_batches(
 
 
 def _prepare_uploaded_entries(uploads: list[dict[str, Any]]) -> dict[str, Any]:
+    zip_uploads = [
+        upload
+        for upload in uploads
+        if str(upload.get("filename") or "").lower().endswith(".zip")
+    ]
+    if zip_uploads:
+        if len(zip_uploads) != len(uploads) or len(zip_uploads) != 1:
+            raise DashboardRequestError(
+                "Upload either one ZIP package or a folder selection, but do not mix them.",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        return _prepare_zip_uploaded_entries(zip_uploads[0])
+
     parsed: list[dict[str, Any]] = []
     roots: list[str] = []
     for upload in uploads:
@@ -1615,6 +1639,66 @@ def _prepare_uploaded_entries(uploads: list[dict[str, Any]]) -> dict[str, Any]:
 
     common_root = roots[0] if roots and all(root == roots[0] for root in roots) else None
     folder_name = common_root or parsed[0]["path"].parts[0].rsplit(".", 1)[0] or "uploaded-task"
+    entries: list[dict[str, Any]] = []
+    for item in parsed:
+        path = item["path"]
+        if common_root and len(path.parts) > 1 and path.parts[0] == common_root:
+            relative_parts = path.parts[1:]
+        else:
+            relative_parts = path.parts
+        if not relative_parts:
+            continue
+        entries.append(
+            {
+                "relative_path": str(Path(*relative_parts)),
+                "file": item["file"],
+            }
+        )
+    return {"folder_name": folder_name, "entries": entries}
+
+
+def _prepare_zip_uploaded_entries(upload: dict[str, Any]) -> dict[str, Any]:
+    raw_name = str(upload.get("filename") or "").replace("\\", "/").strip("/")
+    archive_name = PurePosixPath(raw_name).name or "uploaded-task.zip"
+    archive_stem = archive_name.rsplit(".", 1)[0] or "uploaded-task"
+    stream = upload.get("file")
+    if stream is None:
+        raise DashboardRequestError("Uploaded ZIP package is missing file content", status=HTTPStatus.BAD_REQUEST)
+
+    try:
+        if hasattr(stream, "seek"):
+            stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            parsed: list[dict[str, Any]] = []
+            roots: list[str] = []
+            for member in archive.infolist():
+                if member.is_dir():
+                    continue
+                relative = str(member.filename).replace("\\", "/").lstrip("/")
+                pure = PurePosixPath(relative)
+                if not pure.parts:
+                    continue
+                if any(part in {"..", ""} for part in pure.parts):
+                    raise DashboardRequestError(
+                        "Uploaded ZIP entries must stay inside the selected folder",
+                        status=HTTPStatus.BAD_REQUEST,
+                    )
+                parsed.append(
+                    {
+                        "path": pure,
+                        "file": io.BytesIO(archive.read(member)),
+                    }
+                )
+                if len(pure.parts) > 1:
+                    roots.append(pure.parts[0])
+    except zipfile.BadZipFile as exc:
+        raise DashboardRequestError("Uploaded ZIP package could not be read", status=HTTPStatus.BAD_REQUEST) from exc
+
+    if not parsed:
+        raise DashboardRequestError("Uploaded ZIP package is empty", status=HTTPStatus.BAD_REQUEST)
+
+    common_root = roots[0] if roots and all(root == roots[0] for root in roots) else None
+    folder_name = common_root or archive_stem or "uploaded-task"
     entries: list[dict[str, Any]] = []
     for item in parsed:
         path = item["path"]

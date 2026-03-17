@@ -141,6 +141,62 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
     }
 
+    .mobile-nav {
+      display: none;
+      padding: 14px;
+      margin-bottom: 20px;
+    }
+
+    .mobile-only {
+      display: none !important;
+    }
+
+    body.mobile-focus-mode .mobile-only {
+      display: block !important;
+    }
+
+    body.mobile-focus-mode .mobile-only.form-group {
+      display: flex !important;
+    }
+
+    .mobile-nav-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .mobile-nav-button {
+      appearance: none;
+      width: 100%;
+      border: 1px solid var(--glass-border);
+      border-radius: var(--radius-sm);
+      padding: 12px 10px;
+      background: rgba(255,255,255,0.04);
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .mobile-nav-button.active {
+      background: var(--accent-soft);
+      border-color: rgba(56, 189, 248, 0.32);
+      color: var(--text-main);
+    }
+
+    .mobile-nav-meta {
+      margin-top: 10px;
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    body.mobile-focus-mode .panel[data-mobile-focus] { display: none; }
+    body.mobile-focus-mode[data-mobile-focus="runs"] .panel[data-mobile-focus="runs"] { display: block; }
+    body.mobile-focus-mode[data-mobile-focus="submit"] .panel[data-mobile-focus="submit"] { display: block; }
+    body.mobile-focus-mode[data-mobile-focus="info"] .panel[data-mobile-focus="info"] { display: block; }
+
     /* Buttons */
     .button {
       appearance: none;
@@ -493,6 +549,11 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 16px;
     }
 
+    .upload-hint {
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
     .submit-actions {
       display: flex;
       gap: 12px;
@@ -595,9 +656,35 @@ DASHBOARD_HTML = """<!doctype html>
       .run-group-header, .run-attempt-row { flex-direction: column; align-items: stretch; }
       .run-card-actions { justify-content: flex-start; }
     }
+    @media (max-width: 860px) {
+      body.mobile-focus-mode .mobile-nav {
+        display: block;
+        position: sticky;
+        top: 12px;
+        z-index: 15;
+      }
+      body.mobile-focus-mode .rail {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 12px;
+        gap: 10px;
+        scroll-snap-type: x proximity;
+      }
+      body.mobile-focus-mode .target-card {
+        min-width: 220px;
+        flex: 0 0 220px;
+        scroll-snap-align: start;
+      }
+      body.mobile-focus-mode .hero-card { padding: 24px; }
+      body.mobile-focus-mode .toolbar { padding: 18px; }
+      body.mobile-focus-mode .panel { padding: 18px; }
+      body.mobile-focus-mode .data-card { padding: 16px; }
+      body.mobile-focus-mode .toolbar-row.mass-actions { display: none; }
+    }
     @media (max-width: 640px) {
       .shell { padding: 16px; }
       .bucket-grid { grid-template-columns: 1fr; }
+      .mobile-nav-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
   </style>
 </head>
@@ -613,6 +700,8 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="toolbar-row">
           <button id="refreshButton" class="button">⟳ 刷新快照</button>
           <button id="autoButton" class="button">自动刷新：开启</button>
+        </div>
+        <div class="toolbar-row mass-actions">
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.add('collapsed'))" class="button">全部折叠</button>
         </div>
@@ -624,6 +713,15 @@ DASHBOARD_HTML = """<!doctype html>
       </div>
     </section>
 
+    <section class="mobile-nav mobile-only glass-panel" id="mobileNav">
+      <div class="mobile-nav-row">
+        <button type="button" id="mobileRunsButton" class="mobile-nav-button" onclick="selectMobileFocus('runs')">Runs</button>
+        <button type="button" id="mobileSubmitButton" class="mobile-nav-button" onclick="selectMobileFocus('submit')">Prepare</button>
+        <button type="button" id="mobileInfoButton" class="mobile-nav-button" onclick="selectMobileFocus('info')">Info</button>
+      </div>
+      <div id="mobileFocusMeta" class="mobile-nav-meta">手机端优先显示 Runs 和 Prepare & Submit。</div>
+    </section>
+
     <section class="layout">
       <aside class="glass-panel rail" id="targetRail">
         <!-- Target Rail updated by JS -->
@@ -631,7 +729,7 @@ DASHBOARD_HTML = """<!doctype html>
 
       <main class="content">
         <!-- Overview -->
-        <section class="glass-panel panel">
+        <section id="overviewPanel" class="glass-panel panel" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Overview</div>
@@ -647,7 +745,7 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
-        <section class="glass-panel panel">
+        <section id="runsPanel" class="glass-panel panel" data-mobile-focus="runs">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Automation</div>
@@ -729,7 +827,7 @@ DASHBOARD_HTML = """<!doctype html>
         </section>
 
         <!-- Submission -->
-        <section class="glass-panel panel collapsed">
+        <section id="submitPanel" class="glass-panel panel collapsed" data-mobile-focus="submit">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Submission</div>
@@ -754,6 +852,11 @@ DASHBOARD_HTML = """<!doctype html>
                     <div class="form-group">
                       <span class="form-label">本地任务目录</span>
                       <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
+                      <div class="mobile-only muted upload-hint">桌面端可直接选目录；手机端如果浏览器不支持目录选择，可改传一个 ZIP 包。</div>
+                    </div>
+                    <div class="form-group mobile-only">
+                      <span class="form-label">ZIP 包 (移动端备用)</span>
+                      <input id="folderZipInput" class="input-control" type="file" accept=".zip,application/zip">
                     </div>
                     <div class="form-group">
                       <span class="form-label">任务名 (可选)</span>
@@ -795,6 +898,11 @@ DASHBOARD_HTML = """<!doctype html>
                     <div class="form-group">
                       <span class="form-label">本地输入目录</span>
                       <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
+                      <div class="mobile-only muted upload-hint">手机端若目录选择不可用，可上传一个 ZIP 包；这时浏览器端不会预览包内文件。</div>
+                    </div>
+                    <div class="form-group mobile-only">
+                      <span class="form-label">ZIP 包 (移动端备用)</span>
+                      <input id="templateZipInput" class="input-control" type="file" accept=".zip,application/zip">
                     </div>
                     <div class="form-group">
                       <span class="form-label">任务名 (可选)</span>
@@ -840,7 +948,7 @@ DASHBOARD_HTML = """<!doctype html>
         </section>
 
         <!-- Template Library -->
-        <section class="glass-panel panel collapsed">
+        <section id="templateLibraryPanel" class="glass-panel panel collapsed" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Template Library</div>
@@ -890,7 +998,7 @@ DASHBOARD_HTML = """<!doctype html>
         </section>
 
         <!-- Resource Planner -->
-        <section class="glass-panel panel">
+        <section id="plannerPanel" class="glass-panel panel" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Resource Planner</div>
@@ -973,6 +1081,9 @@ DASHBOARD_HTML = """<!doctype html>
       localRunsDbPath: "",
       selectedRunId: null,
       snapshotRetryTimer: null,
+      mobileMode: false,
+      mobileFocus: "runs",
+      forceMobileMode: false,
     };
 
     const sessionState = {
@@ -984,12 +1095,22 @@ DASHBOARD_HTML = """<!doctype html>
 
     // DOM Elements
     const els = {
+      mobileNav: document.getElementById("mobileNav"),
+      mobileRunsButton: document.getElementById("mobileRunsButton"),
+      mobileSubmitButton: document.getElementById("mobileSubmitButton"),
+      mobileInfoButton: document.getElementById("mobileInfoButton"),
+      mobileFocusMeta: document.getElementById("mobileFocusMeta"),
       targetRail: document.getElementById("targetRail"),
       refreshButton: document.getElementById("refreshButton"),
       autoButton: document.getElementById("autoButton"),
       statusPill: document.getElementById("statusPill"),
       lastUpdated: document.getElementById("lastUpdated"),
       clientError: document.getElementById("clientError"),
+      overviewPanel: document.getElementById("overviewPanel"),
+      runsPanel: document.getElementById("runsPanel"),
+      submitPanel: document.getElementById("submitPanel"),
+      templateLibraryPanel: document.getElementById("templateLibraryPanel"),
+      plannerPanel: document.getElementById("plannerPanel"),
       overviewTitle: document.getElementById("overviewTitle"),
       overviewMeta: document.getElementById("overviewMeta"),
       summaryGrid: document.getElementById("summaryGrid"),
@@ -1029,6 +1150,7 @@ DASHBOARD_HTML = """<!doctype html>
       generatedSubmitPane: document.getElementById("generatedSubmitPane"),
       
       folderInput: document.getElementById("folderInput"),
+      folderZipInput: document.getElementById("folderZipInput"),
       jobNameInput: document.getElementById("jobNameInput"),
       projectNameInput: document.getElementById("projectNameInput"),
       projectNameSuggestions: document.getElementById("projectNameSuggestions"),
@@ -1041,6 +1163,7 @@ DASHBOARD_HTML = """<!doctype html>
       
       tSoftSelect: document.getElementById("templateSoftwareSelect"),
       tFolderInput: document.getElementById("templateFolderInput"),
+      tZipInput: document.getElementById("templateZipInput"),
       tJobNameInput: document.getElementById("templateJobNameInput"),
       tProjectNameInput: document.getElementById("templateProjectNameInput"),
       tInputFileSelect: document.getElementById("templateInputFileSelect"),
@@ -1053,6 +1176,81 @@ DASHBOARD_HTML = """<!doctype html>
       tPreviewGrid: document.getElementById("templatePreviewGrid"),
       tSubResult: document.getElementById("templateSubmitResult")
     };
+
+    const mobileFocuses = new Set(["runs", "submit", "info"]);
+    const normalizeMobileFocus = (value) => {
+      const focus = String(value || "").trim().toLowerCase();
+      return mobileFocuses.has(focus) ? focus : "runs";
+    };
+    const readCurrentURL = () => new URL(window.location.href);
+    const updateURLSearchParam = (name, value) => {
+      if (!window.history || typeof window.history.replaceState !== "function") return;
+      const url = readCurrentURL();
+      if (value) {
+        url.searchParams.set(name, value);
+      } else {
+        url.searchParams.delete(name);
+      }
+      window.history.replaceState({}, "", url.toString());
+    };
+    const currentUploadSelection = (folderInput, zipInput) => {
+      const zipFiles = Array.from(zipInput?.files || []);
+      if (zipFiles.length) return {files: zipFiles, source: "zip"};
+      return {files: Array.from(folderInput?.files || []), source: "directory"};
+    };
+    const zipStem = (file) => String(file?.name || "").replace(/\\.zip$/i, "") || "uploaded-task";
+    const ensureMobileFocusPanelsExpanded = (focus) => {
+      const groups = {
+        runs: [els.runsPanel],
+        submit: [els.submitPanel],
+        info: [els.overviewPanel],
+      };
+      (groups[focus] || []).forEach((panel) => {
+        if (panel) panel.classList.remove("collapsed");
+      });
+    };
+    const syncMobileFocusButtons = () => {
+      [
+        ["runs", els.mobileRunsButton],
+        ["submit", els.mobileSubmitButton],
+        ["info", els.mobileInfoButton],
+      ].forEach(([focus, button]) => {
+        if (!button) return;
+        const active = state.mobileFocus === focus;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      const bits = [];
+      if (state.selectedTarget) bits.push(`Target ${state.selectedTarget}`);
+      if (state.mobileFocus === "runs") {
+        bits.push("优先查看 run 列表、详情、审批和远程导入。");
+      } else if (state.mobileFocus === "submit") {
+        bits.push("优先显示 Prepare & Submit，适合手机上快速提交。");
+      } else {
+        bits.push("查看 Overview、模板覆盖和队列建议。");
+      }
+      updateElementText(els.mobileFocusMeta, bits.join(" · "));
+    };
+    const applyMobileLayoutMode = () => {
+      const mobile = state.forceMobileMode;
+      state.mobileMode = mobile;
+      document.body.classList.toggle("mobile-focus-mode", mobile);
+      document.body.dataset.mobileFocus = state.mobileFocus;
+      if (mobile) ensureMobileFocusPanelsExpanded(state.mobileFocus);
+      syncMobileFocusButtons();
+    };
+    window.selectMobileFocus = (focus) => {
+      state.mobileFocus = normalizeMobileFocus(focus);
+      document.body.dataset.mobileFocus = state.mobileFocus;
+      ensureMobileFocusPanelsExpanded(state.mobileFocus);
+      syncMobileFocusButtons();
+      updateURLSearchParam("tab", state.mobileFocus);
+    };
+
+    const initialURL = readCurrentURL();
+    const initialPath = String(initialURL.pathname || "/").replace(/\\/+$/, "") || "/";
+    state.forceMobileMode = Boolean(window.__AUTOSIMLAB_MOBILE_MODE) || initialURL.searchParams.get("mobile") === "1" || initialPath === "/mobile";
+    state.mobileFocus = normalizeMobileFocus(initialURL.searchParams.get("tab"));
 
     const escapeHtml = (v) => String(v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
     const encodeDataValue = (v) => encodeURIComponent(String(v ?? ""));
@@ -1515,9 +1713,12 @@ DASHBOARD_HTML = """<!doctype html>
       if (state.submissionMode === "auto") {
         modeHelp = "优先检查目录根部是否已有 *.pbs / *.slurm 提交脚本；如果有就直接提交，否则按下面的软件模板自动生成脚本后提交。";
       } else if (state.submissionMode === "generated") {
-        modeHelp = "忽略已有脚本，按下面的软件模板自动生成 PBS 脚本后提交。";
+        modeHelp = "忽略已有脚本，按下面的软件模板自动生成脚本后提交。";
       } else if (modes.length > 1) {
         modeHelp = "上传已包含提交脚本的目录直接提交。根目录支持 `job.pbs` / `job.slurm`，也支持单个 *.pbs / *.slurm 文件自动识别。";
+      }
+      if (state.mobileMode) {
+        modeHelp += " 手机端如果目录选择不可用，可改上传一个 ZIP 包。";
       }
       updateElementText(els.submissionModeHelp, modeHelp);
 
@@ -1723,6 +1924,9 @@ DASHBOARD_HTML = """<!doctype html>
           state.selectedRunId = null;
         } else if (state.selectedRunId && !availableRunIds.has(state.selectedRunId)) {
           state.selectedRunId = null;
+        }
+        if (!state.selectedRunId && state.mobileMode && state.runGroups.length > 0) {
+          state.selectedRunId = state.runGroups[0].runs[0]?.run_id || null;
         }
         renderRunsPanel();
         if (state.selectedRunId) {
@@ -2151,11 +2355,14 @@ DASHBOARD_HTML = """<!doctype html>
       if(els.taskProfileSelect.disabled !== disabled) els.taskProfileSelect.disabled = disabled;
       if(els.queueSelect.disabled !== disabled) els.queueSelect.disabled = disabled;
       if(els.folderInput.disabled !== disabled) els.folderInput.disabled = disabled;
+      if(els.folderZipInput.disabled !== disabled) els.folderZipInput.disabled = disabled;
       if(els.jobNameInput.disabled !== disabled) els.jobNameInput.disabled = disabled;
       if(els.projectNameInput.disabled !== disabled) els.projectNameInput.disabled = disabled;
       if(els.submitButton.disabled !== disabled) els.submitButton.disabled = disabled;
       
-      const btnTxt = disabled ? (!target.submit_root ? "No Remote Root" : "Offline") : "等待任务目录";
+      const btnTxt = disabled
+        ? (!target.submit_root ? "No Remote Root" : "Offline")
+        : (state.mobileMode ? "等待目录 / ZIP" : "等待任务目录");
       if(els.submitStatus.textContent !== btnTxt) {
         els.submitStatus.textContent = btnTxt;
         els.submitStatus.className = "status-pill " + (disabled?"warn":"");
@@ -2172,7 +2379,10 @@ DASHBOARD_HTML = """<!doctype html>
     function renderTemplatePanel(payload) {
       const { ensure, target, resources, generated_templates: tpls, submission_context: sub } = payload;
       const disabled = !ensure.ok || !resources || !target.submit_root || !tpls || tpls.length===0;
-      const templateRecommendation = recommendTemplateSoftwareFromFiles(tpls || [], Array.from(els.tFolderInput.files || []));
+      const templateUpload = currentUploadSelection(els.tFolderInput, els.tZipInput);
+      const templateRecommendation = templateUpload.source === "directory"
+        ? recommendTemplateSoftwareFromFiles(tpls || [], templateUpload.files)
+        : null;
 
       const items = (tpls||[]).map(t => ({label: t.software.toUpperCase(), value: t.software}));
       const recommendedSoftware = (!state.templateSoftwareDirty && templateRecommendation?.software) ? templateRecommendation.software : null;
@@ -2188,7 +2398,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.tQueueSelect.value = selectedTpl.recommended_queue;
       }
 
-      [els.tSoftSelect, els.tFolderInput, els.tJobNameInput, els.tProjectNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
+      [els.tSoftSelect, els.tFolderInput, els.tZipInput, els.tJobNameInput, els.tProjectNameInput, els.tQueueSelect, els.tPpn, els.tWalltime, els.tSubBtn].forEach(el => {
         if(el.disabled !== disabled) el.disabled = disabled;
       });
 
@@ -2197,7 +2407,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.tSubStatus.className = "status-pill warn";
         updateElementHTML(els.tNotes, "Software templates are configured in code. Upload inputs to generate PBS.");
       } else {
-        els.tSubStatus.textContent = "等待目录选择";
+        els.tSubStatus.textContent = state.mobileMode ? "等待目录 / ZIP" : "等待目录选择";
         els.tSubStatus.className = "status-pill";
       }
       updateElementText(els.tSubBtn, state.submissionMode === "auto" ? "自动判断并提交" : "生成脚本并提交");
@@ -2215,14 +2425,19 @@ DASHBOARD_HTML = """<!doctype html>
         } else if (templateRecommendation && !templateRecommendation.software) {
           noteBits.push(templateRecommendation.reason);
         }
-        const batchSelection = detectBatchSubdirectoryUpload(Array.from(els.tFolderInput.files || []));
+        const batchSelection = templateUpload.source === "directory"
+          ? detectBatchSubdirectoryUpload(templateUpload.files)
+          : {enabled: false, subdirectories: []};
         if (batchSelection.enabled) {
           noteBits.push(`Batch mode detected: ${batchSelection.subdirectories.length} top-level subdirectories will become separate attempts in one project.`);
+        }
+        if (state.mobileMode && templateUpload.source === "zip") {
+          noteBits.push("ZIP upload selected. Browser-side file inspection is unavailable; software and input-file detection will be finalized server-side.");
         }
         if (profile?.recommended_now?.queue) noteBits.push(`Task profile ${profile.name} defaults to ${profile.recommended_now.queue}.`);
         if (defaultPpn) noteBits.push(`Whole-node default PPN: ${defaultPpn}.`);
         updateElementText(els.tNotes, noteBits.filter(Boolean).join(" "));
-        syncTemplateInputFiles(selectedTpl);
+        syncTemplateInputFiles(selectedTpl, templateUpload.source === "directory" ? templateUpload.files : []);
       }
 
       const pHTML = `<div class="form-group"><span class="form-label">Cluster</span><div style="font-weight:600">${escapeHtml(target.name)}</div></div>
@@ -2233,8 +2448,7 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.tPreviewGrid, pHTML);
     }
 
-    function syncTemplateInputFiles(selectedTpl) {
-      const files = Array.from(els.tFolderInput.files || []);
+    function syncTemplateInputFiles(selectedTpl, files) {
       const exts = selectedTpl?.input_extensions || [];
       if(!exts.length) {
         syncSelectOptions(els.tInputFileSelect, []);
@@ -2250,7 +2464,7 @@ DASHBOARD_HTML = """<!doctype html>
         })
         .filter(n => exts.some(e=>n.toLowerCase().endsWith(e)));
       syncSelectOptions(els.tInputFileSelect, valid.map(v => ({label: v, value: v})));
-      els.tInputFileSelect.disabled = false;
+      els.tInputFileSelect.disabled = valid.length === 0;
     }
 
     function formatBatchSubmitResult(data) {
@@ -2280,13 +2494,18 @@ DASHBOARD_HTML = """<!doctype html>
 
     async function submitUploadedTask() {
       if (!state.currentPayload) return;
-      const files = Array.from(els.folderInput.files || []);
+      const uploadSelection = currentUploadSelection(els.folderInput, els.folderZipInput);
+      const files = uploadSelection.files;
       if(files.length === 0) {
-        els.submitStatus.textContent = "无文件"; return;
+        els.submitStatus.textContent = "无目录或 ZIP"; return;
       }
-      const batchSelection = detectBatchSubdirectoryUpload(files);
+      const batchSelection = uploadSelection.source === "directory"
+        ? detectBatchSubdirectoryUpload(files)
+        : {enabled: false, subdirectories: []};
       els.submitButton.disabled = true;
-      els.submitStatus.textContent = batchSelection.enabled ? "Submitting batch..." : "Uploading...";
+      els.submitStatus.textContent = batchSelection.enabled
+        ? "Submitting batch..."
+        : (uploadSelection.source === "zip" ? "Uploading ZIP..." : "Uploading...");
       els.submitResult.className = "submit-result hidden";
       
       const fd = new FormData();
@@ -2319,16 +2538,21 @@ DASHBOARD_HTML = """<!doctype html>
 
     async function submitGeneratedTask() {
       if (!state.currentPayload) return;
-      const files = Array.from(els.tFolderInput.files || []);
+      const uploadSelection = currentUploadSelection(els.tFolderInput, els.tZipInput);
+      const files = uploadSelection.files;
       if(files.length === 0) {
-        els.tSubStatus.textContent = "无文件"; return;
+        els.tSubStatus.textContent = "无目录或 ZIP"; return;
       }
-      const batchSelection = detectBatchSubdirectoryUpload(files);
+      const batchSelection = uploadSelection.source === "directory"
+        ? detectBatchSubdirectoryUpload(files)
+        : {enabled: false, subdirectories: []};
       const selectedTpl = (state.currentPayload.generated_templates || []).find(t => t.software === els.tSoftSelect.value) || null;
       els.tSubBtn.disabled = true;
       els.tSubStatus.textContent = batchSelection.enabled
         ? "Submitting batch..."
-        : (state.submissionMode === "auto" ? "Detecting..." : "Generating...");
+        : (uploadSelection.source === "zip"
+          ? "Uploading ZIP..."
+          : (state.submissionMode === "auto" ? "Detecting..." : "Generating..."));
       els.tSubResult.className = "submit-result hidden";
 
       const fd = new FormData();
@@ -2372,7 +2596,7 @@ DASHBOARD_HTML = """<!doctype html>
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Failed to load targets");
       state.targets = data.targets || [];
-      const currentURL = new URL(window.location.href);
+      const currentURL = readCurrentURL();
       const reqTgt = currentURL.searchParams.get("target");
       if (reqTgt && state.targets.some(t => t.name === reqTgt)) {
          state.selectedTarget = reqTgt;
@@ -2380,6 +2604,7 @@ DASHBOARD_HTML = """<!doctype html>
          state.selectedTarget = state.targets[0].name;
       }
       renderTargetRail();
+      syncMobileFocusButtons();
     }
 
     function renderTargetRail() {
@@ -2411,7 +2636,9 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementText(els.runImportToggleButton, "Import Remote Run");
       setRunImportResult("", "");
       renderRunLocalDataMeta();
+      updateURLSearchParam("target", name);
       renderTargetRail();
+      syncMobileFocusButtons();
       loadSnapshot();
     };
 
@@ -2485,9 +2712,15 @@ DASHBOARD_HTML = """<!doctype html>
     });
     els.folderInput.addEventListener("change", () => {
        const files = Array.from(els.folderInput.files || []);
+       if (files.length && els.folderZipInput.value) els.folderZipInput.value = "";
        const f = files[0];
        const batchSelection = detectBatchSubdirectoryUpload(files);
        if(f && !els.jobNameInput.value && !batchSelection.enabled) els.jobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
+    });
+    els.folderZipInput.addEventListener("change", () => {
+       const zipFile = Array.from(els.folderZipInput.files || [])[0];
+       if (zipFile && els.folderInput.value) els.folderInput.value = "";
+       if (zipFile && !els.jobNameInput.value) els.jobNameInput.value = zipStem(zipFile);
     });
     els.taskProfileSelect.addEventListener("change", () => {
       state.submitQueueDirty = false;
@@ -2496,11 +2729,19 @@ DASHBOARD_HTML = """<!doctype html>
     els.queueSelect.addEventListener("change", () => { state.submitQueueDirty = true; });
     els.tFolderInput.addEventListener("change", () => {
        const files = Array.from(els.tFolderInput.files || []);
+       if (files.length && els.tZipInput.value) els.tZipInput.value = "";
        const f = files[0];
        const batchSelection = detectBatchSubdirectoryUpload(files);
        if(f && !els.tJobNameInput.value && !batchSelection.enabled) els.tJobNameInput.value = (f.webkitRelativePath||f.name).split('/')[0];
        state.templateSoftwareDirty = false;
        renderTemplatePanel(state.currentPayload); // refresh files
+    });
+    els.tZipInput.addEventListener("change", () => {
+       const zipFile = Array.from(els.tZipInput.files || [])[0];
+       if (zipFile && els.tFolderInput.value) els.tFolderInput.value = "";
+       if (zipFile && !els.tJobNameInput.value) els.tJobNameInput.value = zipStem(zipFile);
+       state.templateSoftwareDirty = false;
+       if(state.currentPayload) renderTemplatePanel(state.currentPayload);
     });
     els.tSoftSelect.addEventListener("change", () => {
       state.templateSoftwareDirty = true;
@@ -2516,6 +2757,7 @@ DASHBOARD_HTML = """<!doctype html>
     els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
+    window.addEventListener("resize", applyMobileLayoutMode);
     window.addEventListener("beforeunload", sendSessionDisconnect);
     window.addEventListener("pagehide", () => {
       stopSessionHeartbeat();
@@ -2530,8 +2772,10 @@ DASHBOARD_HTML = """<!doctype html>
     });
 
     // Boot
+    applyMobileLayoutMode();
     startSessionHeartbeat();
     loadTargets().then(() => {
+        applyMobileLayoutMode();
         loadSnapshot();
         if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     }).catch((err) => {
