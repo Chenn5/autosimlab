@@ -54,10 +54,7 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 ## 目录结构
 
 ```text
-config/net/
-  profiles.yaml
-  targets.yaml
-  monitoring.yaml
+config/net/                 # sample config only
 scripts/
   autosimlab
   autosimlab-net
@@ -72,11 +69,13 @@ launch_dashboard.command
 
 ### 1. 配置集群与网络
 
-先根据本地环境修改：
+真实运行配置建议放在：
 
-- `config/net/profiles.yaml`
-- `config/net/targets.yaml`
-- `config/net/monitoring.yaml`
+- `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
+- `~/Library/Application Support/autosimlab/config/net/targets.yaml`
+- `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
+
+仓库里的 `config/net/*.yaml` 只保留样例，不建议直接写入真实集群配置。
 
 至少需要确认：
 
@@ -96,14 +95,14 @@ ssh -G <alias>
 ```bash
 python3 scripts/autosimlab-net doctor
 python3 scripts/autosimlab-net sync-rules
-python3 scripts/autosimlab-net ensure zstu_grjin
+python3 scripts/autosimlab-net ensure <target>
 ```
 
 ### 3. 查看资源与打开看板
 
 ```bash
-python3 scripts/autosimlab resources zstu_grjin
-python3 scripts/autosimlab resources gengzi --json
+python3 scripts/autosimlab resources <target>
+python3 scripts/autosimlab resources <target> --json
 python3 scripts/autosimlab dashboard --open
 ```
 
@@ -118,11 +117,89 @@ python3 scripts/autosimlab dashboard-session --open
 ### 4. 准备提交与 automation run
 
 ```bash
-python3 scripts/autosimlab prepare-submit gengzi --open
-python3 scripts/autosimlab run create --software cp2k --target zstu_grjin --input-dir ./cp2k-case
+python3 scripts/autosimlab prepare-submit <target> --open
+python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case
 python3 scripts/autosimlab run list
 python3 scripts/autosimlab run show <run_id>
 python3 scripts/autosimlab worker --once
+```
+
+## 新 Mac 一键部署
+
+如果你已经把仓库 clone 到新 Mac，可以直接在仓库根目录运行：
+
+```bash
+./bootstrap_mac.command
+```
+
+这个脚本会：
+
+- 自动选择或安装 `Python 3.12`
+- 创建仓库内的 `.venv`
+- 执行 `pip install -e .`
+- 可选导入旧机器上的 `config/net/*.yaml` 到 `~/Library/Application Support/autosimlab/config/net`
+- 可选导入旧机器上的 `~/.ssh` 与 `~/Library/Application Support/autosimlab`
+- 可选安装 `launchd` worker
+
+如果你想从旧 Mac 先打一个迁移包，在旧机器上运行：
+
+```bash
+./export_mac_bundle.command
+```
+
+它会默认导出：
+
+- 当前生效的 `config/net/*.yaml`
+- `~/.ssh`
+- `~/Library/Application Support/autosimlab`
+
+然后把生成的 `tar.gz` 拷到新 Mac，在新机器上直接导入：
+
+```bash
+./bootstrap_mac.command \
+  --bundle ~/Desktop/autosimlab-migration-my-mac-20260317-103000.tar.gz \
+  --install-worker \
+  --run-doctor
+```
+
+如果旧 Mac 已开启 SSH，可以直接从新 Mac 拉取旧配置：
+
+```bash
+./bootstrap_mac.command \
+  --source-repo youruser@old-mac.local:/Users/youruser/autosimlab \
+  --source-home youruser@old-mac.local:/Users/youruser \
+  --install-worker \
+  --run-doctor \
+  --yes
+```
+
+如果你只想先把环境装起来，也可以不传任何参数，后续再手动调整：
+
+- `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
+- `~/Library/Application Support/autosimlab/config/net/targets.yaml`
+- `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
+- `~/.ssh/config`
+
+## 日常一键更新
+
+当 GUI 软件和 `~/.ssh` 已经在这台 Mac 上稳定可用后，平时更新仓库可以直接运行：
+
+```bash
+./update_mac.command
+```
+
+如果你还想顺手跑一遍网络检查并重启后台 worker：
+
+```bash
+./update_mac.command --run-doctor --restart-worker
+```
+
+如果你想把另一台 Mac 上最新的本机配置也同步过来，可以配合 bundle：
+
+```bash
+./update_mac.command \
+  --bundle ~/Desktop/autosimlab-migration-my-mac-20260317-103000.tar.gz \
+  --run-doctor
 ```
 
 ## 当前 live monitor 开发重点

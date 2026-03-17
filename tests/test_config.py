@@ -191,3 +191,97 @@ def test_run_repository_migrates_legacy_database_file(tmp_path: Path, monkeypatc
     assert migrated_path == tmp_path / "autosimlab" / "runs.sqlite3"
     assert migrated_path.exists()
     assert repo.path == migrated_path
+
+
+def test_load_config_prefers_local_app_support_files(tmp_path: Path, monkeypatch) -> None:
+    project_root = tmp_path / "project"
+    project_config = project_root / "config" / "net"
+    project_config.mkdir(parents=True)
+    (project_config / "profiles.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "clash": {
+                        "kind": "clash",
+                        "backend": "clash_api",
+                        "controller_socket": "/tmp/project.sock",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (project_config / "targets.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "targets": {
+                    "clusterA": {
+                        "kind": "hpc",
+                        "vpn_profile": "easyconnect",
+                        "scheduler": "pbs",
+                        "submit_root": "~/autosimlab-runs/project",
+                        "ssh_alias": "project-cluster",
+                        "submit_command": "qsub",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (project_config / "monitoring.yaml").write_text(
+        yaml.safe_dump({"profiles": {"cp2k_aimd_default": {"polling": {"interval_seconds": 60}}}}),
+        encoding="utf-8",
+    )
+
+    app_support_root = tmp_path / "app-support"
+    local_config = app_support_root / "autosimlab" / "config" / "net"
+    local_config.mkdir(parents=True)
+    (local_config / "profiles.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "clash": {
+                        "kind": "clash",
+                        "backend": "clash_api",
+                        "controller_socket": "/tmp/local.sock",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (local_config / "targets.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "targets": {
+                    "clusterA": {
+                        "kind": "hpc",
+                        "vpn_profile": "easyconnect",
+                        "scheduler": "slurm",
+                        "submit_root": "~/autosimlab-runs/local",
+                        "ssh_alias": "local-cluster",
+                        "submit_command": "sbatch",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    (local_config / "monitoring.yaml").write_text(
+        yaml.safe_dump({"profiles": {"cp2k_aimd_default": {"polling": {"interval_seconds": 15}}}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("autosimlab.config.PROJECT_ROOT", project_root)
+    monkeypatch.setattr("autosimlab.config.PROJECT_CONFIG_ROOT", project_config)
+    monkeypatch.setattr("autosimlab.config.DEFAULT_PROFILES_PATH", project_config / "profiles.yaml")
+    monkeypatch.setattr("autosimlab.config.DEFAULT_TARGETS_PATH", project_config / "targets.yaml")
+    monkeypatch.setattr("autosimlab.config.DEFAULT_MONITORING_PATH", project_config / "monitoring.yaml")
+    monkeypatch.setattr("autosimlab.system.APP_SUPPORT_ROOT", app_support_root)
+
+    config = load_config()
+
+    assert str(config.profile("clash").controller_socket) == "/tmp/local.sock"
+    assert config.target("clusterA").scheduler == "slurm"
+    assert config.target("clusterA").submit_root == "~/autosimlab-runs/local"
+    assert config.monitoring_profile("cp2k_aimd_default").polling["interval_seconds"] == 15

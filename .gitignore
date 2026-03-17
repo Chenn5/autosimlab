@@ -1,5 +1,8 @@
 __pycache__/
 .pytest_cache/
+.venv/
+.playwright-cli/
+*.egg-info/
 *.pyc
 .DS_Store
 runtime/

@@ -7,12 +7,33 @@ from typing import Any
 import yaml
 
 from .models import AppConfig, MonitoringProfile, Probe, Profile, Target, TargetAccount, normalize_task_profiles
+from . import system
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_PROFILES_PATH = PROJECT_ROOT / "config" / "net" / "profiles.yaml"
-DEFAULT_TARGETS_PATH = PROJECT_ROOT / "config" / "net" / "targets.yaml"
-DEFAULT_MONITORING_PATH = PROJECT_ROOT / "config" / "net" / "monitoring.yaml"
+PROJECT_CONFIG_ROOT = PROJECT_ROOT / "config" / "net"
+DEFAULT_PROFILES_PATH = PROJECT_CONFIG_ROOT / "profiles.yaml"
+DEFAULT_TARGETS_PATH = PROJECT_CONFIG_ROOT / "targets.yaml"
+DEFAULT_MONITORING_PATH = PROJECT_CONFIG_ROOT / "monitoring.yaml"
+
+
+def app_support_config_root() -> Path:
+    return system.APP_SUPPORT_ROOT / system.CURRENT_APP_SLUG / "config" / "net"
+
+
+def default_profiles_path() -> Path:
+    local_path = app_support_config_root() / "profiles.yaml"
+    return local_path if local_path.exists() else DEFAULT_PROFILES_PATH
+
+
+def default_targets_path() -> Path:
+    local_path = app_support_config_root() / "targets.yaml"
+    return local_path if local_path.exists() else DEFAULT_TARGETS_PATH
+
+
+def default_monitoring_path() -> Path:
+    local_path = app_support_config_root() / "monitoring.yaml"
+    return local_path if local_path.exists() else DEFAULT_MONITORING_PATH
 
 
 def _expand_value(value: Any, *, preserve_keys: set[str] | None = None) -> Any:
@@ -58,9 +79,9 @@ def load_config(
     targets_path: Path | None = None,
     monitoring_path: Path | None = None,
 ) -> AppConfig:
-    profiles_yaml = _load_yaml(profiles_path or DEFAULT_PROFILES_PATH)
-    targets_yaml = _load_yaml(targets_path or DEFAULT_TARGETS_PATH, preserve_keys={"submit_root"})
-    monitoring_yaml = _load_yaml(monitoring_path or DEFAULT_MONITORING_PATH)
+    profiles_yaml = _load_yaml(profiles_path or default_profiles_path())
+    targets_yaml = _load_yaml(targets_path or default_targets_path(), preserve_keys={"submit_root"})
+    monitoring_yaml = _load_yaml(monitoring_path or default_monitoring_path())
 
     profiles: dict[str, Profile] = {}
     for name, raw in profiles_yaml.get("profiles", {}).items():

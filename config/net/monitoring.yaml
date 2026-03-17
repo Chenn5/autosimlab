@@ -1,3 +1,6 @@
+# Sample config only.
+# Put real machine-local config in:
+# ~/Library/Application Support/autosimlab/config/net/monitoring.yaml
 profiles:
   cp2k_aimd_default:
     polling:

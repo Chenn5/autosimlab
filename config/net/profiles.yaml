@@ -1,9 +1,12 @@
+# Sample config only.
+# Put real machine-local config in:
+# ~/Library/Application Support/autosimlab/config/net/profiles.yaml
 profiles:
   clash:
     kind: clash
     backend: clash_api
-    controller_socket: /tmp/verge/verge-mihomo.sock
-    source_config_path: ~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/clash-verge.yaml
+    controller_socket: /tmp/example-clash.sock
+    source_config_path: ~/Library/Application Support/example-clash/config.yaml
     managed_config_path: ~/Library/Application Support/autosimlab/clash-managed.yaml
     portal_domains: []
     resource_domains: []
@@ -21,7 +24,7 @@ profiles:
       - ECAgent
       - EasyMonitor
     portal_domains:
-      - sslvpn.zstu.edu.cn
+      - sslvpn.example.edu
     resource_ips: []
     resource_cidrs: []
     keychain_service: null
@@ -38,7 +41,7 @@ profiles:
       - HillstoneSecureConnect
       - HillstoneSecureConnectService
     portal_domains:
-      - hpc.gengzicompute.com
+      - hpc.example.org
     resource_ips: []
     resource_cidrs: []
     keychain_service: null

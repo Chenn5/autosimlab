@@ -1,11 +1,14 @@
+# Sample config only.
+# Put real machine-local config in:
+# ~/Library/Application Support/autosimlab/config/net/targets.yaml
 targets:
-  zstu_grjin:
+  cluster_pbs_a:
     kind: hpc
     vpn_profile: easyconnect
     scheduler: pbs
-    submit_root: ~/autosimlab-runs/zstu_grjin
-    description: ZSTU HPC via EasyConnect
-    ssh_alias: zstu
+    submit_root: ~/autosimlab-runs/cluster_pbs_a
+    description: Example PBS cluster
+    ssh_alias: cluster-pbs-a
     resource_domains: []
     resource_ips: []
     # Keep routing as narrow as possible by default: only the resolved login host
@@ -22,13 +25,13 @@ targets:
       gpumd: gpu_fullnode
       deepmd: gpu_fullnode
 
-  zstu_zqjiang:
+  cluster_pbs_b:
     kind: hpc
     vpn_profile: easyconnect
     scheduler: pbs
-    submit_root: ~/autosimlab-runs/zstu_zqjiang
-    description: ZSTU HPC via EasyConnect
-    ssh_alias: zstu2
+    submit_root: ~/autosimlab-runs/cluster_pbs_b
+    description: Second example PBS cluster
+    ssh_alias: cluster-pbs-b
     resource_domains: []
     resource_ips: []
     resource_cidrs: []
@@ -42,13 +45,13 @@ targets:
       gpumd: gpu_fullnode
       deepmd: gpu_fullnode
 
-  gengzi:
+  cluster_slurm_gpu:
     kind: hpc
     vpn_profile: hillstone
     scheduler: slurm
-    submit_root: ~/autosimlab-runs/gengzi
-    description: Gengzi HPC via Hillstone
-    ssh_alias: gengzi
+    submit_root: ~/autosimlab-runs/cluster_slurm_gpu
+    description: Example Slurm GPU cluster
+    ssh_alias: cluster-slurm-gpu
     resource_domains: []
     resource_ips: []
     resource_cidrs: []
