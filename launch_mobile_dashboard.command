@@ -12,12 +12,12 @@ set -euo pipefail
 # Optional environment variables for one-off overrides:
 #   AUTOSIMLAB_MOBILE_PORT=8899 ./launch_mobile_dashboard.command
 #   AUTOSIMLAB_TAILSCALE_HOST=autosimlab-home ./launch_mobile_dashboard.command
-#   AUTOSIMLAB_MOBILE_BIND_HOST=100.x.y.z ./launch_mobile_dashboard.command
+#   AUTOSIMLAB_MOBILE_BIND_HOST=100.118.102.54 ./launch_mobile_dashboard.command
 #   AUTOSIMLAB_MOBILE_DISPLAY_HOST=autosimlab-home.ts.net ./launch_mobile_dashboard.command
 #   AUTOSIMLAB_MOBILE_PRINT_ONLY=1 ./launch_mobile_dashboard.command
 #
 # Notes:
-# - By default the server binds to the current Tailscale IPv4.
+# - By default the server binds to 100.118.102.54.
 # - DISPLAY_HOST only changes the printed URL hint.
 # - PRINT_ONLY=1 prints detected URLs without starting the server.
 
@@ -28,7 +28,8 @@ VENV_PYTHON="$ROOT/.venv/bin/python"
 CLI_SCRIPT="$ROOT/scripts/autosimlab"
 PORT="${AUTOSIMLAB_MOBILE_PORT:-8787}"
 TAILSCALE_HOST="${AUTOSIMLAB_TAILSCALE_HOST:-autosimlab-home}"
-BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-}"
+DEFAULT_TAILSCALE_IP="100.118.102.54"
+BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-$DEFAULT_TAILSCALE_IP}"
 PRINT_ONLY="${AUTOSIMLAB_MOBILE_PRINT_ONLY:-0}"
 DISPLAY_HOST="${AUTOSIMLAB_MOBILE_DISPLAY_HOST:-}"
 
@@ -76,16 +77,6 @@ fi
 TAILSCALE_IP="$(detect_tailscale_ipv4 || true)"
 TAILSCALE_DNS_NAME="$(detect_tailscale_dns_name || true)"
 
-if [[ -z "$BIND_HOST" ]]; then
-  if [[ -n "$TAILSCALE_IP" ]]; then
-    BIND_HOST="$TAILSCALE_IP"
-  else
-    echo "Could not detect a Tailscale IPv4 address." >&2
-    echo "Start Tailscale first, or rerun with AUTOSIMLAB_MOBILE_BIND_HOST=<tailscale-ip>." >&2
-    exit 1
-  fi
-fi
-
 echo "AutoSimLab mobile dashboard"
 echo "Bind host: $BIND_HOST"
 echo "Port: $PORT"
@@ -95,6 +86,9 @@ if [[ -n "$TAILSCALE_DNS_NAME" && "$TAILSCALE_DNS_NAME" != "$DISPLAY_HOST" ]]; t
 fi
 if [[ -n "$TAILSCALE_IP" ]]; then
   echo "Tailscale IPv4: $TAILSCALE_IP"
+fi
+if [[ -n "$TAILSCALE_IP" && "$TAILSCALE_IP" != "$BIND_HOST" ]]; then
+  echo "Warning: current Tailscale IPv4 differs from bind host."
 fi
 echo "Mobile URL: http://$DISPLAY_HOST:$PORT/mobile"
 echo "Runs URL: http://$DISPLAY_HOST:$PORT/mobile?tab=runs"
