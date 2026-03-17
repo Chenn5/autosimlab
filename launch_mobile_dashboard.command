@@ -1,91 +1,114 @@
 #!/bin/bash
 set -euo pipefail
 
-# AutoSimLab mobile dashboard launcher
+# AutoSimLab mobile dashboard launcher (Tailscale edition)
 #
 # Default:
 #   ./launch_mobile_dashboard.command
 #
-# This starts one dashboard service for LAN/VPN access and prints mobile URLs like:
-#   http://<current-lan-or-vpn-ip>:8787/mobile
+# This starts one dashboard service for Tailscale access and prints mobile URLs like:
+#   http://autosimlab-home:8787/mobile
 #
 # Optional environment variables for one-off overrides:
 #   AUTOSIMLAB_MOBILE_PORT=8899 ./launch_mobile_dashboard.command
-#   AUTOSIMLAB_MOBILE_BIND_HOST=192.168.50.155 ./launch_mobile_dashboard.command
-#   AUTOSIMLAB_MOBILE_DISPLAY_HOST=192.168.50.155 ./launch_mobile_dashboard.command
+#   AUTOSIMLAB_TAILSCALE_HOST=autosimlab-home ./launch_mobile_dashboard.command
+#   AUTOSIMLAB_MOBILE_BIND_HOST=100.x.y.z ./launch_mobile_dashboard.command
+#   AUTOSIMLAB_MOBILE_DISPLAY_HOST=autosimlab-home.ts.net ./launch_mobile_dashboard.command
 #   AUTOSIMLAB_MOBILE_PRINT_ONLY=1 ./launch_mobile_dashboard.command
 #
 # Notes:
-# - BIND_HOST controls which local interface the server listens on.
+# - By default the server binds to the current Tailscale IPv4.
 # - DISPLAY_HOST only changes the printed URL hint.
 # - PRINT_ONLY=1 prints detected URLs without starting the server.
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
 
+VENV_PYTHON="$ROOT/.venv/bin/python"
+CLI_SCRIPT="$ROOT/scripts/autosimlab"
 PORT="${AUTOSIMLAB_MOBILE_PORT:-8787}"
-BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-0.0.0.0}"
+TAILSCALE_HOST="${AUTOSIMLAB_TAILSCALE_HOST:-autosimlab-home}"
+BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-}"
 PRINT_ONLY="${AUTOSIMLAB_MOBILE_PRINT_ONLY:-0}"
-
-is_private_ipv4() {
-  local ip="$1"
-  [[ "$ip" == 10.* ]] && return 0
-  [[ "$ip" == 192.168.* ]] && return 0
-  [[ "$ip" =~ ^172\.(1[6-9]|2[0-9]|3[0-1])\. ]] && return 0
-  return 1
-}
-
-detect_private_ipv4() {
-  local iface ip
-
-  iface="$(route -n get default 2>/dev/null | awk '/interface:/{print $2; exit}')"
-  if [[ -n "$iface" ]]; then
-    ip="$(ipconfig getifaddr "$iface" 2>/dev/null || true)"
-    if [[ -n "$ip" ]] && is_private_ipv4 "$ip"; then
-      printf '%s\n' "$ip"
-      return 0
-    fi
-  fi
-
-  while read -r iface; do
-    [[ -n "$iface" ]] || continue
-    ip="$(ipconfig getifaddr "$iface" 2>/dev/null || true)"
-    if [[ -n "$ip" ]] && is_private_ipv4 "$ip"; then
-      printf '%s\n' "$ip"
-      return 0
-    fi
-  done < <(ifconfig -l 2>/dev/null | tr ' ' '\n')
-
-  return 1
-}
-
 DISPLAY_HOST="${AUTOSIMLAB_MOBILE_DISPLAY_HOST:-}"
+
+if [[ ! -x "$VENV_PYTHON" ]]; then
+  echo "AutoSimLab virtualenv not found at: $VENV_PYTHON" >&2
+  echo "Run ./deploy_mac.command first." >&2
+  exit 1
+fi
+
+command_exists() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+detect_tailscale_ipv4() {
+  if ! command_exists tailscale; then
+    return 1
+  fi
+  tailscale ip -4 2>/dev/null | awk 'NF { print; exit }'
+}
+
+detect_tailscale_dns_name() {
+  if ! command_exists tailscale; then
+    return 1
+  fi
+  tailscale status --json 2>/dev/null | "$VENV_PYTHON" -c '
+import json
+import sys
+
+try:
+    payload = json.load(sys.stdin)
+except Exception:
+    raise SystemExit(1)
+
+name = (payload.get("Self", {}) or {}).get("DNSName", "").rstrip(".")
+if not name:
+    raise SystemExit(1)
+print(name)
+' 2>/dev/null
+}
+
 if [[ -z "$DISPLAY_HOST" ]]; then
-  DISPLAY_HOST="$(detect_private_ipv4 || true)"
+  DISPLAY_HOST="$TAILSCALE_HOST"
+fi
+
+TAILSCALE_IP="$(detect_tailscale_ipv4 || true)"
+TAILSCALE_DNS_NAME="$(detect_tailscale_dns_name || true)"
+
+if [[ -z "$BIND_HOST" ]]; then
+  if [[ -n "$TAILSCALE_IP" ]]; then
+    BIND_HOST="$TAILSCALE_IP"
+  else
+    echo "Could not detect a Tailscale IPv4 address." >&2
+    echo "Start Tailscale first, or rerun with AUTOSIMLAB_MOBILE_BIND_HOST=<tailscale-ip>." >&2
+    exit 1
+  fi
 fi
 
 echo "AutoSimLab mobile dashboard"
 echo "Bind host: $BIND_HOST"
 echo "Port: $PORT"
-
-if [[ -n "$DISPLAY_HOST" ]]; then
-  echo "Current LAN/VPN IP: $DISPLAY_HOST"
-  echo "Mobile URL: http://$DISPLAY_HOST:$PORT/mobile"
-  echo "Runs URL: http://$DISPLAY_HOST:$PORT/mobile?tab=runs"
-  echo "Submit URL: http://$DISPLAY_HOST:$PORT/mobile?tab=submit"
-else
-  echo "Current LAN/VPN IP: not auto-detected"
-  echo "Mobile URL: http://<current-lan-or-vpn-ip>:$PORT/mobile"
+echo "Tailscale host: $DISPLAY_HOST"
+if [[ -n "$TAILSCALE_DNS_NAME" && "$TAILSCALE_DNS_NAME" != "$DISPLAY_HOST" ]]; then
+  echo "MagicDNS host: $TAILSCALE_DNS_NAME"
 fi
-
-if [[ "$BIND_HOST" == "0.0.0.0" ]]; then
-  echo "Tip: this binds all local interfaces, so if your LAN IP changes you usually only need to open the new IP on the same port/path."
+if [[ -n "$TAILSCALE_IP" ]]; then
+  echo "Tailscale IPv4: $TAILSCALE_IP"
 fi
-
-echo "Security: keep this behind trusted LAN/VPN only."
+echo "Mobile URL: http://$DISPLAY_HOST:$PORT/mobile"
+echo "Runs URL: http://$DISPLAY_HOST:$PORT/mobile?tab=runs"
+echo "Submit URL: http://$DISPLAY_HOST:$PORT/mobile?tab=submit"
+if [[ -n "$TAILSCALE_DNS_NAME" && "$TAILSCALE_DNS_NAME" != "$DISPLAY_HOST" ]]; then
+  echo "MagicDNS URL: http://$TAILSCALE_DNS_NAME:$PORT/mobile"
+fi
+if [[ -n "$TAILSCALE_IP" && "$TAILSCALE_IP" != "$DISPLAY_HOST" ]]; then
+  echo "IP URL: http://$TAILSCALE_IP:$PORT/mobile"
+fi
+echo "Security: this launcher is intended for trusted Tailscale access."
 
 if [[ "$PRINT_ONLY" == "1" ]]; then
   exit 0
 fi
 
-exec ./scripts/autosimlab dashboard --host "$BIND_HOST" --port "$PORT" "$@"
+exec "$VENV_PYTHON" "$CLI_SCRIPT" dashboard --host "$BIND_HOST" --port "$PORT" "$@"
