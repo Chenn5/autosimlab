@@ -7,3 +7,5 @@ __pycache__/
 .DS_Store
 runtime/
 dashboard.log
+AutoSimLab Local Testing.app/Contents/Resources/autosimlab-root.txt
+AutoSimLab Remote Access.app/Contents/Resources/autosimlab-root.txt
