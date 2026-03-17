@@ -124,65 +124,83 @@ python3 scripts/autosimlab run show <run_id>
 python3 scripts/autosimlab worker --once
 ```
 
-## 新 Mac 一键部署
+## Mac 部署与同步
 
-如果你已经把仓库 clone 到新 Mac，可以直接在仓库根目录运行：
+### 0. GitHub SSH 授权
 
-```bash
-./bootstrap_mac.command
-```
-
-这个脚本会：
-
-- 自动选择或安装 `Python 3.12`
-- 创建仓库内的 `.venv`
-- 执行 `pip install -e .`
-- 可选导入旧机器上的 `config/net/*.yaml` 到 `~/Library/Application Support/autosimlab/config/net`
-- 可选导入旧机器上的 `~/.ssh` 与 `~/Library/Application Support/autosimlab`
-- 可选安装 `launchd` worker
-
-如果你想从旧 Mac 先打一个迁移包，在旧机器上运行：
+如果这台 Mac 还没有完成 GitHub 授权，先执行：
 
 ```bash
-./export_mac_bundle.command
+mkdir -p ~/.ssh
+chmod 700 ~/.ssh
+ssh-keygen -t ed25519 -C "your-github-email@example.com" -f ~/.ssh/id_ed25519
+eval "$(ssh-agent -s)"
+ssh-add ~/.ssh/id_ed25519
+pbcopy < ~/.ssh/id_ed25519.pub
 ```
 
-它会默认导出：
+然后到 GitHub：
 
-- 当前生效的 `config/net/*.yaml`
-- `~/.ssh`
-- `~/Library/Application Support/autosimlab`
+- `Settings -> SSH and GPG keys -> New SSH key`
+- 粘贴刚才复制的公钥
 
-然后把生成的 `tar.gz` 拷到新 Mac，在新机器上直接导入：
+接着测试：
 
 ```bash
-./bootstrap_mac.command \
-  --bundle ~/Desktop/autosimlab-migration-my-mac-20260317-103000.tar.gz \
-  --install-worker \
-  --run-doctor
+ssh -T git@github.com
 ```
 
-如果旧 Mac 已开启 SSH，可以直接从新 Mac 拉取旧配置：
+如果仓库远程地址还不是 SSH，可以切换成：
 
 ```bash
-./bootstrap_mac.command \
-  --source-repo youruser@old-mac.local:/Users/youruser/autosimlab \
-  --source-home youruser@old-mac.local:/Users/youruser \
-  --install-worker \
-  --run-doctor \
-  --yes
+git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 ```
 
-如果你只想先把环境装起来，也可以不传任何参数，后续再手动调整：
+确认成功后，这台 Mac 就可以正常 `clone / pull / push`。
+
+下面这组脚本默认假设你已经手动完成了这些前置条件：
+
+- GUI VPN / Clash 软件已安装并能正常登录
+- `~/.ssh` 已迁移并能登录目标 HPC
+- GitHub 授权已完成，仓库可正常 `clone / pull / push`
+
+真实运行配置放在：
 
 - `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
 - `~/Library/Application Support/autosimlab/config/net/targets.yaml`
 - `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
-- `~/.ssh/config`
 
-## 日常一键更新
+仓库里的 `config/net/*.yaml` 只保留样例，不建议直接写真实集群配置。
 
-当 GUI 软件和 `~/.ssh` 已经在这台 Mac 上稳定可用后，平时更新仓库可以直接运行：
+### 1. 旧 Mac 导出本机配置
+
+```bash
+./export_app_support_config.command
+```
+
+这会导出当前机器 `~/Library/Application Support/autosimlab/config/net` 下的三份 YAML，生成一个可迁移的压缩包。
+
+### 2. 新 Mac 首次部署
+
+先 clone 仓库，然后执行：
+
+```bash
+./deploy_mac.command \
+  --config-archive ~/Desktop/autosimlab-config-my-mac-20260317-120000.tar.gz \
+  --install-worker \
+  --run-doctor
+```
+
+这个脚本会：
+
+- 检查并安装 `Python 3.12`
+- 创建或复用仓库内 `.venv`
+- 执行 `pip install -e .`
+- 把导出的本机配置导入到 `~/Library/Application Support/autosimlab/config/net`
+- 可选安装 `launchd` worker
+- 可选运行 `autosimlab-net doctor`
+
+### 3. 日常一键更新
 
 ```bash
 ./update_mac.command
@@ -194,11 +212,11 @@ python3 scripts/autosimlab worker --once
 ./update_mac.command --run-doctor --restart-worker
 ```
 
-如果你想把另一台 Mac 上最新的本机配置也同步过来，可以配合 bundle：
+如果你想把另一台 Mac 上最新导出的配置一起同步过来：
 
 ```bash
 ./update_mac.command \
-  --bundle ~/Desktop/autosimlab-migration-my-mac-20260317-103000.tar.gz \
+  --config-archive ~/Desktop/autosimlab-config-my-mac-20260317-120000.tar.gz \
   --run-doctor
 ```
 
