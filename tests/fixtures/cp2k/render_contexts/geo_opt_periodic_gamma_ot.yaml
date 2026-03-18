@@ -1,0 +1,45 @@
+task_id: geo_opt_periodic_gamma_ot
+structure:
+  periodicity: XYZ
+  cell_block: |
+    ABC 10.0 10.0 10.0
+  coord_block: |
+    O 0.0 0.0 0.0
+    H 0.8 0.6 0.0
+    H -0.8 0.6 0.0
+  kind_blocks: |
+    &KIND H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+    &END KIND
+    &KIND O
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q6
+    &END KIND
+parameters:
+  PROJECT: geo_opt_periodic_gamma_ot
+  FLUSH_SHOULD_FLUSH: T
+  CHARGE: 0
+  MULTIPLICITY: 1
+  UKS: F
+  SCF_GUESS: ATOMIC
+  CUTOFF_RY: 600
+  REL_CUTOFF_RY: 60
+  EPS_DEFAULT: 1.0E-10
+  EPS_SCF: 1.0E-6
+  MAX_SCF: 100
+  OUTER_EPS_SCF: 1.0E-6
+  OUTER_MAX_SCF: 10
+  MAX_GEO_ITER: 50
+  MAX_FORCE: 0.00045
+  RMS_FORCE: 0.00030
+  MAX_DR: 0.0012
+  RMS_DR: 0.0008
+  RESTART_HISTORY_EVERY_GEO: 5
+  WFN_RESTART_EVERY_GEO: 5
+  WFN_HISTORY_EVERY_GEO: 5
+  VDW_BLOCK_OPTIONAL: ""
+restart:
+  scf_guess: ATOMIC
+  ext_restart_file_name: ""
+  wfn_restart_file_name: ""

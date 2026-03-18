@@ -1143,6 +1143,53 @@ DASHBOARD_HTML = """<!doctype html>
                 </div>
               </div>
             </div>
+            <div id="cp2kSpecSubmitPane" class="hidden">
+              <div class="submit-grid">
+                <div class="data-card">
+                  <div class="form-grid-inner">
+                    <div class="form-group">
+                      <span class="form-label">CP2K 任务</span>
+                      <select id="cp2kTaskSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">项目名 (可选)</span>
+                      <input id="cp2kProjectNameInput" class="input-control" type="text" placeholder="不填则使用 render_context 里的 PROJECT">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">任务名 (可选)</span>
+                      <input id="cp2kJobNameInput" class="input-control" type="text" placeholder="不填则使用 PROJECT">
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">提交队列</span>
+                      <select id="cp2kQueueSelect" class="input-control"></select>
+                    </div>
+                    <div class="submit-actions">
+                      <div class="form-group" style="flex: 1">
+                        <span class="form-label">PPN</span>
+                        <input id="cp2kPpnInput" class="input-control" type="number" min="1" step="1">
+                      </div>
+                      <div class="form-group" style="flex: 2">
+                        <span class="form-label">Walltime</span>
+                        <input id="cp2kWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">render_context (YAML / JSON)</span>
+                      <textarea id="cp2kContextTextarea" class="input-control" rows="18" spellcheck="false"></textarea>
+                    </div>
+                    <div class="submit-actions">
+                      <button id="cp2kSpecSubmitButton" class="button primary">准备并提交 CP2K 任务</button>
+                      <span id="cp2kSpecSubmitStatus" class="status-pill">等待任务选择</span>
+                    </div>
+                    <div id="cp2kSpecNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
+                  </div>
+                </div>
+                <div class="data-card">
+                  <div class="form-grid-inner" id="cp2kSpecPreviewGrid"></div>
+                  <div id="cp2kSpecSubmitResult" class="submit-result hidden"></div>
+                </div>
+              </div>
+            </div>
             <datalist id="projectNameSuggestions"></datalist>
           </div>
         </section>
@@ -1448,6 +1495,10 @@ DASHBOARD_HTML = """<!doctype html>
       templateSoftwareDirty: false,
       templateQueueDirty: false,
       templatePpnDirty: false,
+      cp2kTaskDirty: false,
+      cp2kQueueDirty: false,
+      cp2kPpnDirty: false,
+      cp2kContextDirty: false,
       runs: [],
       runGroups: [],
       projectNameSuggestions: [],
@@ -1561,6 +1612,7 @@ DASHBOARD_HTML = """<!doctype html>
       submissionModeHelp: document.getElementById("submissionModeHelp"),
       directSubmitPane: document.getElementById("directSubmitPane"),
       generatedSubmitPane: document.getElementById("generatedSubmitPane"),
+      cp2kSpecSubmitPane: document.getElementById("cp2kSpecSubmitPane"),
       
       folderInput: document.getElementById("folderInput"),
       folderZipInput: document.getElementById("folderZipInput"),
@@ -1587,7 +1639,20 @@ DASHBOARD_HTML = """<!doctype html>
       tSubStatus: document.getElementById("templateSubmitStatus"),
       tNotes: document.getElementById("templateNotes"),
       tPreviewGrid: document.getElementById("templatePreviewGrid"),
-      tSubResult: document.getElementById("templateSubmitResult")
+      tSubResult: document.getElementById("templateSubmitResult"),
+
+      cp2kTaskSelect: document.getElementById("cp2kTaskSelect"),
+      cp2kProjectNameInput: document.getElementById("cp2kProjectNameInput"),
+      cp2kJobNameInput: document.getElementById("cp2kJobNameInput"),
+      cp2kQueueSelect: document.getElementById("cp2kQueueSelect"),
+      cp2kPpnInput: document.getElementById("cp2kPpnInput"),
+      cp2kWalltimeInput: document.getElementById("cp2kWalltimeInput"),
+      cp2kContextTextarea: document.getElementById("cp2kContextTextarea"),
+      cp2kSpecSubmitButton: document.getElementById("cp2kSpecSubmitButton"),
+      cp2kSpecSubmitStatus: document.getElementById("cp2kSpecSubmitStatus"),
+      cp2kSpecNotes: document.getElementById("cp2kSpecNotes"),
+      cp2kSpecPreviewGrid: document.getElementById("cp2kSpecPreviewGrid"),
+      cp2kSpecSubmitResult: document.getElementById("cp2kSpecSubmitResult")
     };
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
@@ -1710,6 +1775,9 @@ DASHBOARD_HTML = """<!doctype html>
     };
     const availableSubmissionModes = (payload) => {
       const modes = [{label: "现成脚本目录", value: "direct"}];
+      if ((payload?.cp2k_task_catalog || []).length) {
+        modes.unshift({label: "CP2K 任务规格", value: "cp2k-spec"});
+      }
       if ((payload?.generated_templates || []).length) {
         return [
           {label: "自动判断 (推荐)", value: "auto"},
@@ -2158,12 +2226,17 @@ DASHBOARD_HTML = """<!doctype html>
       if (els.submissionModeSelect.value !== state.submissionMode) {
         els.submissionModeSelect.value = state.submissionMode;
       }
-      const generatedActive = state.submissionMode !== "direct";
-      if (els.directSubmitPane) els.directSubmitPane.classList.toggle("hidden", generatedActive);
+      const directActive = state.submissionMode === "direct";
+      const generatedActive = state.submissionMode === "auto" || state.submissionMode === "generated";
+      const cp2kSpecActive = state.submissionMode === "cp2k-spec";
+      if (els.directSubmitPane) els.directSubmitPane.classList.toggle("hidden", !directActive);
       if (els.generatedSubmitPane) els.generatedSubmitPane.classList.toggle("hidden", !generatedActive);
+      if (els.cp2kSpecSubmitPane) els.cp2kSpecSubmitPane.classList.toggle("hidden", !cp2kSpecActive);
 
       let modeHelp = "当前目标只开放现成脚本目录直提。";
-      if (state.submissionMode === "auto") {
+      if (state.submissionMode === "cp2k-spec") {
+        modeHelp = "直接按 CP2K task_id 和 render_context 生成输入、注册 run，并走现有 automation/worker 流。";
+      } else if (state.submissionMode === "auto") {
         modeHelp = "优先检查目录根部是否已有 *.pbs / *.slurm 提交脚本；如果有就直接提交，否则按下面的软件模板自动生成脚本后提交。";
       } else if (state.submissionMode === "generated") {
         modeHelp = "忽略已有脚本，按下面的软件模板自动生成脚本后提交。";
@@ -2177,6 +2250,7 @@ DASHBOARD_HTML = """<!doctype html>
 
       renderSubmitPanel(payload);
       renderTemplatePanel(payload);
+      renderCp2kSpecPanel(payload);
     }
 
     function uploadedRelativeNames(files) {
@@ -2925,6 +2999,59 @@ DASHBOARD_HTML = """<!doctype html>
       return renderRunKeyItem(artifact?.label || artifact?.kind || "Artifact", `${status}${path}`);
     }
 
+    function analysisFileUrl(runId, kind, name) {
+      const params = new URLSearchParams();
+      params.set("kind", kind);
+      if (name) params.set("name", name);
+      return `/api/runs/${encodeURIComponent(runId)}/analysis-file?${params.toString()}`;
+    }
+
+    function renderAnalysisLinks(runId, mapping, kind) {
+      const entries = Object.entries(mapping || {});
+      if (!entries.length) return "<div class='muted'>No files yet.</div>";
+      return `<div class="run-key-grid">${entries.map(([name, path]) => `
+        <div class="run-key-item">
+          <span class="form-label">${escapeHtml(name)}</span>
+          <div class="run-key-value">
+            <a href="${escapeHtml(analysisFileUrl(runId, kind, name))}" target="_blank" rel="noreferrer">${escapeHtml(String(path || "").split("/").pop() || path || name)}</a>
+          </div>
+          <div class="muted" style="font-size:12px; margin-top:6px;">${escapeHtml(String(path || "-"))}</div>
+        </div>
+      `).join("")}</div>`;
+    }
+
+    function renderAnalysisSection(runId, analysis) {
+      const summary = analysis?.summary || {};
+      const summaryMetrics = summary?.summary_metrics || {};
+      const metricEntries = Object.entries(summaryMetrics || {});
+      const summaryPath = analysis?.summary_path || "";
+      const tablePaths = analysis?.table_paths || {};
+      const plotPaths = analysis?.plot_paths || {};
+      const plotEntries = Object.entries(plotPaths);
+      const summaryMetricsHtml = metricEntries.length
+        ? `<div class="run-key-grid">${metricEntries.map(([key, value]) => renderRunKeyItem(key, String(value ?? "-"))).join("")}</div>`
+        : `<div class="muted">No summary metrics yet.</div>`;
+      const summaryLinkHtml = summaryPath
+        ? `<div class="form-group"><span class="form-label">Summary JSON</span><div class="run-key-value"><a href="${escapeHtml(analysisFileUrl(runId, "summary"))}" target="_blank" rel="noreferrer">${escapeHtml(String(summaryPath).split("/").pop() || "summary.json")}</a></div><div class="muted" style="font-size:12px; margin-top:6px;">${escapeHtml(summaryPath)}</div></div>`
+        : `<div class="muted">No summary file yet.</div>`;
+      const plotsPreviewHtml = plotEntries.length
+        ? `<div class="run-chart-stack">${plotEntries.map(([name, path]) => `
+            <div class="glass-panel" style="padding:12px;">
+              <div class="run-summary-kicker">${escapeHtml(name)}</div>
+              <div class="run-detail-meta-line" style="margin-bottom:10px;"><a href="${escapeHtml(analysisFileUrl(runId, "plot", name))}" target="_blank" rel="noreferrer">${escapeHtml(String(path || "").split("/").pop() || name)}</a></div>
+              <img src="${escapeHtml(analysisFileUrl(runId, "plot", name))}" alt="${escapeHtml(name)}" style="width:100%; border-radius:12px; border:1px solid rgba(148,163,184,0.2);" />
+            </div>
+          `).join("")}</div>`
+        : `<div class="muted">No plot outputs yet.</div>`;
+      const content = `
+        ${summaryLinkHtml}
+        ${summaryMetricsHtml}
+        ${renderRunDetailSection("analysis-tables-inner", "Tables", "Structured tables exported by the analysis pipeline.", renderAnalysisLinks(runId, tablePaths, "table"), true)}
+        ${renderRunDetailSection("analysis-plots-inner", "Plots", "PNG outputs generated from task_spec.post_analysis.", plotsPreviewHtml, true)}
+      `;
+      return renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, true);
+    }
+
     function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false) {
       const open = isRunDetailSectionOpen(sectionId, defaultOpen);
       return `
@@ -2943,6 +3070,8 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderRunDetail(detail) {
       const run = detail.run || {};
+      const analysis = run.analysis || {};
+      const cp2kMeta = (run.manifest || {}).cp2k || {};
       const shownStatus = displayRunStatus(run.status);
       const live = detail.live_monitor || {};
       const hasLive = Boolean(live && Object.keys(live).length);
@@ -2954,6 +3083,9 @@ DASHBOARD_HTML = """<!doctype html>
       const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
       if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="submit">批准提交</button>`);
       if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="retry">批准重试</button>`);
+      if (String(run.software || "").toLowerCase() === "cp2k" && (run.status === "completed" || Object.keys(analysis || {}).length)) {
+        actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "Refresh Analysis" : "Analyze Run"}</button>`);
+      }
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
       actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Local Attempt</button>`);
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
@@ -3060,6 +3192,18 @@ DASHBOARD_HTML = """<!doctype html>
           ${renderRunKeyItem("Target", run.target || "-")}
         </div>
       `;
+      const restartContent = Object.keys(cp2kMeta || {}).length ? `
+        <div class="run-key-grid">
+          ${renderRunKeyItem("Task ID", String(cp2kMeta.task_id || "-"))}
+          ${renderRunKeyItem("Resume Level", String(cp2kMeta.resume_level || "-"))}
+          ${renderRunKeyItem("Resume Mode", String(cp2kMeta.resume_mode || "-"))}
+          ${renderRunKeyItem("Restart Generation", String(cp2kMeta.restart_generation ?? "-"))}
+          ${renderRunKeyItem("Context File", String(cp2kMeta.context_file || "-"))}
+          ${renderRunKeyItem("Template", String(cp2kMeta.template || "-"))}
+          ${renderRunKeyItem("Resume Files", Array.isArray(cp2kMeta.resume_files) ? cp2kMeta.resume_files.join(", ") : "-")}
+          ${renderRunKeyItem("Resume Notes", Array.isArray(cp2kMeta.resume_notes) ? cp2kMeta.resume_notes.join(" | ") : "-")}
+        </div>
+      ` : `<div class="muted">No CP2K restart metadata recorded for this run.</div>`;
 
       const metricsHtml = structuredMetrics.length
         ? `<div class="run-key-grid">${structuredMetrics.map(renderMonitorMetricItem).join("")}</div>`
@@ -3137,10 +3281,12 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
         <div class="run-summary-grid">${summaryCards}</div>
         ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent)}
+        ${renderRunDetailSection("restart", "Restart", "Recorded CP2K task and resume metadata.", restartContent)}
         ${renderRunDetailSection("live-signals", "Live Signals", hasLive ? "Reasons, diagnostics, and detailed monitoring signals." : "No structured live signals yet.", liveSignalsContent)}
         ${artifactSection}
         ${liveCurvesSection}
         ${recentStepsSection}
+        ${renderAnalysisSection(run.run_id || "", analysis)}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -3311,6 +3457,21 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    async function analyzeRun(runId) {
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/analyze`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: "{}"
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "Failed to analyze run");
+        await loadSnapshot({preferredRunId: runId});
+      } catch (err) {
+        setClientError(String(err));
+      }
+    }
+
     function renderSubmitPanel(payload) {
       const { ensure, target, resources, submission_context: sub } = payload;
       const opts = resources ? resources.queues.map(q=>q.name) : [];
@@ -3422,6 +3583,54 @@ DASHBOARD_HTML = """<!doctype html>
        <div class="form-group"><span class="form-label">Recommended PPN</span><div>${escapeHtml(String(selectedTpl?.recommended_ppn || selectedTpl?.default_ppn || "-"))}</div></div>
        <div class="form-group"><span class="form-label">Root Path</span><div>${escapeHtml(target.submit_root||"-")}</div></div>`;
       updateElementHTML(els.tPreviewGrid, pHTML);
+    }
+
+    function renderCp2kSpecPanel(payload) {
+      const { ensure, target, resources, submission_context: sub, cp2k_task_catalog: tasks } = payload;
+      const disabled = !ensure.ok || !resources || !target.submit_root || !(tasks || []).length;
+      syncSelectOptions(els.cp2kTaskSelect, (tasks || []).map(item => ({label: `${item.task_id} · ${item.display_name}`, value: item.task_id})));
+      const selectedTask = (tasks || []).find(item => item.task_id === els.cp2kTaskSelect.value) || (tasks || [])[0] || null;
+      const qOpts = resources ? resources.queues.map(q => q.name) : [];
+      syncSelectOptions(els.cp2kQueueSelect, qOpts);
+      const cp2kProfile = findTaskProfile(sub, "cp2k");
+      const fallbackQueue = cp2kProfile?.recommended_now?.queue || sub?.recommended_now?.queue;
+      if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
+        els.cp2kQueueSelect.value = fallbackQueue;
+      }
+      [els.cp2kTaskSelect, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kSpecSubmitButton].forEach(el => {
+        if (el && el.disabled !== disabled) el.disabled = disabled;
+      });
+      if (disabled) {
+        els.cp2kSpecSubmitStatus.textContent = tasks?.length ? "不可提交" : "无 CP2K 任务";
+        els.cp2kSpecSubmitStatus.className = "status-pill warn";
+        updateElementText(els.cp2kSpecNotes, "当前 target 没有开放 spec-driven CP2K 提交。");
+        updateElementHTML(els.cp2kSpecPreviewGrid, `<div class="muted">No CP2K task catalog is available for this target.</div>`);
+        return;
+      }
+      if (!state.cp2kPpnDirty && document.activeElement !== els.cp2kPpnInput) {
+        const defaultPpn = queueDefaultPpn(resources, els.cp2kQueueSelect.value, 64);
+        if (defaultPpn) els.cp2kPpnInput.value = defaultPpn;
+      }
+      if (!els.cp2kWalltimeInput.value && document.activeElement !== els.cp2kWalltimeInput) {
+        els.cp2kWalltimeInput.value = cp2kProfile?.recommended_walltime || "";
+      }
+      if (selectedTask && (!state.cp2kContextDirty || !els.cp2kContextTextarea.value.trim())) {
+        els.cp2kContextTextarea.value = selectedTask.context_template || "";
+      }
+      els.cp2kSpecSubmitStatus.textContent = "等待任务选择";
+      els.cp2kSpecSubmitStatus.className = "status-pill";
+      const notes = [];
+      if (selectedTask?.required_human_confirmation?.length) notes.push(`Required confirmation: ${selectedTask.required_human_confirmation.join(", ")}`);
+      if (cp2kProfile?.recommended_now?.queue) notes.push(`CP2K profile defaults to ${cp2kProfile.recommended_now.queue}.`);
+      updateElementText(els.cp2kSpecNotes, notes.join(" "));
+      const previewHtml = selectedTask ? `
+        <div class="form-group"><span class="form-label">Task ID</span><div style="font-weight:600">${escapeHtml(selectedTask.task_id)}</div></div>
+        <div class="form-group"><span class="form-label">Display Name</span><div>${escapeHtml(selectedTask.display_name || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Summary</span><div>${escapeHtml(selectedTask.summary || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Recommended Queue</span><div>${escapeHtml(cp2kProfile?.recommended_now?.queue || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Required Fields</span><div>${escapeHtml((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div></div>
+      ` : `<div class="muted">Select a CP2K task to see its requirements.</div>`;
+      updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
     }
 
     function syncTemplateInputFiles(selectedTpl, files) {
@@ -3567,6 +3776,46 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    async function submitCp2kSpecTask() {
+      if (!state.currentPayload) return;
+      const taskId = els.cp2kTaskSelect.value || "";
+      const contextText = els.cp2kContextTextarea.value || "";
+      if (!taskId || !contextText.trim()) {
+        els.cp2kSpecSubmitStatus.textContent = "缺少 task/context";
+        return;
+      }
+      els.cp2kSpecSubmitButton.disabled = true;
+      els.cp2kSpecSubmitStatus.textContent = "Preparing...";
+      els.cp2kSpecSubmitResult.className = "submit-result hidden";
+      try {
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/submit-cp2k-spec`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            task_id: taskId,
+            context_text: contextText,
+            queue: els.cp2kQueueSelect.value,
+            job_name: els.cp2kJobNameInput.value.trim(),
+            task_profile: "cp2k",
+            ppn: els.cp2kPpnInput.value.trim(),
+            walltime: els.cp2kWalltimeInput.value.trim(),
+            project_name: els.cp2kProjectNameInput.value.trim(),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to submit CP2K spec task");
+        els.cp2kSpecSubmitResult.className = "submit-result success";
+        els.cp2kSpecSubmitResult.textContent = `Success\nTask ID: ${data.task_id}\nRun ID: ${data.run_id}\nJob ID: ${data.job_id}\nQueue: ${data.queue}\nRemote: ${data.remote_dir}`;
+        els.cp2kSpecSubmitStatus.textContent = "Done";
+        await loadSnapshot({preferredRunId: data.run_id});
+      } catch (err) {
+        els.cp2kSpecSubmitResult.className = "submit-result error";
+        els.cp2kSpecSubmitResult.textContent = String(err);
+      } finally {
+        els.cp2kSpecSubmitButton.disabled = false;
+      }
+    }
+
     async function loadTargets() {
       const res = await fetch("/api/targets");
       const data = await res.json();
@@ -3601,6 +3850,10 @@ DASHBOARD_HTML = """<!doctype html>
       state.templateSoftwareDirty = false;
       state.templateQueueDirty = false;
       state.templatePpnDirty = false;
+       state.cp2kTaskDirty = false;
+       state.cp2kQueueDirty = false;
+       state.cp2kPpnDirty = false;
+       state.cp2kContextDirty = false;
       state.selectedTemplateSoftware = null;
       state.runs = [];
       state.runGroups = [];
@@ -3699,6 +3952,10 @@ DASHBOARD_HTML = """<!doctype html>
         cancelRun(runId);
         return;
       }
+      if (action === "analyze") {
+        analyzeRun(runId);
+        return;
+      }
       if (action === "delete") {
         deleteRunAttempt(runId);
       }
@@ -3725,6 +3982,14 @@ DASHBOARD_HTML = """<!doctype html>
        if (zipFile && els.folderInput.value) els.folderInput.value = "";
        if (zipFile && !els.jobNameInput.value) els.jobNameInput.value = zipStem(zipFile);
     });
+    els.cp2kTaskSelect.addEventListener("change", () => {
+      state.cp2kTaskDirty = true;
+      state.cp2kContextDirty = false;
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kQueueSelect.addEventListener("change", () => { state.cp2kQueueDirty = true; });
+    els.cp2kPpnInput.addEventListener("input", () => { state.cp2kPpnDirty = true; });
+    els.cp2kContextTextarea.addEventListener("input", () => { state.cp2kContextDirty = true; });
     els.taskProfileSelect.addEventListener("change", () => {
       state.submitQueueDirty = false;
       if(state.currentPayload) renderSubmitPanel(state.currentPayload);
@@ -3760,6 +4025,7 @@ DASHBOARD_HTML = """<!doctype html>
     els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
+    els.cp2kSpecSubmitButton.addEventListener("click", submitCp2kSpecTask);
     window.addEventListener("resize", applyMobileLayoutMode);
     window.addEventListener("beforeunload", sendSessionDisconnect);
     window.addEventListener("pagehide", () => {

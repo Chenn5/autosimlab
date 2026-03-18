@@ -1,0 +1,48 @@
+task_id: aimd_nvt_gamma
+structure:
+  periodicity: XYZ
+  cell_block: |
+    ABC 12.0 12.0 12.0
+  coord_block: |
+    O 0.0 0.0 0.0
+    H 0.8 0.6 0.0
+    H -0.8 0.6 0.0
+  kind_blocks: |
+    &KIND H
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q1
+    &END KIND
+    &KIND O
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q6
+    &END KIND
+parameters:
+  PROJECT: aimd_nvt_gamma
+  FLUSH_SHOULD_FLUSH: T
+  CHARGE: 0
+  MULTIPLICITY: 1
+  UKS: F
+  SCF_GUESS: ATOMIC
+  CUTOFF_RY: 500
+  REL_CUTOFF_RY: 50
+  EPS_DEFAULT: 1.0E-10
+  EPS_SCF: 1.0E-6
+  MAX_SCF: 80
+  OUTER_EPS_SCF: 1.0E-6
+  OUTER_MAX_SCF: 10
+  MD_STEPS: 100
+  TIMESTEP_FS: 0.5
+  TEMPERATURE_K: 300
+  THERMO_TIMECON_FS: 100.0
+  ENERGY_EVERY: 1
+  TRAJ_EVERY: 1
+  CELL_EVERY: 1
+  RESTART_EVERY: 10
+  RESTART_HISTORY_EVERY: 10
+  WFN_RESTART_EVERY_MD: 1
+  WFN_HISTORY_EVERY_MD: 5
+  VDW_BLOCK_OPTIONAL: ""
+restart:
+  scf_guess: ATOMIC
+  ext_restart_file_name: ""
+  wfn_restart_file_name: ""

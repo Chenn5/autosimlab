@@ -331,6 +331,7 @@ def render_generated_script(
     ppn: int,
     walltime: str | None,
     input_file: str | None,
+    output_file: str | None = None,
     local_dir: Path | None = None,
 ) -> tuple[str, str]:
     spec = TEMPLATE_SPECS.get(target_name, {}).get(software)
@@ -350,6 +351,7 @@ def render_generated_script(
             ppn=ppn,
             walltime=normalized_walltime,
             input_file=input_file,
+            output_file=output_file,
         )
 
     if family == "vasp":
@@ -541,6 +543,7 @@ def _render_cp2k_family_script(
     ppn: int,
     walltime: str | None,
     input_file: str,
+    output_file: str | None,
 ) -> tuple[str, str]:
     executable_name = spec.default_executable_name or "cp2k.psmp"
     if spec.scheduler == "pbs":
@@ -553,6 +556,7 @@ def _render_cp2k_family_script(
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                output_file=output_file,
                 executable_name=executable_name,
             ),
         )
@@ -567,6 +571,7 @@ def _render_cp2k_family_script(
                 ppn=ppn,
                 walltime=walltime,
                 input_file=input_file,
+                output_file=output_file,
                 executable_name=executable_name,
             ),
         )
@@ -581,10 +586,11 @@ def _render_cp2k_pbs(
     ppn: int,
     walltime: str | None,
     input_file: str,
+    output_file: str | None,
     executable_name: str,
 ) -> str:
     setup_path, cp2k_home = _cp2k_env(target_name)
-    output_file = f"{Path(input_file).stem}.out"
+    output_file = output_file or f"{Path(input_file).stem}.out"
     lines = [
         "#!/bin/bash",
         f"#PBS -N {job_name}",
@@ -610,7 +616,7 @@ def _render_cp2k_pbs(
             f'INPUT_FILE="{input_file}"',
             f'OUTPUT_FILE="{output_file}"',
             'echo "Starting CP2K job..."',
-            f'mpirun -np $MPI_RANKS -x OMP_NUM_THREADS=$OMP_NUM_THREADS {executable_name} -i $INPUT_FILE > $OUTPUT_FILE',
+            f'mpirun -np $MPI_RANKS -x OMP_NUM_THREADS=$OMP_NUM_THREADS {executable_name} -i $INPUT_FILE -o $OUTPUT_FILE',
             'echo "CP2K job finished."',
             "",
         ]
@@ -627,12 +633,13 @@ def _render_cp2k_slurm(
     ppn: int,
     walltime: str | None,
     input_file: str,
+    output_file: str | None,
     executable_name: str,
 ) -> str:
     module_name = _cp2k_module_name(target_name)
     data_dir = _cp2k_data_dir(target_name)
     launcher = spec.slurm_launcher or "srun"
-    output_file = f"{Path(input_file).stem}.out"
+    output_file = output_file or f"{Path(input_file).stem}.out"
     lines = [
         "#!/bin/bash",
         f"#SBATCH --job-name={job_name}",
@@ -665,9 +672,9 @@ def _render_cp2k_slurm(
 
 def _cp2k_slurm_launcher_line(launcher: str, executable_name: str) -> str:
     if launcher == "mpirun":
-        return f"mpirun -np ${{SLURM_NTASKS:-1}} {executable_name} -i $INPUT_FILE > $OUTPUT_FILE"
+        return f"mpirun -np ${{SLURM_NTASKS:-1}} {executable_name} -i $INPUT_FILE -o $OUTPUT_FILE"
     if launcher == "srun":
-        return f"srun {executable_name} -i $INPUT_FILE > $OUTPUT_FILE"
+        return f"srun {executable_name} -i $INPUT_FILE -o $OUTPUT_FILE"
     raise RuntimeError(f"Unsupported Slurm launcher for CP2K template: {launcher}")
 
 

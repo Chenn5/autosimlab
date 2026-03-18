@@ -4,6 +4,7 @@ import copy
 import fnmatch
 import io
 import json
+import mimetypes
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ import urllib.request
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
+from .cp2k import Cp2kLaunchService, Cp2kTaskRepository, PreparedStructure, build_render_context
 from .job_templates import (
     normalize_walltime_for_scheduler,
     recommend_software_template,
@@ -48,6 +50,7 @@ from .monitoring import (
 )
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
+import yaml
 
 
 EXCLUDED_UPLOAD_FILE_PATTERNS = (
@@ -151,6 +154,8 @@ class DashboardService:
         self.broker = broker
         self.config: AppConfig = broker.config
         self.automation = AutomationService(broker)
+        self._cp2k_repo = Cp2kTaskRepository()
+        self._cp2k_launch = Cp2kLaunchService(self._cp2k_repo)
         self._target_payload_cache: dict[str, dict[str, Any]] = {}
         self._target_payload_refreshing: set[str] = set()
         self._target_payload_lock = threading.Lock()
@@ -202,6 +207,7 @@ class DashboardService:
             "resources": None,
             "submission_context": self._submission_context(target),
             "generated_templates": [],
+            "cp2k_task_catalog": self._cp2k_task_catalog(target),
             "monitor_library": monitor_library_payload(
                 [item for item in self.config.targets.values() if item.kind == "hpc"],
                 selected_target_name=target_name,
@@ -219,6 +225,7 @@ class DashboardService:
         payload["resources"] = asdict(resources)
         payload["submission_context"] = self._submission_context(target, resources)
         payload["generated_templates"] = template_defaults(target, resources)
+        payload["cp2k_task_catalog"] = self._cp2k_task_catalog(target)
         payload["template_library"] = template_library_payload(
             [item for item in self.config.targets.values() if item.kind == "hpc"],
             selected_target_name=target_name,
@@ -600,6 +607,94 @@ class DashboardService:
             )
         return target
 
+    def _cp2k_task_catalog(self, target: Target) -> list[dict[str, Any]]:
+        if "cp2k" not in supported_templates(target.name):
+            return []
+        items: list[dict[str, Any]] = []
+        for task_id in self._cp2k_repo.list_tasks():
+            spec = self._cp2k_repo.get_task_spec(task_id)
+            items.append(
+                {
+                    "task_id": spec.task_id,
+                    "display_name": spec.display_name,
+                    "summary": spec.summary,
+                    "required_human_confirmation": list(spec.required_human_confirmation),
+                    "context_template": self._cp2k_context_template(task_id),
+                }
+            )
+        return items
+
+    def _cp2k_context_template(self, task_id: str) -> str:
+        spec = self._cp2k_repo.get_task_spec(task_id)
+        template_path = self._cp2k_repo.get_template_path(task_id)
+        placeholders = sorted(set(re.findall(r"\{\{\s*([A-Z0-9_]+)\s*\}\}", template_path.read_text(encoding="utf-8"))))
+        defaults = {
+            "PROJECT": task_id,
+            "FLUSH_SHOULD_FLUSH": "T",
+            "SCF_GUESS": "ATOMIC",
+            "EXT_RESTART_BLOCK_OPTIONAL": '""',
+            "WFN_RESTART_LINE_OPTIONAL": '""',
+            "VDW_BLOCK_OPTIONAL": '""',
+        }
+        block_defaults = {
+            "CELL_BLOCK_FROM_CIF": "|\n  ABC 10.0 10.0 10.0",
+            "CELL_BLOCK_FROM_CIF_WITH_VACUUM": "|\n  ABC 10.0 10.0 25.0",
+            "COORD_BLOCK_FROM_CIF": "|\n  H 0.0 0.0 0.0",
+            "COORD_BLOCK_SUPERCELL": "|\n  H 0.0 0.0 0.0",
+            "CELL_BLOCK_SUPERCELL": "|\n  ABC 20.0 20.0 20.0",
+            "COORD_BLOCK_FROM_CIF_OR_XYZ": "|\n  H 0.0 0.0 0.0",
+            "KIND_BLOCKS": "|\n  &KIND H\n    BASIS_SET DZVP-MOLOPT-SR-GTH\n    POTENTIAL GTH-PBE-q1\n  &END KIND",
+            "BAND_PATH_BLOCK": "|\n  KPOINT_SET GAMMA",
+        }
+        lines: list[str] = []
+        for name in placeholders:
+            if name in defaults:
+                lines.append(f"{name}: {defaults[name]}")
+            elif name in block_defaults:
+                lines.append(f"{name}: {block_defaults[name]}")
+            elif name in spec.required_human_confirmation:
+                lines.append(f"{name}: ")
+            else:
+                lines.append(f"{name}: ")
+        return "\n".join(lines) + "\n"
+
+    def _normalize_cp2k_submission_context(self, task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if any(key in payload for key in ("parameters", "structure", "restart")):
+            structure_raw = dict(payload.get("structure") or {})
+            parameters_raw = dict(payload.get("parameters") or {})
+            restart_raw = dict(payload.get("restart") or {})
+            structure = PreparedStructure(
+                cell_block=structure_raw.get("cell_block"),
+                coord_block=structure_raw.get("coord_block"),
+                kind_blocks=structure_raw.get("kind_blocks"),
+                periodicity=structure_raw.get("periodicity"),
+                is_slab=bool(structure_raw.get("is_slab", False)),
+                needs_kpoints=bool(structure_raw.get("needs_kpoints", False)),
+                is_supercell=bool(structure_raw.get("is_supercell", False)),
+                band_path_block=structure_raw.get("band_path_block"),
+                cell_block_with_vacuum=structure_raw.get("cell_block_with_vacuum"),
+                cell_block_supercell=structure_raw.get("cell_block_supercell"),
+                coord_block_supercell=structure_raw.get("coord_block_supercell"),
+                coord_block_or_xyz=structure_raw.get("coord_block_or_xyz"),
+            )
+            restart = None
+            if restart_raw:
+                from .cp2k import RestartRenderOptions
+
+                restart = RestartRenderOptions(
+                    scf_guess=str(restart_raw.get("scf_guess") or "ATOMIC"),
+                    ext_restart_file_name=restart_raw.get("ext_restart_file_name"),
+                    wfn_restart_file_name=restart_raw.get("wfn_restart_file_name"),
+                )
+            context = build_render_context(
+                self._cp2k_repo.get_task_spec(task_id),
+                structure,
+                parameters_raw,
+                restart=restart,
+            )
+            return context.as_template_context()
+        return dict(payload)
+
     def _resolve_submission_queue(
         self,
         *,
@@ -883,6 +978,119 @@ class DashboardService:
             "generated_script_name": script_name,
         }
 
+    def submit_cp2k_spec_task(
+        self,
+        target_name: str,
+        *,
+        task_id: str | None,
+        context_text: str | None,
+        queue: str | None,
+        job_name: str | None,
+        task_profile: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        project_name: str | None = None,
+    ) -> dict[str, Any]:
+        target = self._submission_target(target_name)
+        if "cp2k" not in supported_templates(target_name):
+            raise DashboardRequestError(
+                f"Spec-driven CP2K submission is not supported for {target_name}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        selected_task_id = (task_id or "").strip()
+        if not selected_task_id:
+            raise DashboardRequestError("task_id is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            self._cp2k_repo.get_task_spec(selected_task_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        context_blob = (context_text or "").strip()
+        if not context_blob:
+            raise DashboardRequestError("render_context is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            context_payload = yaml.safe_load(context_blob)
+        except yaml.YAMLError as exc:
+            raise DashboardRequestError(f"Invalid render_context YAML: {exc}", status=HTTPStatus.BAD_REQUEST) from exc
+        if not isinstance(context_payload, dict):
+            raise DashboardRequestError("render_context must decode to a mapping", status=HTTPStatus.BAD_REQUEST)
+        context_payload = self._normalize_cp2k_submission_context(selected_task_id, context_payload)
+
+        snapshot = self.broker.scheduler_snapshot(target_name)
+        task_profiles = target.resolved_task_profiles()
+        selected_profile = _selected_task_profile_name(task_profiles, task_profile, default_name="cp2k")
+        selected_queue = self._resolve_submission_queue(
+            target_name=target_name,
+            snapshot=snapshot,
+            task_profiles=task_profiles,
+            selected_profile=selected_profile,
+            queue=queue,
+            subject=f"CP2K task {selected_task_id}",
+        )
+        generated = {item["software"]: item for item in template_defaults(target, snapshot)}
+        template_info = generated.get("cp2k")
+        if template_info is None:
+            raise DashboardRequestError(f"CP2K templates are not configured for {target_name}", status=HTTPStatus.BAD_REQUEST)
+        try:
+            selected_ppn = (
+                int(ppn.strip())
+                if ppn and ppn.strip()
+                else int(template_info.get("recommended_ppn") or template_info["default_ppn"])
+            )
+        except ValueError as exc:
+            raise DashboardRequestError("PPN must be an integer", status=HTTPStatus.BAD_REQUEST) from exc
+        if selected_ppn <= 0:
+            raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
+        try:
+            selected_walltime = normalize_walltime_for_scheduler(
+                template_info["scheduler"],
+                walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime"),
+            )
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+        with tempfile.TemporaryDirectory(prefix="autosimlab-cp2k-spec-") as temp_root:
+            layout = self._cp2k_launch.prepare_run_dir(
+                selected_task_id,
+                context_payload,
+                run_dir=Path(temp_root),
+            )
+            project_value = str(context_payload.get("PROJECT") or "").strip() or selected_task_id
+            run = self.automation.create_run(
+                RunSpec(
+                    software="cp2k",
+                    target=target_name,
+                    input_dir=str(layout.inputs_dir),
+                    task_profile=selected_profile,
+                    input_file="input.inp",
+                    job_name=(job_name or "").strip() or project_value,
+                    queue=selected_queue,
+                    ppn=selected_ppn,
+                    walltime=selected_walltime,
+                    project_name=(project_name or "").strip() or None,
+                    project_source=f"dashboard/cp2k-spec/{selected_task_id}",
+                    input_source=f"dashboard/cp2k-spec/{selected_task_id}",
+                )
+            )
+            run = self.automation.approve(run.run_id, action="submit", note="Submitted from CP2K spec dashboard.")
+        return {
+            "target": run.target,
+            "scheduler": run.scheduler,
+            "queue": run.queue,
+            "job_name": run.job_name,
+            "job_id": run.job_id,
+            "remote_dir": run.remote_dir,
+            "submit_command": run.submit_command,
+            "software": "cp2k",
+            "task_profile": run.task_profile,
+            "ppn": run.ppn,
+            "walltime": run.walltime,
+            "generated_script_name": _expected_script_for_target(target),
+            "run_id": run.run_id,
+            "project_id": run.manifest.get("project_id"),
+            "project_name": run.manifest.get("project_name"),
+            "task_id": selected_task_id,
+        }
+
     def _serialize_target(self, target: Target) -> dict[str, Any]:
         return {
             "name": target.name,
@@ -950,11 +1158,49 @@ class DashboardService:
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
+    def analyze_run(self, run_id: str) -> dict[str, Any]:
+        try:
+            return {"run": self._serialize_run_payload(self.automation.analyze_run(run_id))}
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
     def cancel_run(self, run_id: str, *, note: str | None) -> dict[str, Any]:
         try:
             return {"run": self._serialize_run_payload(self.automation.cancel(run_id, note=note))}
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+    def analysis_file(self, run_id: str, *, kind: str, name: str | None = None) -> tuple[Path, str]:
+        try:
+            detail = self.automation.get_run_detail(run_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.NOT_FOUND) from exc
+        run = dict(detail.get("run") or {})
+        analysis = dict(run.get("analysis") or {})
+        run_dir_text = str(run.get("run_dir") or "").strip()
+        if not analysis or not run_dir_text:
+            raise DashboardRequestError("No analysis outputs are available for this run", status=HTTPStatus.NOT_FOUND)
+        requested_kind = str(kind or "").strip().lower()
+        requested_name = str(name or "").strip()
+        if requested_kind == "summary":
+            selected = str(analysis.get("summary_path") or "").strip()
+        elif requested_kind == "table":
+            selected = str((analysis.get("table_paths") or {}).get(requested_name) or "").strip()
+        elif requested_kind == "plot":
+            selected = str((analysis.get("plot_paths") or {}).get(requested_name) or "").strip()
+        else:
+            raise DashboardRequestError("Unsupported analysis file kind", status=HTTPStatus.BAD_REQUEST)
+        if not selected:
+            raise DashboardRequestError("Requested analysis file was not found", status=HTTPStatus.NOT_FOUND)
+        run_dir = Path(run_dir_text).expanduser().resolve()
+        path = Path(selected).expanduser().resolve()
+        try:
+            path.relative_to(run_dir)
+        except ValueError as exc:
+            raise DashboardRequestError("Analysis file is outside the run workspace", status=HTTPStatus.BAD_REQUEST) from exc
+        if not path.exists() or not path.is_file():
+            raise DashboardRequestError("Requested analysis file does not exist", status=HTTPStatus.NOT_FOUND)
+        return path, (mimetypes.guess_type(str(path))[0] or "application/octet-stream")
 
     def import_remote_run(
         self,
@@ -1131,6 +1377,21 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_internal_error(exc)
                 return
 
+            if path.startswith("/api/runs/") and path.endswith("/analysis-file"):
+                run_id = unquote(path[len("/api/runs/") : -len("/analysis-file")].strip("/"))
+                try:
+                    file_path, content_type = service.analysis_file(
+                        run_id,
+                        kind=next(iter(query.get("kind", [])), ""),
+                        name=next(iter(query.get("name", [])), "") or None,
+                    )
+                    self._send_file(file_path, content_type=content_type)
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
             if path.startswith("/api/runs/"):
                 run_id = unquote(path[len("/api/runs/") :].strip("/"))
                 force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
@@ -1257,6 +1518,33 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_internal_error(exc)
                 return
 
+            if path.startswith("/api/targets/") and path.endswith("/submit-cp2k-spec"):
+                encoded_name = path[len("/api/targets/") : -len("/submit-cp2k-spec")].strip("/")
+                target_name = unquote(encoded_name)
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.submit_cp2k_spec_task(
+                            target_name,
+                            task_id=payload.get("task_id"),
+                            context_text=payload.get("context_text"),
+                            queue=payload.get("queue"),
+                            job_name=payload.get("job_name"),
+                            task_profile=payload.get("task_profile"),
+                            ppn=payload.get("ppn"),
+                            walltime=payload.get("walltime"),
+                            project_name=payload.get("project_name"),
+                        )
+                    )
+                except KeyError:
+                    self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
             if path == "/api/runs/import-remote":
                 try:
                     content_length = int(self.headers.get("Content-Length", "0") or "0")
@@ -1374,6 +1662,17 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_internal_error(exc)
                 return
 
+            if path.startswith("/api/runs/") and path.endswith("/analyze"):
+                run_id = unquote(path[len("/api/runs/") : -len("/analyze")].strip("/"))
+                try:
+                    _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
+                    self._send_json(service.analyze_run(run_id))
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
             if path.startswith("/api/runs/") and path.endswith("/delete"):
                 run_id = unquote(path[len("/api/runs/") : -len("/delete")].strip("/"))
                 try:
@@ -1415,6 +1714,15 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.end_headers()
+            self.wfile.write(encoded)
+
+        def _send_file(self, path: Path, *, content_type: str, status: HTTPStatus = HTTPStatus.OK) -> None:
+            encoded = path.read_bytes()
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(encoded)))
             self.end_headers()

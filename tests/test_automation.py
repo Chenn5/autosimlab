@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -12,9 +13,14 @@ if str(SRC) not in sys.path:
 
 from autosimlab import automation as automation_module
 from autosimlab.automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunRepository, RunSpec
+from autosimlab.cp2k import Cp2kLaunchService, Cp2kTaskRepository, PreparedStructure
+from autosimlab.cp2k.context import build_render_context
 from autosimlab.monitoring import detect_cp2k_monitor_context
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+
+PACK_ROOT = ROOT.parent / "autosimlab_cp2k_codex_pack"
+FIXTURES = ROOT / "tests" / "fixtures" / "cp2k"
 
 
 CP2K_OUTPUT = """
@@ -164,6 +170,47 @@ def _write_input_dir(tmp_path: Path, name: str = "cp2k-case") -> Path:
     return input_dir
 
 
+def _load_cp2k_case(name: str) -> dict[str, object]:
+    path = FIXTURES / "render_contexts" / f"{name}.yaml"
+    payload = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(payload, dict)
+    return payload
+
+
+def _build_structure_from_case(payload: dict[str, object]) -> PreparedStructure:
+    structure = payload["structure"]
+    assert isinstance(structure, dict)
+    return PreparedStructure(
+        cell_block=structure.get("cell_block"),
+        coord_block=structure.get("coord_block"),
+        kind_blocks=structure.get("kind_blocks"),
+        periodicity=structure.get("periodicity"),
+        is_slab=bool(structure.get("is_slab", False)),
+        needs_kpoints=bool(structure.get("needs_kpoints", False)),
+        is_supercell=bool(structure.get("is_supercell", False)),
+        band_path_block=structure.get("band_path_block"),
+        cell_block_with_vacuum=structure.get("cell_block_with_vacuum"),
+        cell_block_supercell=structure.get("cell_block_supercell"),
+        coord_block_supercell=structure.get("coord_block_supercell"),
+        coord_block_or_xyz=structure.get("coord_block_or_xyz"),
+    )
+
+
+def _prepare_cp2k_inputs(tmp_path: Path, case_name: str):
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    launch = Cp2kLaunchService(repo)
+    payload = _load_cp2k_case(case_name)
+    task_id = str(payload["task_id"])
+    context = build_render_context(
+        repo.get_task_spec(task_id),
+        _build_structure_from_case(payload),
+        payload["parameters"],
+        restart=None,
+    )
+    layout = launch.prepare_run_dir(task_id, context, run_dir=tmp_path / f"prepared-{case_name}")
+    return layout, context
+
+
 def _run_table_count(repo: RunRepository, table: str, run_id: str) -> int:
     with repo._connect() as conn:
         row = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE run_id = ?", (run_id,)).fetchone()
@@ -299,6 +346,33 @@ def test_create_run_populates_monitor_schema_contract_for_single_point(tmp_path:
     assert run.live_monitor["supports_step_metrics"] is False
     assert any(item["kind"] == "main_output" for item in run.live_monitor["artifacts"])
     assert any(item["label"] == "Run Type" for item in run.live_monitor["key_metrics"])
+
+
+def test_create_run_records_cp2k_task_metadata_and_context_files(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+
+    assert run.manifest["cp2k"]["task_id"] == "band_structure_kpath"
+    assert run.manifest["cp2k"]["context_file"] == "context.json"
+    assert run.manifest["cp2k"]["task_spec_snapshot_file"] == "task_spec_snapshot.json"
+    assert Path(run.inputs_dir, "context.json").exists()
+    assert Path(run.inputs_dir, "task_spec_snapshot.json").exists()
+
+    script_name, script_content = automation_module.CP2KWorkflowAdapter().render_submission_bundle(run)
+    assert script_name == "job.pbs"
+    assert 'OUTPUT_FILE="band_structure_kpath.out"' in script_content
 
 
 def test_evaluate_cp2k_aimd_health_handles_fatal_and_no_output_grace() -> None:
@@ -769,6 +843,47 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert detail["live_monitor"]["reasons"] == ["AIMD ionic steps are progressing normally."]
 
 
+def test_cp2k_live_monitor_prefers_spec_monitor_when_task_metadata_is_present(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "SCF run converged in 12 steps\nPROGRAM ENDED AT\n",
+        f"{project}.bs": "band data\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 80, "mtime": 10},
+        f"{project}.bs": {"size": 12, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["cp2k_task_id"] == "band_structure_kpath"
+    assert run.live_monitor["health_state"] == "healthy"
+    assert run.live_monitor["recommendation"] == "continue"
+    assert str(run.live_monitor["main_output_path"]).endswith(f"{project}.out")
+    assert str(run.live_monitor["band_path"]).endswith(f"{project}.bs")
+    assert run.live_monitor["cp2k_monitor_status"] == "FINISHED_OK"
+    event_types = [item.event_type for item in repo.list_events(run.run_id)]
+    assert "run.monitor_status" in event_types
+
+
 def test_cp2k_live_monitor_no_output_after_grace_becomes_warning(tmp_path: Path, monkeypatch) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -792,6 +907,118 @@ def test_cp2k_live_monitor_no_output_after_grace_becomes_warning(tmp_path: Path,
     assert run.live_monitor["health_state"] == "warning"
     assert run.live_monitor["recommendation"] == "inspect_or_stop"
     assert "grace window" in run.live_monitor["reasons"][0]
+
+
+def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.monitor_files = {
+        f"{project}.restart": {"size": 32, "mtime": 20},
+        f"{project}.wfn": {"size": 64, "mtime": 21},
+    }
+    broker.runner.fetch_payloads = {
+        f"{project}.restart": "restart\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+    run.status = "stalled"
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, note="retry with restart")
+    assert run.status == "awaiting_retry_approval"
+
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    context_payload = json.loads(Path(run.inputs_dir, "context.json").read_text(encoding="utf-8"))
+    assert context_payload["SCF_GUESS"] == "RESTART"
+    assert "RESTART_FILE_NAME aimd_nvt_gamma.restart" in context_payload["EXT_RESTART_BLOCK_OPTIONAL"]
+    assert context_payload["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME aimd_nvt_gamma.wfn"
+    assert run.manifest["cp2k"]["restart_generation"] == 1
+    assert run.manifest["cp2k"]["resume_mode"] == "exact_resume"
+    assert "run.retry_prepared" in [item.event_type for item in repo.list_events(run.run_id)]
+
+
+def test_analyze_run_persists_summary_tables_and_plots(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.out").write_text("PROGRAM ENDED AT\n", encoding="utf-8")
+    (raw_dir / f"{project}.bs").write_text(
+        "# LABEL GAMMA 0.0\n0.0 1 -1.0\n1.0 1 -0.1\n0.0 2 0.2\n1.0 2 0.8\n",
+        encoding="utf-8",
+    )
+
+    run = service.analyze_run(run.run_id)
+
+    assert Path(run.analysis["summary_path"]).exists()
+    assert Path(run.analysis["plot_paths"]["band_structure"]).exists()
+    assert Path(run.analysis["table_paths"]["bands_by_kpath_distance"]).exists()
+    assert "run.analysis_completed" in [item.event_type for item in repo.list_events(run.run_id)]
+
+
+def test_worker_once_auto_analyzes_completed_cp2k_run_with_metadata(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.out").write_text("PROGRAM ENDED AT\n", encoding="utf-8")
+    (raw_dir / f"{project}.bs").write_text(
+        "# LABEL GAMMA 0.0\n0.0 1 -1.0\n1.0 1 -0.1\n0.0 2 0.2\n1.0 2 0.8\n",
+        encoding="utf-8",
+    )
+    run.status = "completed"
+    repo.update_run(run)
+
+    result = service.worker_once()
+    refreshed = repo.get_run(run.run_id)
+
+    assert set(result) == {"submitted", "polled", "monitored"}
+    assert Path(refreshed.analysis["summary_path"]).exists()
+    assert Path(refreshed.analysis["plot_paths"]["band_structure"]).exists()
 
 
 def test_cp2k_live_monitor_marks_stalled_when_no_step_progress_for_too_long(tmp_path: Path, monkeypatch) -> None:

@@ -96,7 +96,7 @@ pull_latest() {
 }
 
 run_deploy_refresh() {
-  local args=()
+  local -a args=()
 
   if [[ -n "$CONFIG_ARCHIVE" ]]; then
     args+=("--config-archive" "$CONFIG_ARCHIVE")
@@ -109,7 +109,11 @@ run_deploy_refresh() {
   fi
 
   say "Refreshing local environment"
-  "$ROOT/deploy_mac.command" "${args[@]}"
+  if (( ${#args[@]} > 0 )); then
+    "$ROOT/deploy_mac.command" "${args[@]}"
+  else
+    "$ROOT/deploy_mac.command"
+  fi
 }
 
 restart_worker() {

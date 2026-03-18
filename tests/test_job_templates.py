@@ -131,6 +131,21 @@ def test_render_generated_cp2k_script_uses_selected_input() -> None:
     assert 'OUTPUT_FILE="SiC.out"' in content
 
 
+def test_render_generated_cp2k_script_honors_output_override() -> None:
+    _, content = render_generated_script(
+        "zstu_grjin",
+        software="cp2k",
+        job_name="aimd-sic",
+        queue="gpu",
+        ppn=64,
+        walltime="24:00:00",
+        input_file="input.inp",
+        output_file="project-name.out",
+    )
+    assert 'OUTPUT_FILE="project-name.out"' in content
+    assert "cp2k.psmp -i $INPUT_FILE -o $OUTPUT_FILE" in content
+
+
 def test_normalize_walltime_for_pbs_accepts_slurm_day_style() -> None:
     assert normalize_walltime_for_scheduler("pbs", "5-00:00:00") == "120:00:00"
 
@@ -183,7 +198,7 @@ def test_render_generated_cp2k_slurm_script_for_gengzi_uses_requested_module() -
     assert "#SBATCH --ntasks-per-node=64" in content
     assert "module load CP2K/2024.3-intel" in content
     assert "export CP2K_DATA_DIR=/opt/gengzi/pub/softwares/CP2K/2024.3-intel/data" in content
-    assert "mpirun -np ${SLURM_NTASKS:-1} cp2k.psmp -i $INPUT_FILE > $OUTPUT_FILE" in content
+    assert "mpirun -np ${SLURM_NTASKS:-1} cp2k.psmp -i $INPUT_FILE -o $OUTPUT_FILE" in content
 
 
 def test_render_generated_vasp_script_targets_grjin_only() -> None:

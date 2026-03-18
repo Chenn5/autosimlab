@@ -1,0 +1,44 @@
+task_id: band_structure_kpath
+structure:
+  periodicity: XYZ
+  needs_kpoints: true
+  cell_block: |
+    ABC 5.0 5.0 5.0
+  coord_block: |
+    Si 0.0 0.0 0.0
+    Si 1.25 1.25 1.25
+  kind_blocks: |
+    &KIND Si
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q4
+    &END KIND
+  band_path_block: |
+    &KPOINTS
+      SCHEME LINEAR 10
+      FULL_GRID .TRUE.
+      PROGRAM_GEO
+    &END KPOINTS
+parameters:
+  PROJECT: band_structure_kpath
+  FLUSH_SHOULD_FLUSH: T
+  CHARGE: 0
+  MULTIPLICITY: 1
+  UKS: F
+  SCF_GUESS: RESTART
+  CUTOFF_RY: 700
+  REL_CUTOFF_RY: 70
+  EPS_DEFAULT: 1.0E-10
+  EPS_SCF: 1.0E-6
+  MAX_SCF: 100
+  OUTER_EPS_SCF: 1.0E-6
+  OUTER_MAX_SCF: 10
+  ADDED_MOS: 12
+  BAND_ADDED_MOS: 12
+  KX: 4
+  KY: 4
+  KZ: 4
+  VDW_BLOCK_OPTIONAL: ""
+restart:
+  scf_guess: RESTART
+  ext_restart_file_name: ""
+  wfn_restart_file_name: band_structure_kpath.wfn

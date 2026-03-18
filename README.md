@@ -20,7 +20,8 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 - PBS / Slurm 快照采集与队列推荐
 - 本地 dashboard、任务上传与模板生成提交
 - automation run 的状态机、审批、轮询和 worker
-- 针对 **CP2K AIMD** 的第一版 live monitor
+- 面向 CP2K task pack 的 spec-driven 提交、监控、续跑和分析骨架
+- 针对 **CP2K** 多任务链路的第一版 run monitor / restart / analysis / dashboard 接入
 
 当前尚未完成、但已经作为明确目标的部分包括：
 
@@ -46,15 +47,40 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 
 ### 3. Live Monitor
 
-- 当前主打 **CP2K AIMD**
-- 跟踪 scheduler 状态、step 进度、ETA、温度、SCF 警告、fatal pattern
+- 当前主打 **CP2K spec-driven monitor**
+- 已接入的主线包括：
+  - scheduler 状态
+  - step / SCF / artifact 进度
+  - ETA、温度、SCF 警告、fatal pattern
+  - task-spec 驱动的 warning / stall / stop recommendation
 - 支持 worker 轮询和 dashboard 中的 live 观察
-- 已经形成后续扩展到更多软件和任务类型的基础结构
+
+### 4. Restart / Analysis
+
+- CP2K run 已支持 `exact_resume / warm_restart_only / rerun_only`
+- 已支持的后处理 / 分析任务包括：
+  - `aimd_nvt_gamma`
+  - `aimd_npt_i_gamma`
+  - `geo_opt_periodic_gamma_ot`
+  - `geo_opt_crystal_kpoints`
+  - `geo_opt_slab_xy`
+  - `cell_opt_crystal_kpoints`
+  - `band_structure_kpath`
+  - `pdos_gamma_supercell`
+  - `vibrational_analysis_molecule`
+- dashboard run detail 已可展示：
+  - live monitor
+  - restart 元数据
+  - summary.json
+  - 表格链接
+  - PNG 图预览
+- dashboard submission 已增加 `CP2K 任务规格` 模式，可直接按 `task_id + render_context` 发起 spec-driven CP2K run
 
 ## 目录结构
 
 ```text
 config/net/                 # sample config only
+docs/                       # developer docs
 scripts/
   autosimlab
   autosimlab-net
@@ -68,6 +94,22 @@ Stop AutoSimLab.command
 AutoSimLab Local Testing.app/
 AutoSimLab Remote Access.app/
 ```
+
+## CP2K 开发文档
+
+当前 CP2K spec-driven 实现的开发者说明见：
+
+- `docs/CP2K_DEVELOPER_GUIDE.md`
+
+这份文档覆盖：
+
+- 任务加载与 schema 校验
+- 模板渲染和参数校验
+- 提交器与工作目录布局
+- 监控状态机
+- 续跑机制
+- 后处理和图表产物
+- 如何新增一个任务模板
 
 ## 快速开始
 
@@ -242,7 +284,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - 给出下一步 recommendation，而不只是显示日志
 - 为后续 postprocessing / analysis / report 预留稳定的 run 数据结构
 
-就当前代码状态而言，`CP2K AIMD` 是 live monitor 的主样板，后续更适合按“复用 run 框架，扩展 workflow adapter”的方向继续演进。
+就当前代码状态而言，`CP2K` 已经从单一 AIMD 样板扩展到了 task-pack 驱动的多任务链路；后续更适合按“继续复用 run 框架，扩展 parser / task spec / analysis family”的方向演进。
 
 ## 当前设计边界
 
@@ -255,6 +297,8 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 
 ## 近期 roadmap
 
+- 把 CP2K spec 提交从“自由粘贴 render_context”升级成更友好的参数表单
+- 继续提高 CP2K parser 对真实输出版本差异的兼容性
 - 扩展更多 live monitor adapter，覆盖更多 DFT / AIMD / ML-MD / ML 软件
 - 让 run 数据从“监控”自然衔接到 postprocessing
 - 在 analysis 层形成可复用的科研诊断摘要

@@ -1,0 +1,54 @@
+schema_version: 1
+task_id: band_structure_kpath
+display_name: k 路径能带
+summary: 面向周期晶体的带结构任务；k 路径必须由上游工具提供，模板不静默猜路径。
+template: templates/band_structure_kpath.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: false
+  metal_ok: true
+  charged_periodic_ok: false
+  default_spin_assumption: 需人工确认自旋、smearing 与 added bands
+  not_suitable_for:
+  - 没有明确高对称 k-path 的非晶/液体
+  - 未经人工确认的磁性、过渡金属、镧系、带电体系
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+restart:
+  resume_level: warm_restart_only
+  primary_files:
+  - '{{PROJECT}}.wfn'
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.bs'
+  derived_tables:
+  - bands_by_kpath_distance
+  plots:
+  - id: band_structure
+    title: 能带图
+    kind: line
+    sources:
+    - '{{PROJECT}}.bs'
+    x: kpath_distance
+    y: band_energies_minus_fermi
+    output_png: '{{PROJECT}}-band.png'
+input_file_settings_that_enable_outputs:
+- DFT/PRINT/BAND_STRUCTURE

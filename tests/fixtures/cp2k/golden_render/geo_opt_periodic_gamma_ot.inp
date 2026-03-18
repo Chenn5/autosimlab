@@ -1,0 +1,165 @@
+&GLOBAL
+  PROJECT geo_opt_periodic_gamma_ot
+  RUN_TYPE GEO_OPT
+  PRINT_LEVEL MEDIUM
+  FLUSH_SHOULD_FLUSH T
+&END GLOBAL
+
+
+
+&FORCE_EVAL
+  METHOD Quickstep
+
+  &DFT
+    BASIS_SET_FILE_NAME BASIS_MOLOPT
+    POTENTIAL_FILE_NAME GTH_POTENTIALS
+
+    CHARGE 0
+    MULTIPLICITY 1
+    UKS F
+    
+
+    &MGRID
+      NGRIDS 5
+      CUTOFF 600
+      REL_CUTOFF 60
+    &END MGRID
+
+    &QS
+      METHOD GPW
+      EPS_DEFAULT 1e-10
+      EXTRAPOLATION USE_PREV_P
+    &END QS
+
+    &POISSON
+      PERIODIC XYZ
+      POISSON_SOLVER PERIODIC
+    &END POISSON
+
+    &SCF
+      SCF_GUESS ATOMIC
+      EPS_SCF 1e-06
+      MAX_SCF 100
+
+      &OT T
+        PRECONDITIONER FULL_ALL
+        MINIMIZER DIIS
+        ENERGY_GAP 0.001
+      &END OT
+
+      &OUTER_SCF
+        EPS_SCF 1e-06
+        MAX_SCF 10
+      &END OUTER_SCF
+
+      &PRINT
+        &RESTART ON
+          FILENAME =geo_opt_periodic_gamma_ot.wfn
+          BACKUP_COPIES 2
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+          &EACH
+            GEO_OPT 5
+          &END EACH
+        &END RESTART
+
+        &RESTART_HISTORY ON
+          FILENAME geo_opt_periodic_gamma_ot-wfn-history
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+          &EACH
+            GEO_OPT 5
+          &END EACH
+        &END RESTART_HISTORY
+      &END PRINT
+    &END SCF
+
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+      
+    &END XC
+  &END DFT
+
+  &SUBSYS
+    &CELL
+      PERIODIC XYZ
+      ABC 10.0 10.0 10.0
+
+    &END CELL
+
+    &COORD
+      O 0.0 0.0 0.0
+H 0.8 0.6 0.0
+H -0.8 0.6 0.0
+
+    &END COORD
+
+    &KIND H
+  BASIS_SET DZVP-MOLOPT-SR-GTH
+  POTENTIAL GTH-PBE-q1
+&END KIND
+&KIND O
+  BASIS_SET DZVP-MOLOPT-SR-GTH
+  POTENTIAL GTH-PBE-q6
+&END KIND
+
+  &END SUBSYS
+&END FORCE_EVAL
+
+&MOTION
+  &GEO_OPT
+    TYPE MINIMIZATION
+    OPTIMIZER LBFGS
+    MAX_ITER 50
+    MAX_FORCE 0.00045
+    RMS_FORCE 0.0003
+    MAX_DR 0.0012
+    RMS_DR 0.0008
+  &END GEO_OPT
+
+  &PRINT
+    MEMORY_INFO T
+
+    &TRAJECTORY ON
+      FORMAT EXTXYZ
+      FILENAME =geo_opt_periodic_gamma_ot-geo.extxyz
+      PRINT_ATOM_KIND T
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        GEO_OPT 1
+      &END EACH
+    &END TRAJECTORY
+
+    &FORCES ON
+      FORMAT XMOL
+      FILENAME =geo_opt_periodic_gamma_ot-forces.xyz
+      PRINT_ATOM_KIND T
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        GEO_OPT 1
+      &END EACH
+    &END FORCES
+
+    &RESTART ON
+      FILENAME =geo_opt_periodic_gamma_ot.restart
+      BACKUP_COPIES 3
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        GEO_OPT 1
+      &END EACH
+    &END RESTART
+
+    &RESTART_HISTORY ON
+      FILENAME geo_opt_periodic_gamma_ot-restart-history
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        GEO_OPT 5
+      &END EACH
+    &END RESTART_HISTORY
+  &END PRINT
+&END MOTION

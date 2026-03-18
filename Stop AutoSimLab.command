@@ -40,9 +40,9 @@ stop_matching_processes() {
   local label="$1"
   local collector="$2"
   local needle="$3"
-  local pids=()
+  local -a pids=()
   local pid=""
-  local remaining=()
+  local -a remaining=()
 
   while IFS= read -r pid; do
     [[ -n "$pid" ]] || continue

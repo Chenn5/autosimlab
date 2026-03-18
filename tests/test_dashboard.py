@@ -778,6 +778,7 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     generated = {item["software"]: item for item in payload["generated_templates"]}
     assert generated["cp2k"]["recommended_queue"] == "sugon"
     assert generated["cp2k"]["recommended_ppn"] == 64
+    assert any(item["task_id"] == "band_structure_kpath" for item in payload["cp2k_task_catalog"])
     assert payload["template_library"]["current_target"]["configured_count"] == 2
 
 
@@ -1477,6 +1478,82 @@ def test_dashboard_post_submit_task_endpoint_supports_generated_mode(tmp_path: P
         thread.join(timeout=5)
 
 
+def test_dashboard_post_submit_cp2k_spec_endpoint_supports_task_catalog_runs(tmp_path: Path) -> None:
+    config = AppConfig(
+        profiles={
+            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
+            "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
+        },
+        targets={
+            "zstu_grjin": Target(
+                name="zstu_grjin",
+                kind="hpc",
+                vpn_profile="easyconnect",
+                scheduler="pbs",
+                submit_root="~/autosimlab-runs/zstu_grjin",
+                ssh_alias="zstu",
+                submit_command="qsub",
+                task_profiles={
+                    "default": "any",
+                    "cp2k": "cpu_fullnode_flexible",
+                },
+            )
+        },
+    )
+    broker = FakeBroker(config)
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="pbs",
+        queues=[
+            QueueInfo(
+                name="sugon",
+                state="up",
+                time_limit="120:00:00",
+                cpu_nodes=4,
+                cpu_only_nodes=4,
+                max_node_cpus=64,
+                fullnode_total_nodes=4,
+                fullnode_idle_nodes=2,
+                supports_cpu=True,
+            ),
+        ],
+        nodes=[],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+        fallbacks=[
+            QueueRecommendation(resource="any", queue="sugon", reason="ok"),
+            QueueRecommendation(resource="cpu", queue="sugon", reason="ok"),
+        ],
+    )
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        context_text = (ROOT / "tests" / "fixtures" / "cp2k" / "render_contexts" / "band_structure_kpath.yaml").read_text(encoding="utf-8")
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/targets/zstu_grjin/submit-cp2k-spec",
+            body=json.dumps({"task_id": "band_structure_kpath", "context_text": context_text}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["task_id"] == "band_structure_kpath"
+        assert payload["software"] == "cp2k"
+        assert payload["queue"] == "sugon"
+        assert payload["run_id"]
+        assert payload["job_id"] == "777"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_dashboard_post_submit_task_endpoint_supports_auto_mode() -> None:
     service = DashboardService(FakeBroker(_config()))
     server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
@@ -1875,7 +1952,7 @@ class FakeAutomation:
 
     def get_run_detail(self, run_id: str):
         return {
-            "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123"},
+            "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123", "analysis": {}},
             "approvals": [{"approval_id": 1, "action": "submit", "status": "pending", "created_at": "2026-03-14T00:00:00+00:00"}],
             "live_monitor": {
                 "scheduler_state": "running",
@@ -1924,6 +2001,17 @@ class FakeAutomation:
     def cancel(self, run_id: str, *, note: str | None = None):
         record = self.approve(run_id, action="submit", note=note)
         record.status = "cancelled"
+        return record
+
+    def analyze_run(self, run_id: str):
+        record = self.approve(run_id, action="submit")
+        record.status = "completed"
+        record.analysis = {
+            "summary_path": "/tmp/run/report/summary.json",
+            "table_paths": {"bands": "/tmp/run/parsed/bands.csv"},
+            "plot_paths": {"band_structure": "/tmp/run/figures/band.png"},
+            "summary": {"summary_metrics": {"band_gap_ev": 0.3}},
+        }
         return record
 
 
@@ -1982,6 +2070,63 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["run"]["status"] == "cancelled"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/analyze",
+            body=b"{}",
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["analysis"]["summary_path"].endswith("summary.json")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_dashboard_analysis_file_endpoint_serves_summary_and_plot(tmp_path: Path) -> None:
+    summary_path = tmp_path / "summary.json"
+    summary_path.write_text('{"ok":true}\n', encoding="utf-8")
+    plot_path = tmp_path / "band.png"
+    plot_path.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    class FileAutomation(FakeAutomation):
+        def get_run_detail(self, run_id: str):
+            payload = super().get_run_detail(run_id)
+            payload["run"]["run_dir"] = str(tmp_path)
+            payload["run"]["analysis"] = {
+                "summary_path": str(summary_path),
+                "table_paths": {},
+                "plot_paths": {"band_structure": str(plot_path)},
+                "summary": {"summary_metrics": {"band_gap_ev": 0.3}},
+            }
+            return payload
+
+    service = DashboardService(FakeBroker(_config()))
+    service.automation = FileAutomation()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs/run-1/analysis-file?kind=summary")
+        response = conn.getresponse()
+        body = response.read()
+        assert response.status == 200
+        assert response.getheader("Content-Type", "").startswith("application/json")
+        assert body == b'{"ok":true}\n'
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs/run-1/analysis-file?kind=plot&name=band_structure")
+        response = conn.getresponse()
+        body = response.read()
+        assert response.status == 200
+        assert response.getheader("Content-Type", "").startswith("image/png")
+        assert body == b"\x89PNG\r\n\x1a\n"
     finally:
         server.shutdown()
         server.server_close()

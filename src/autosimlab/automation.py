@@ -10,9 +10,17 @@ import sqlite3
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .cp2k import (
+    Cp2kAnalysisService,
+    Cp2kLaunchService,
+    Cp2kMonitorService,
+    Cp2kRestartService,
+    Cp2kTaskRepository,
+)
 from .job_templates import (
     normalize_walltime_for_scheduler,
     render_generated_script,
@@ -767,6 +775,7 @@ class CP2KWorkflowAdapter:
         copied_input = selected_input.replace("\\", "/")
         validate_generated_inputs(spec.target, software=self.name, local_dir=inputs_dir, input_file=copied_input)
         input_text = (inputs_dir / copied_input).read_text(encoding="utf-8", errors="replace")
+        cp2k_metadata = _cp2k_metadata_from_inputs(inputs_dir, copied_input)
         monitor_context = detect_cp2k_monitor_context(input_text)
         monitor_profile = "cp2k_aimd_default" if monitor_context["monitor_kind"] == "cp2k_aimd" else None
         input_source = _normalize_source_label(spec.input_source or str(input_dir)) or str(input_dir)
@@ -784,6 +793,8 @@ class CP2KWorkflowAdapter:
             "project_source": project["project_source"],
             "inputs": sorted(_relative_files(inputs_dir)),
         }
+        if cp2k_metadata:
+            manifest["cp2k"] = cp2k_metadata
         created_at = _utcnow()
         run = RunRecord(
             run_id=run_id,
@@ -912,6 +923,7 @@ class CP2KWorkflowAdapter:
             spec.walltime or parsed_submit.get("walltime") or recommended_walltime,
         )
         input_text = (inputs_dir / imported_input).read_text(encoding="utf-8", errors="replace")
+        cp2k_metadata = _cp2k_metadata_from_inputs(inputs_dir, imported_input)
         monitor_context = detect_cp2k_monitor_context(input_text)
         monitor_profile = "cp2k_aimd_default" if monitor_context["monitor_kind"] == "cp2k_aimd" else None
         input_source = _normalize_source_label(spec.input_source or f"remote:{spec.remote_dir}") or f"remote:{spec.remote_dir}"
@@ -931,6 +943,8 @@ class CP2KWorkflowAdapter:
             "imported_remote_dir": spec.remote_dir,
             "imported_job_id": spec.job_id,
         }
+        if cp2k_metadata:
+            manifest["cp2k"] = cp2k_metadata
         created_at = _utcnow()
         run = RunRecord(
             run_id=run_id,
@@ -993,10 +1007,97 @@ class CP2KWorkflowAdapter:
         )
         return run
 
+    def prepare_retry(self, run: RunRecord, repo: RunRepository) -> RunRecord:
+        task_id = _cp2k_task_id_for_run(run)
+        context = _cp2k_context_for_run(run)
+        if not task_id or not context:
+            return run
+        plan = _cp2k_restart_service().plan_resume(task_id, work_dir=Path(run.raw_results_dir), context=context)
+        resumed_context = _cp2k_restart_service().build_resume_context(
+            task_id,
+            base_context=context,
+            work_dir=Path(run.raw_results_dir),
+        )
+        _cp2k_launch_service().prepare_run_dir(task_id, resumed_context, run_dir=Path(run.run_dir))
+        manifest = dict(run.manifest or {})
+        cp2k_manifest = dict(manifest.get("cp2k") or {})
+        generation = _safe_int(cp2k_manifest.get("restart_generation")) + 1
+        cp2k_manifest.update(
+            {
+                "task_id": task_id,
+                "context_file": "context.json",
+                "task_spec_snapshot_file": "task_spec_snapshot.json",
+                "restart_generation": generation,
+                "resume_level": plan.resume_level,
+                "resume_mode": plan.resume_mode,
+                "resume_files": list(plan.files_used),
+                "resume_notes": list(plan.notes),
+            }
+        )
+        manifest["cp2k"] = cp2k_manifest
+        manifest["inputs"] = sorted(_relative_files(Path(run.inputs_dir)))
+        run.manifest = manifest
+        run.input_file = "input.inp"
+        run.updated_at = _utcnow()
+        repo.update_run(run)
+        repo.add_event(
+            run.run_id,
+            event_type="run.retry_prepared",
+            status=run.status,
+            message=f"Prepared CP2K retry using {plan.resume_mode}",
+            payload={
+                "cp2k_task_id": task_id,
+                "resume_level": plan.resume_level,
+                "resume_mode": plan.resume_mode,
+                "resume_files": plan.files_used,
+                "resume_notes": plan.notes,
+            },
+        )
+        return run
+
+    def analyze_run(self, run: RunRecord, repo: RunRepository) -> RunRecord:
+        task_id = _cp2k_task_id_for_run(run)
+        context = _cp2k_context_for_run(run)
+        if not task_id or not context:
+            raise RuntimeError("CP2K analysis requires task_id metadata and context.json")
+        bundle = _cp2k_analysis_service().analyze(
+            task_id,
+            work_dir=Path(run.raw_results_dir),
+            context=context,
+            parsed_dir=Path(run.parsed_dir),
+            figures_dir=Path(run.figures_dir),
+            report_dir=Path(run.report_dir),
+        )
+        run.analysis = {
+            "task_id": task_id,
+            "summary_path": str(bundle.summary_path),
+            "table_paths": {key: str(path) for key, path in bundle.table_paths.items()},
+            "plot_paths": {key: str(path) for key, path in bundle.plot_paths.items()},
+            "summary": bundle.summary,
+        }
+        run.updated_at = _utcnow()
+        repo.update_run(run)
+        repo.add_event(
+            run.run_id,
+            event_type="run.analysis_completed",
+            status=run.status,
+            message=f"Generated CP2K analysis outputs for {task_id}",
+            payload={
+                "task_id": task_id,
+                "summary_path": str(bundle.summary_path),
+                "plot_paths": {key: str(path) for key, path in bundle.plot_paths.items()},
+            },
+        )
+        return run
+
     def monitor_live_progress(self, run: RunRecord, repo: RunRepository, broker: AutoSimLabBroker) -> RunRecord:
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = run.status
         live["monitor_profile"] = live.get("monitor_profile") or ("cp2k_aimd_default" if live.get("is_aimd") else None)
+        cp2k_task_id = _cp2k_task_id_for_run(run)
+        cp2k_context = _cp2k_context_for_run(run)
+        if cp2k_task_id:
+            live["cp2k_task_id"] = cp2k_task_id
         if run.input_file:
             input_path = Path(run.inputs_dir) / run.input_file
             if input_path.exists():
@@ -1023,7 +1124,7 @@ class CP2KWorkflowAdapter:
         if changed:
             raw_dir = Path(run.raw_results_dir)
             raw_dir.mkdir(parents=True, exist_ok=True)
-            monitor_patterns = self._monitor_fetch_patterns(remote_files, live)
+            monitor_patterns = self._monitor_fetch_patterns(run, remote_files, live)
             command = broker.build_fetch_command(
                 run.target,
                 remote_path=f"{run.remote_dir}/",
@@ -1044,6 +1145,17 @@ class CP2KWorkflowAdapter:
                     reasons=[f"Could not refresh live outputs: {detail}"],
                     remote_files=remote_files,
                 )
+
+        if cp2k_task_id and cp2k_context:
+            return self._apply_spec_monitor_update(
+                run,
+                repo,
+                live,
+                remote_files,
+                task_id=cp2k_task_id,
+                context=cp2k_context,
+                changed=changed,
+            )
 
         if not live.get("is_aimd"):
             return self._apply_generic_monitor_update(run, repo, live, remote_files)
@@ -1168,6 +1280,255 @@ class CP2KWorkflowAdapter:
             # progress event already emitted above
             pass
         return run
+
+    def _apply_spec_monitor_update(
+        self,
+        run: RunRecord,
+        repo: RunRepository,
+        live: dict[str, Any],
+        remote_files: dict[str, dict[str, Any]],
+        *,
+        task_id: str,
+        context: dict[str, Any],
+        changed: bool,
+    ) -> RunRecord:
+        report = _cp2k_monitor_service().evaluate(
+            task_id,
+            work_dir=Path(run.raw_results_dir),
+            context=context,
+        )
+        previous_spec_status = str(live.get("cp2k_monitor_status") or "")
+        previous_progress_marker = _spec_progress_marker(live)
+        live["remote_files"] = remote_files
+        live["last_output_update_at"] = _remote_files_last_update(remote_files)
+        live["cp2k_task_id"] = task_id
+        live["cp2k_monitor_status"] = report.status
+        live["cp2k_metric_results"] = [
+            {
+                "metric_id": item.metric_id,
+                "what": item.what,
+                "parser": item.parser,
+                "status": item.status,
+                "source_files": list(item.source_files),
+                "values": dict(item.values),
+                "reasons": list(item.reasons),
+            }
+            for item in report.metric_results
+        ]
+        self._apply_spec_output_paths(live, report)
+        metric_map = {item.metric_id: item for item in report.metric_results}
+        now = _utcnow()
+        self._update_spec_live_monitor_fields(run, repo, live, task_id=task_id, context=context, metric_map=metric_map, changed=changed, now=now)
+
+        previous_health = str(live.get("health_state") or "")
+        previous_message = str(live.get("health_message") or "")
+        previous_recommendation = str(live.get("recommendation") or "")
+        previous_reasons = list(live.get("reasons") or [])
+        mapped = _spec_report_to_live_health(report.status)
+        live["health_state"] = mapped["health_state"]
+        live["recommendation"] = mapped["recommendation"]
+        live["reasons"] = list(report.reasons)
+        live["health_message"] = _spec_health_message(report.status, live.get("recommendation"), live["reasons"], run_status=run.status)
+        run.live_monitor = _refresh_monitor_contract(run, live)
+        run.updated_at = now
+        repo.update_run(run)
+        current_progress_marker = _spec_progress_marker(run.live_monitor)
+        if current_progress_marker > previous_progress_marker:
+            repo.add_event(
+                run.run_id,
+                event_type="run.monitor_progress",
+                status=run.status,
+                message=f"Observed structured progress for {task_id}",
+                payload={
+                    "cp2k_task_id": task_id,
+                    "cp2k_monitor_status": report.status,
+                    "progress_current": current_progress_marker,
+                    "progress_total": run.live_monitor.get("progress_total"),
+                    "progress_source": run.live_monitor.get("progress_source"),
+                },
+            )
+        if report.status != previous_spec_status:
+            repo.add_event(
+                run.run_id,
+                event_type="run.monitor_status",
+                status=run.status,
+                message=run.live_monitor["health_message"],
+                payload={
+                    "cp2k_task_id": task_id,
+                    "cp2k_monitor_status": report.status,
+                    "health_state": run.live_monitor.get("health_state"),
+                    "recommendation": run.live_monitor.get("recommendation"),
+                    "reasons": run.live_monitor.get("reasons") or [],
+                },
+            )
+        if run.live_monitor["health_state"] in {"warning", "stalled", "failed", "watch"} and (
+            run.live_monitor["health_state"] != previous_health
+            or run.live_monitor["health_message"] != previous_message
+            or str(run.live_monitor.get("recommendation") or "") != previous_recommendation
+            or list(run.live_monitor.get("reasons") or []) != previous_reasons
+        ):
+            repo.add_event(
+                run.run_id,
+                event_type="run.monitor_warning",
+                status=run.status,
+                message=run.live_monitor["health_message"],
+                payload={
+                    "health_state": run.live_monitor["health_state"],
+                    "recommendation": run.live_monitor.get("recommendation"),
+                    "reasons": run.live_monitor.get("reasons") or [],
+                    "cp2k_task_id": task_id,
+                },
+            )
+        return run
+
+    def _update_spec_live_monitor_fields(
+        self,
+        run: RunRecord,
+        repo: RunRepository,
+        live: dict[str, Any],
+        *,
+        task_id: str,
+        context: dict[str, Any],
+        metric_map: dict[str, Any],
+        changed: bool,
+        now: str,
+    ) -> None:
+        self._update_spec_scf_fields(live, metric_map, context)
+        if task_id.startswith("aimd_"):
+            self._update_spec_aimd_live_monitor(run, repo, live, metric_map, changed=changed, now=now)
+            return
+        if task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_"):
+            progress_values = metric_map.get("opt_step_progress")
+            if progress_values is None:
+                progress_values = metric_map.get("cellopt_step_progress")
+            if progress_values is not None:
+                current_step = _safe_int(progress_values.values.get("frame_count"))
+                previous_step = _safe_int(live.get("current_step") or live.get("opt_step"))
+                if current_step > previous_step:
+                    live["last_progress_at"] = now
+                live["opt_step"] = current_step or None
+                live["current_step"] = current_step or None
+                total_steps = _safe_int(context.get("MAX_GEO_ITER") or context.get("MAX_CELL_ITER"))
+                live["target_steps"] = total_steps or live.get("target_steps")
+                live["target_optimization_steps"] = total_steps or live.get("target_optimization_steps")
+                live["progress_source"] = progress_values.metric_id
+            force_values = metric_map.get("force_convergence")
+            if force_values is not None:
+                live["max_force"] = force_values.values.get("latest_max_force")
+                live["rms_force"] = force_values.values.get("latest_rms_force")
+            return
+        if task_id.startswith("band_") or task_id.startswith("pdos_") or task_id.startswith("vibrational_"):
+            live["progress_source"] = "artifacts"
+            return
+        if task_id.startswith("sp_"):
+            live["progress_source"] = "scf_convergence"
+
+    def _apply_spec_output_paths(self, live: dict[str, Any], report: Any) -> None:
+        for logical_name, paths in (report.output_files or {}).items():
+            path = _first_path_str(paths)
+            if not path:
+                continue
+            lowered = str(logical_name).lower()
+            if lowered.endswith(".out"):
+                live["main_output_path"] = path
+            elif lowered.endswith(".ener"):
+                live["energy_file_path"] = path
+            elif lowered.endswith(".restart"):
+                live["restart_path"] = path
+            elif lowered.endswith(".wfn"):
+                live["wavefunction_path"] = path
+            elif lowered.endswith(".bs"):
+                live["band_path"] = path
+            elif lowered.endswith(".extxyz") or lowered.endswith(".xyz"):
+                live.setdefault("trajectory_path", path)
+                if "geo" in lowered or "opt" in lowered:
+                    live["optimized_structure_path"] = path
+
+    def _update_spec_aimd_live_monitor(
+        self,
+        run: RunRecord,
+        repo: RunRepository,
+        live: dict[str, Any],
+        metric_map: dict[str, Any],
+        *,
+        changed: bool,
+        now: str,
+    ) -> None:
+        md_progress = metric_map.get("md_step_progress")
+        temperature_metric = metric_map.get("temperature_control")
+        if md_progress is None:
+            return
+        rows = list(md_progress.values.get("rows") or [])
+        current_step = _safe_int(md_progress.values.get("latest_md_step"))
+        previous_step = _safe_int(live.get("current_step"))
+        if current_step > previous_step:
+            delta = current_step - previous_step
+            duration = None
+            if live.get("last_progress_at"):
+                elapsed = (_parse_timestamp(now) - _parse_timestamp(str(live["last_progress_at"]))).total_seconds()
+                if elapsed >= 0 and delta > 0:
+                    duration = elapsed / delta
+            latest_row = rows[-1] if rows else {}
+            for step_index in range(previous_step + 1, current_step + 1):
+                repo.upsert_step_metric(
+                    run.run_id,
+                    step_index=step_index,
+                    observed_at=now,
+                    duration_seconds=duration,
+                    source="cp2k_task_spec",
+                    step_energy=_safe_float(latest_row.get("total_or_conserved_energy")),
+                    step_temperature=_safe_float(latest_row.get("temperature_K")),
+                )
+            live["last_progress_at"] = now
+            live["last_step_duration_seconds"] = duration
+        average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+        if changed or _load_cached_live_curves(run) is None:
+            _write_live_curves_cache(run, _load_cp2k_live_curves(run))
+        live["current_step"] = current_step or None
+        live["progress_source"] = md_progress.metric_id
+        live["progress_percent"] = _progress_percent(live.get("current_step"), live.get("target_steps"))
+        timestep_fs = _safe_float(live.get("timestep_fs"))
+        current_step_value = _safe_int(live.get("current_step"))
+        target_steps_value = _safe_int(live.get("target_steps"))
+        live["simulated_time_current_fs"] = (current_step_value * timestep_fs) if current_step_value > 0 and timestep_fs else None
+        live["simulated_time_target_fs"] = (target_steps_value * timestep_fs) if target_steps_value > 0 and timestep_fs else None
+        live["average_step_duration_seconds"] = average_duration
+        live["estimated_remaining_seconds"] = _estimate_remaining_seconds(
+            live.get("target_steps"),
+            live.get("current_step"),
+            average_duration,
+        )
+        latest_row = rows[-1] if rows else {}
+        live["temperature_current_k"] = (
+            temperature_metric.values.get("latest_temperature_K")
+            if temperature_metric is not None
+            else md_progress.values.get("latest_temperature_K")
+        )
+        live["energy_current_au"] = _safe_float(latest_row.get("total_or_conserved_energy"))
+        live["cpu_time_per_step"] = _safe_float(latest_row.get("cpu_time_per_step"))
+        if latest_metric and live.get("last_step_duration_seconds") is None:
+            live["last_step_duration_seconds"] = latest_metric.duration_seconds
+
+    def _update_spec_scf_fields(
+        self,
+        live: dict[str, Any],
+        metric_map: dict[str, Any],
+        context: dict[str, Any],
+    ) -> None:
+        scf_values = metric_map.get("scf_convergence") or metric_map.get("fatal_markers")
+        if scf_values is None:
+            return
+        last_scf_steps = _safe_int(scf_values.values.get("last_scf_steps"))
+        if last_scf_steps > 0:
+            live["scf_iteration"] = last_scf_steps
+        max_scf = _safe_int(context.get("MAX_SCF"))
+        if max_scf > 0:
+            live["scf_iteration_limit"] = max_scf
+        if scf_values.values.get("last_scf_status"):
+            live["last_scf_status"] = scf_values.values.get("last_scf_status")
+        near_ratio = _safe_float(scf_values.values.get("near_max_scf_ratio"))
+        if near_ratio is not None:
+            live["near_max_scf_ratio"] = near_ratio
 
     def _apply_monitor_warning(
         self,
@@ -1306,10 +1667,23 @@ class CP2KWorkflowAdapter:
             ppn=int(run.ppn or 0),
             walltime=run.walltime,
             input_file=normalized_input,
+            output_file=_cp2k_output_file_from_submit_dir(submit_dir),
             local_dir=submit_dir,
         )
 
-    def _monitor_fetch_patterns(self, remote_files: dict[str, dict[str, Any]], live: dict[str, Any] | None = None) -> list[str]:
+    def _monitor_fetch_patterns(
+        self,
+        run: RunRecord,
+        remote_files: dict[str, dict[str, Any]],
+        live: dict[str, Any] | None = None,
+    ) -> list[str]:
+        task_id = _cp2k_task_id_for_run(run)
+        context = _cp2k_context_for_run(run)
+        if task_id and context:
+            try:
+                return _cp2k_launch_service().monitor_fetch_patterns(task_id, context)
+            except Exception:
+                pass
         names = set(remote_files.keys())
         patterns = ["*.o*", "*.e*"]
         if any(name.endswith(".ener") for name in names):
@@ -1355,6 +1729,7 @@ class CP2KWorkflowAdapter:
             "*.itp",
             "*.inc",
             "*.dat",
+            "*.json",
         ]
 
 
@@ -1440,6 +1815,39 @@ class AutomationService:
             "live_curves": live_curves,
         }
 
+    def analyze_run(self, run_id: str) -> RunRecord:
+        run = self.repo.get_run(run_id)
+        workflow = self._workflow_for(run.software)
+        analyze = getattr(workflow, "analyze_run", None)
+        if not callable(analyze):
+            raise RuntimeError(f"Analysis is not implemented for {run.software!r}")
+        return analyze(run, self.repo)
+
+    def auto_analyze_completed_runs(self, run_id: str | None = None) -> list[RunRecord]:
+        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["completed"])
+        analyzed: list[RunRecord] = []
+        for run in runs:
+            if not self._should_auto_analyze(run):
+                continue
+            try:
+                analyzed.append(self.analyze_run(run.run_id))
+            except Exception as exc:
+                run = self.repo.get_run(run.run_id)
+                run.analysis = {
+                    **dict(run.analysis or {}),
+                    "error": str(exc),
+                }
+                run.updated_at = _utcnow()
+                self.repo.update_run(run)
+                self.repo.add_event(
+                    run.run_id,
+                    event_type="run.analysis_failed",
+                    status=run.status,
+                    message=str(exc),
+                    payload={"error": str(exc)},
+                )
+        return analyzed
+
     def approve(self, run_id: str, *, action: str, note: str | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
         approval = self.repo.get_latest_approval(run_id, action)
@@ -1454,6 +1862,11 @@ class AutomationService:
             payload={"action": action, "note": note or ""},
         )
         if action in {"submit", "retry"}:
+            if action == "retry":
+                workflow = self._workflow_for(run.software)
+                prepare_retry = getattr(workflow, "prepare_retry", None)
+                if callable(prepare_retry):
+                    run = prepare_retry(run, self.repo)
             run.status = "draft"
             run.updated_at = _utcnow()
             run.last_error = None
@@ -1704,6 +2117,7 @@ class AutomationService:
                     continue
             polled = [run.run_id for run in self.poll_runs()]
             monitored = [run.run_id for run in self.monitor_live_runs()]
+            _ = self.auto_analyze_completed_runs()
             self.repo.heartbeat_worker_lease(lease_name=lease_name, owner_id=self._worker_owner)
             return {
                 "submitted": submitted,
@@ -1740,6 +2154,29 @@ class AutomationService:
         run.live_monitor = _refresh_monitor_contract(run, live)
         self.repo.update_run(run)
         return run
+
+    def _should_auto_analyze(self, run: RunRecord) -> bool:
+        if run.status != "completed":
+            return False
+        if run.software != "cp2k":
+            return False
+        task_id = _cp2k_task_id_for_run(run)
+        if task_id not in {
+            "aimd_nvt_gamma",
+            "aimd_npt_i_gamma",
+            "geo_opt_periodic_gamma_ot",
+            "geo_opt_crystal_kpoints",
+            "geo_opt_slab_xy",
+            "cell_opt_crystal_kpoints",
+            "band_structure_kpath",
+            "pdos_gamma_supercell",
+            "vibrational_analysis_molecule",
+        }:
+            return False
+        summary_path = str((run.analysis or {}).get("summary_path") or "").strip()
+        if summary_path and Path(summary_path).exists():
+            return False
+        return True
 
     def _fetch_job_status(self, run: RunRecord) -> SchedulerJobStatus:
         if not run.job_id:
@@ -2374,6 +2811,8 @@ def _monitor_phase_for_run(run: RunRecord, live: dict[str, Any], schema: Any) ->
     if status == "stalled":
         return "stalled", "Stalled"
     if status == "running":
+        if str(live.get("cp2k_monitor_status") or "") == "FINISHED_OK":
+            return "finishing", "Waiting for scheduler completion"
         if schema.kind == "cp2k_aimd":
             current_step = _safe_int(live.get("current_step"))
             if current_step > 0:
@@ -2506,6 +2945,10 @@ def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: l
     metrics: list[dict[str, Any]] = []
     emitted_keys: set[str] = set()
     ready_count, required_count = _artifact_ready_counts(artifacts)
+    monitor_status = str(live.get("cp2k_monitor_status") or "").strip()
+    if monitor_status:
+        metrics.append(_metric_payload("cp2k_monitor_status", "Monitor Status", monitor_status))
+        emitted_keys.add("cp2k_monitor_status")
     run_type = str(live.get("run_type") or "").strip()
     if run_type:
         metrics.append(_metric_payload("run_type", "Run Type", run_type))
@@ -2592,6 +3035,8 @@ def _monitor_task_signals(live: dict[str, Any], schema: Any, artifacts: list[dic
         "phase": live.get("phase"),
         "run_type": live.get("run_type"),
         "monitor_profile": live.get("monitor_profile"),
+        "cp2k_task_id": live.get("cp2k_task_id"),
+        "cp2k_monitor_status": live.get("cp2k_monitor_status"),
     }
     if schema.kind == "cp2k_aimd":
         signals.update(
@@ -3471,3 +3916,125 @@ def _relative_files(root: Path) -> list[str]:
         for path in sorted(root.rglob("*"))
         if path.is_file()
     ]
+
+
+def _cp2k_output_file_from_submit_dir(submit_dir: Path) -> str | None:
+    context_path = submit_dir / "context.json"
+    if not context_path.exists():
+        return None
+    try:
+        payload = json.loads(context_path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    project = str((payload or {}).get("PROJECT") or "").strip()
+    if not project:
+        return None
+    return f"{project}.out"
+
+
+@lru_cache(maxsize=1)
+def _cp2k_task_repository() -> Cp2kTaskRepository:
+    return Cp2kTaskRepository()
+
+
+@lru_cache(maxsize=1)
+def _cp2k_launch_service() -> Cp2kLaunchService:
+    return Cp2kLaunchService(_cp2k_task_repository())
+
+
+@lru_cache(maxsize=1)
+def _cp2k_monitor_service() -> Cp2kMonitorService:
+    return Cp2kMonitorService(_cp2k_task_repository())
+
+
+@lru_cache(maxsize=1)
+def _cp2k_restart_service() -> Cp2kRestartService:
+    return Cp2kRestartService(_cp2k_task_repository())
+
+
+@lru_cache(maxsize=1)
+def _cp2k_analysis_service() -> Cp2kAnalysisService:
+    return Cp2kAnalysisService(_cp2k_task_repository())
+
+
+def _cp2k_metadata_from_inputs(inputs_dir: Path, input_file: str | None) -> dict[str, Any]:
+    context_path = inputs_dir / "context.json"
+    snapshot_path = inputs_dir / "task_spec_snapshot.json"
+    context_payload = _load_json_mapping(context_path)
+    snapshot_payload = _load_json_mapping(snapshot_path)
+    task_id = str(snapshot_payload.get("task_id") or "").strip()
+    if task_id:
+        _cp2k_task_repository().get_task_spec(task_id)
+    metadata: dict[str, Any] = {}
+    if task_id:
+        metadata["task_id"] = task_id
+    if context_payload:
+        metadata["context_file"] = "context.json"
+        project = str(context_payload.get("PROJECT") or "").strip()
+        if project:
+            metadata["project"] = project
+    if snapshot_payload:
+        metadata["task_spec_snapshot_file"] = "task_spec_snapshot.json"
+        template = str(snapshot_payload.get("template") or "").strip()
+        if template:
+            metadata["template"] = template
+    if metadata:
+        metadata["pack_root"] = str(_cp2k_task_repository().root)
+        if input_file:
+            metadata["input_file"] = input_file
+    return metadata
+
+
+def _cp2k_task_id_for_run(run: RunRecord) -> str | None:
+    cp2k = ((run.manifest or {}).get("cp2k") or {})
+    task_id = str(cp2k.get("task_id") or "").strip()
+    return task_id or None
+
+
+def _cp2k_context_for_run(run: RunRecord) -> dict[str, Any] | None:
+    cp2k = ((run.manifest or {}).get("cp2k") or {})
+    context_file = str(cp2k.get("context_file") or "").strip()
+    if not context_file:
+        return None
+    context_path = Path(run.inputs_dir) / context_file
+    payload = _load_json_mapping(context_path)
+    return payload or None
+
+
+def _load_json_mapping(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _spec_report_to_live_health(status: str) -> dict[str, str | None]:
+    mapping = {
+        "FINISHED_OK": {"health_state": "healthy", "recommendation": "continue"},
+        "RUNNING_HEALTHY": {"health_state": "healthy", "recommendation": "continue"},
+        "RUNNING_WARN": {"health_state": "watch", "recommendation": "continue_watch"},
+        "STOP_RECOMMENDED": {"health_state": "warning", "recommendation": "inspect_or_stop"},
+        "STALLED_HARD": {"health_state": "stalled", "recommendation": "inspect_or_stop"},
+        "FAILED": {"health_state": "failed", "recommendation": "stop_and_debug"},
+    }
+    return mapping.get(status, {"health_state": "warning", "recommendation": "inspect_or_stop"})
+
+
+def _spec_health_message(status: str, recommendation: str | None, reasons: list[str], *, run_status: str) -> str:
+    if status == "FINISHED_OK" and str(run_status).lower() == "running":
+        lead = "Task outputs satisfy FINISHED_OK criteria; waiting for scheduler completion."
+        if reasons:
+            return f"{lead} {reasons[0]}"
+        return lead
+    return _derive_health_message(recommendation, reasons)
+
+
+def _spec_progress_marker(live: dict[str, Any]) -> int:
+    for key in ("progress_current", "current_step", "opt_step", "scf_iteration"):
+        value = _safe_int(live.get(key))
+        if value > 0:
+            return value
+    return 0
