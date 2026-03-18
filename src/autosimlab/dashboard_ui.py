@@ -1151,8 +1151,8 @@ DASHBOARD_HTML = """<!doctype html>
         <section id="monitorLibraryPanel" class="glass-panel panel collapsed" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
-              <div class="panel-kicker">Monitor Schemas</div>
-              <h2>Coverage & Preview</h2>
+              <div class="panel-kicker">Task Definitions</div>
+              <h2>Detect, Extract & Display</h2>
             </div>
             <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
@@ -1162,7 +1162,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="form-grid-inner">
                 <div class="form-group">
                   <span class="form-label">Coverage by Target</span>
-                  <div class="muted">快速查看每个 HPC target 的 task profiles 已经覆盖了多少监测 schema、还缺哪些软件族入口。</div>
+                  <div class="muted">快速查看每个 HPC target 的 task profiles 已经覆盖了多少任务定义、还缺哪些软件族入口。</div>
                 </div>
                 <div class="template-grid" id="monitorCoverageGrid"></div>
               </div>
@@ -1171,15 +1171,15 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="data-card">
                 <div class="form-grid-inner">
                   <div class="form-group">
-                    <span class="form-label">Registered Schemas</span>
-                    <div class="muted">当前 target 已可用于 runs 详情页的监测 schema。点击卡片可预览结构化字段。</div>
+                    <span class="form-label">Registered Definitions</span>
+                    <div class="muted">当前 target 已可用于 runs 详情页的任务定义。点击卡片可预览 detection / extraction / display 结构。</div>
                   </div>
                   <div class="template-grid" id="monitorCatalogGrid"></div>
                 </div>
                 <div class="form-grid-inner" style="margin-top: 20px;">
                   <div class="form-group">
                     <span class="form-label">Gap Candidates</span>
-                    <div class="muted">当前 target 的 task profiles 中还没有对应 monitor schema 的软件，适合优先补定义。</div>
+                    <div class="muted">当前 target 的 task profiles 中还没有对应任务定义的软件，适合优先补定义。</div>
                   </div>
                   <div class="template-grid" id="monitorGapGrid"></div>
                 </div>
@@ -1187,10 +1187,133 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="data-card">
                 <div class="form-grid-inner">
                   <div class="form-group">
-                    <span class="form-label">Schema Preview</span>
+                    <span class="form-label">Definition Preview</span>
                     <div id="monitorLibraryPreviewMeta" class="template-preview-meta muted"></div>
                   </div>
                   <div id="monitorLibraryPreview" class="submit-result template-preview"></div>
+                </div>
+                <div class="form-grid-inner" style="margin-top: 20px;">
+                  <div class="submit-actions">
+                    <button id="monitorSchemaNewButton" class="button primary" type="button">New Definition</button>
+                    <span id="monitorSchemaFormStatus" class="status-pill">选择 definition 或新建</span>
+                  </div>
+                  <div id="monitorSchemaForm" class="form-grid-inner">
+                    <div class="run-import-grid">
+                      <div class="form-group">
+                        <span class="form-label">Kind</span>
+                        <input id="monitorSchemaKind" class="input-control" type="text" placeholder="e.g. cp2k_geoopt_custom">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Title</span>
+                        <input id="monitorSchemaTitle" class="input-control" type="text" placeholder="e.g. CP2K Geometry Optimization">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Software</span>
+                        <input id="monitorSchemaSoftware" class="input-control" type="text" placeholder="e.g. cp2k">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Task Family</span>
+                        <input id="monitorSchemaTaskFamily" class="input-control" type="text" placeholder="e.g. geometry_optimization">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Progress Kind</span>
+                        <input id="monitorSchemaProgressKind" class="input-control" type="text" placeholder="steps / iterations / artifacts / none">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Progress Label</span>
+                        <input id="monitorSchemaProgressLabel" class="input-control" type="text" placeholder="e.g. Optimization Progress">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Progress Unit</span>
+                        <input id="monitorSchemaProgressUnit" class="input-control" type="text" placeholder="e.g. step">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Running Phase</span>
+                        <input id="monitorSchemaRunningPhase" class="input-control" type="text" placeholder="e.g. optimization">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Running Phase Label</span>
+                        <input id="monitorSchemaRunningPhaseLabel" class="input-control" type="text" placeholder="e.g. Optimizing structure">
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Live Curves</span>
+                        <select id="monitorSchemaSupportsCurves" class="input-control">
+                          <option value="false">No</option>
+                          <option value="true">Yes</option>
+                        </select>
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Step Metrics</span>
+                        <select id="monitorSchemaSupportsSteps" class="input-control">
+                          <option value="false">No</option>
+                          <option value="true">Yes</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Input Matchers (JSON)</span>
+                      <div class="muted">例如 `{"run_types":["GEO_OPT"],"required_sections":["DOS"]}`，用于按输入文件识别任务。</div>
+                      <textarea id="monitorSchemaInputMatchers" class="input-control" rows="6" placeholder='{"run_types":["ENERGY"],"forbidden_sections":["DOS","BAND_STRUCTURE"]}'></textarea>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Extraction Rules (JSON)</span>
+                      <div class="muted">声明如何从输出抓 artifacts / metrics / progress。复杂任务后面还可以接脚本 hook。</div>
+                      <textarea id="monitorSchemaExtraction" class="input-control" rows="10" placeholder='{"artifacts":[{"kind":"main_output","path_patterns":["*.out"]}],"metrics":[{"key":"energy_current_au","label":"Energy","source":"main_output","mode":"regex_last","pattern":"ENERGY\\\\|.*?([+-]?\\\\d+(?:\\\\.\\\\d+)?)"}]}'></textarea>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Health Rules (JSON)</span>
+                      <div class="muted">定义 condition -> health_state / recommendation / reason。未命中时走 default。</div>
+                      <textarea id="monitorSchemaHealthRules" class="input-control" rows="8" placeholder='{"rules":[{"when":{"metric":"scf_warning_count_recent","op":">","value":0},"health_state":"watch","recommendation":"continue_watch","reason":"SCF warnings present."}],"default":{"health_state":"healthy","recommendation":"continue","reason":"Outputs look normal."}}'></textarea>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Key Metrics</span>
+                      <div class="muted">One per line: `key|label|unit`</div>
+                      <textarea id="monitorSchemaMetrics" class="input-control" rows="6" placeholder="ensemble|Ensemble|\ntemperature|Temperature|K"></textarea>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Artifacts</span>
+                      <div class="muted">One per line: `kind|label|optional|previewable`</div>
+                      <textarea id="monitorSchemaArtifacts" class="input-control" rows="6" placeholder="main_output|Main Output|false|false\nband_plot|Band Plot|true|true"></textarea>
+                    </div>
+                    <div class="submit-actions">
+                      <button id="monitorSchemaSaveButton" class="button primary" type="button">Save Definition</button>
+                      <button id="monitorSchemaPreviewButton" class="button" type="button">Preview Definition</button>
+                      <button id="monitorSchemaDeleteButton" class="button danger" type="button">Delete / Reset</button>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Preview Input Text</span>
+                      <textarea id="monitorSchemaSampleInput" class="input-control" rows="8" placeholder="Paste sample input file content here."></textarea>
+                    </div>
+                    <div class="run-import-grid">
+                      <div class="form-group">
+                        <span class="form-label">Preview Main Output</span>
+                        <textarea id="monitorSchemaSampleMainOutput" class="input-control" rows="10" placeholder="Paste sample main output here."></textarea>
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Preview Stdout</span>
+                        <textarea id="monitorSchemaSampleStdout" class="input-control" rows="10" placeholder="Paste sample stdout / scheduler output here."></textarea>
+                      </div>
+                    </div>
+                    <div class="run-import-grid">
+                      <div class="form-group">
+                        <span class="form-label">Preview Artifact Names</span>
+                        <textarea id="monitorSchemaSampleArtifacts" class="input-control" rows="6" placeholder="One artifact path/name per line."></textarea>
+                      </div>
+                      <div class="form-group">
+                        <span class="form-label">Preview Run Status</span>
+                        <select id="monitorSchemaPreviewRunStatus" class="input-control">
+                          <option value="running">running</option>
+                          <option value="queued">queued</option>
+                          <option value="completed">completed</option>
+                          <option value="failed">failed</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Preview Result</span>
+                      <div id="monitorSchemaPreviewResult" class="submit-result template-preview"></div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1374,6 +1497,33 @@ DASHBOARD_HTML = """<!doctype html>
       monitorGapGrid: document.getElementById("monitorGapGrid"),
       monitorLibraryPreviewMeta: document.getElementById("monitorLibraryPreviewMeta"),
       monitorLibraryPreview: document.getElementById("monitorLibraryPreview"),
+      monitorSchemaNewButton: document.getElementById("monitorSchemaNewButton"),
+      monitorSchemaFormStatus: document.getElementById("monitorSchemaFormStatus"),
+      monitorSchemaKind: document.getElementById("monitorSchemaKind"),
+      monitorSchemaTitle: document.getElementById("monitorSchemaTitle"),
+      monitorSchemaSoftware: document.getElementById("monitorSchemaSoftware"),
+      monitorSchemaTaskFamily: document.getElementById("monitorSchemaTaskFamily"),
+      monitorSchemaProgressKind: document.getElementById("monitorSchemaProgressKind"),
+      monitorSchemaProgressLabel: document.getElementById("monitorSchemaProgressLabel"),
+      monitorSchemaProgressUnit: document.getElementById("monitorSchemaProgressUnit"),
+      monitorSchemaRunningPhase: document.getElementById("monitorSchemaRunningPhase"),
+      monitorSchemaRunningPhaseLabel: document.getElementById("monitorSchemaRunningPhaseLabel"),
+      monitorSchemaSupportsCurves: document.getElementById("monitorSchemaSupportsCurves"),
+      monitorSchemaSupportsSteps: document.getElementById("monitorSchemaSupportsSteps"),
+      monitorSchemaInputMatchers: document.getElementById("monitorSchemaInputMatchers"),
+      monitorSchemaExtraction: document.getElementById("monitorSchemaExtraction"),
+      monitorSchemaHealthRules: document.getElementById("monitorSchemaHealthRules"),
+      monitorSchemaMetrics: document.getElementById("monitorSchemaMetrics"),
+      monitorSchemaArtifacts: document.getElementById("monitorSchemaArtifacts"),
+      monitorSchemaSaveButton: document.getElementById("monitorSchemaSaveButton"),
+      monitorSchemaPreviewButton: document.getElementById("monitorSchemaPreviewButton"),
+      monitorSchemaDeleteButton: document.getElementById("monitorSchemaDeleteButton"),
+      monitorSchemaSampleInput: document.getElementById("monitorSchemaSampleInput"),
+      monitorSchemaSampleMainOutput: document.getElementById("monitorSchemaSampleMainOutput"),
+      monitorSchemaSampleStdout: document.getElementById("monitorSchemaSampleStdout"),
+      monitorSchemaSampleArtifacts: document.getElementById("monitorSchemaSampleArtifacts"),
+      monitorSchemaPreviewRunStatus: document.getElementById("monitorSchemaPreviewRunStatus"),
+      monitorSchemaPreviewResult: document.getElementById("monitorSchemaPreviewResult"),
       templateLibrarySummary: document.getElementById("templateLibrarySummary"),
       templateCoverageGrid: document.getElementById("templateCoverageGrid"),
       templateCatalogGrid: document.getElementById("templateCatalogGrid"),
@@ -2108,9 +2258,9 @@ DASHBOARD_HTML = """<!doctype html>
       const selected = registered.find(item => item.kind === state.selectedMonitorSchema) || registered[0] || null;
 
       const summaryHtml = [
-        {label: "Registered", value: summary.registered_schemas ?? 0, caption: "已注册可供 runs 详情消费的 monitor schema 总数"},
-        {label: "Targets Covered", value: summary.targets_with_registered ?? 0, caption: "至少有一个 task profile 已接入监测 schema 的 HPC target"},
-        {label: "Gap Candidates", value: summary.missing_candidates ?? 0, caption: "当前各 target 的 task profiles 中仍缺监测 schema 的候选软件数"},
+        {label: "Registered", value: summary.registered_schemas ?? 0, caption: "已注册可供 runs 详情消费的任务定义总数"},
+        {label: "Targets Covered", value: summary.targets_with_registered ?? 0, caption: "至少有一个 task profile 已接入任务定义的 HPC target"},
+        {label: "Gap Candidates", value: summary.missing_candidates ?? 0, caption: "当前各 target 的 task profiles 中仍缺任务定义的候选软件数"},
         {label: "HPC Targets", value: summary.hpc_targets ?? 0, caption: "当前配置中纳入 schema 覆盖检查的 HPC target"},
       ].map(item => `
         <div class="data-card">
@@ -2135,7 +2285,7 @@ DASHBOARD_HTML = """<!doctype html>
               </div>
             `;
           }).join("")
-        : `<div class="muted">No monitor schema coverage data yet.</div>`;
+        : `<div class="muted">No task definition coverage data yet.</div>`;
       updateElementHTML(els.monitorCoverageGrid, coverageHtml);
 
       const catalogHtml = registered.length
@@ -2143,6 +2293,9 @@ DASHBOARD_HTML = """<!doctype html>
             const active = item.kind === (selected?.kind || "") ? " active" : "";
             const keyMetricLabels = (item.key_metrics || []).map(metric => metric.label).join(", ") || "none";
             const artifactLabels = (item.artifacts || []).map(artifact => artifact.label).join(", ") || "none";
+            const sourceChip = item.source === "user"
+              ? `<span class="template-chip">user override</span>`
+              : `<span class="template-chip">built-in</span>`;
             return `
               <button class="target-card${active}" onclick="selectMonitorLibrarySchema('${escapeHtml(item.kind)}')">
                 <div class="target-name">${escapeHtml(item.title || item.kind)}</div>
@@ -2150,10 +2303,11 @@ DASHBOARD_HTML = """<!doctype html>
                 <div class="target-meta" style="margin-top: 8px;">Progress: ${escapeHtml(item.progress_kind || "-")} • Curves: ${item.supports_live_curves ? "yes" : "no"} • Steps: ${item.supports_step_metrics ? "yes" : "no"}</div>
                 <div class="target-meta">Key metrics: ${escapeHtml(keyMetricLabels)}</div>
                 <div class="target-meta">Artifacts: ${escapeHtml(artifactLabels)}</div>
+                <div class="template-chip-row">${sourceChip}</div>
               </button>
             `;
           }).join("")
-        : `<div class="muted">Current target has no registered monitor schemas yet.</div>`;
+        : `<div class="muted">Current target has no registered task definitions yet.</div>`;
       updateElementHTML(els.monitorCatalogGrid, catalogHtml);
 
       const gapHtml = missing.length
@@ -2162,27 +2316,33 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="data-label">Gap Candidate</div>
             <div class="target-name" style="margin-top: 8px;">${escapeHtml(String(item.software || "-").toUpperCase())}</div>
             <div class="data-caption" style="margin-top: 10px;">${escapeHtml(item.reason || "")}</div>
+            <div class="submit-actions" style="margin-top: 12px;">
+              <button class="button small primary" type="button" onclick="createMonitorLibrarySchema('${escapeHtml(item.software || "")}')">Create Definition</button>
+            </div>
             <div class="template-chip-row">
               <span class="template-chip warn">todo schema</span>
             </div>
           </div>
         `).join("")
-        : `<div class="muted">Current target has no obvious monitor schema gaps from its task profiles.</div>`;
+        : `<div class="muted">Current target has no obvious task definition gaps from its task profiles.</div>`;
       updateElementHTML(els.monitorGapGrid, gapHtml);
 
       if (!selected) {
         updateElementHTML(
           els.monitorLibraryPreviewMeta,
-          `<div>当前 target 暂无可预览的 monitor schema。可以先看左侧 Gap Candidates 决定下一步先补哪个 schema。</div>`,
+          `<div>当前 target 暂无可预览的 task definition。可以先看左侧 Gap Candidates 决定下一步先补哪个 definition。</div>`,
         );
-        updateElementText(els.monitorLibraryPreview, "No monitor schema preview available yet.");
+        updateElementText(els.monitorLibraryPreview, "No task definition preview available yet.");
+        createMonitorLibrarySchema(missing[0]?.software || "");
         return;
       }
 
       const metaBits = [
         `Target: ${selected.target || payload?.target?.name || "-"}`,
         `Software: ${String(selected.software || "-").toUpperCase()}`,
+        `Source: ${selected.source || "built_in"}`,
         `Task family: ${selected.task_family || "-"}`,
+        `Priority: ${selected.priority ?? 0}`,
         `Progress: ${selected.progress_kind || "-"}${selected.progress_unit ? ` (${selected.progress_unit})` : ""}`,
         `Live curves: ${selected.supports_live_curves ? "yes" : "no"}`,
         `Step metrics: ${selected.supports_step_metrics ? "yes" : "no"}`,
@@ -2196,7 +2356,17 @@ DASHBOARD_HTML = """<!doctype html>
         `kind: ${selected.kind || "-"}`,
         `software: ${selected.software || "-"}`,
         `task_family: ${selected.task_family || "-"}`,
+        `priority: ${selected.priority ?? 0}`,
         `progress_kind: ${selected.progress_kind || "-"}`,
+        "",
+        "input_matchers:",
+        JSON.stringify(selected.input_matchers || {}, null, 2),
+        "",
+        "extraction:",
+        JSON.stringify(selected.extraction || {}, null, 2),
+        "",
+        "health_rules:",
+        JSON.stringify(selected.health_rules || {}, null, 2),
         "",
         "key_metrics:",
       ];
@@ -2218,6 +2388,235 @@ DASHBOARD_HTML = """<!doctype html>
         previewLines.push("- none");
       }
       updateElementText(els.monitorLibraryPreview, previewLines.join("\\n"));
+      populateMonitorSchemaForm(selected);
+    }
+
+    function formatMonitorSchemaMetrics(metrics) {
+      return (metrics || []).map(item => [item.key || "", item.label || "", item.unit || ""].join("|")).join("\\n");
+    }
+
+    function formatMonitorSchemaArtifacts(artifacts) {
+      return (artifacts || []).map(item => [item.kind || "", item.label || "", String(Boolean(item.optional)), String(Boolean(item.previewable))].join("|")).join("\\n");
+    }
+
+    function setMonitorSchemaFormStatus(text, kind = "") {
+      updateElementText(els.monitorSchemaFormStatus, text || "");
+      els.monitorSchemaFormStatus.className = "status-pill" + (kind ? ` ${kind}` : "");
+    }
+
+    function populateMonitorSchemaForm(schema) {
+      const item = schema || {};
+      els.monitorSchemaKind.value = item.kind || "";
+      els.monitorSchemaTitle.value = item.title || "";
+      els.monitorSchemaSoftware.value = item.software || "";
+      els.monitorSchemaTaskFamily.value = item.task_family || "";
+      els.monitorSchemaInputMatchers.value = JSON.stringify(item.input_matchers || {}, null, 2);
+      els.monitorSchemaExtraction.value = JSON.stringify(item.extraction || {}, null, 2);
+      els.monitorSchemaHealthRules.value = JSON.stringify(item.health_rules || {}, null, 2);
+      els.monitorSchemaProgressKind.value = item.progress_kind || "none";
+      els.monitorSchemaProgressLabel.value = item.progress_label || "Progress";
+      els.monitorSchemaProgressUnit.value = item.progress_unit || "";
+      els.monitorSchemaRunningPhase.value = item.running_phase || "running";
+      els.monitorSchemaRunningPhaseLabel.value = item.running_phase_label || "Running";
+      els.monitorSchemaSupportsCurves.value = item.supports_live_curves ? "true" : "false";
+      els.monitorSchemaSupportsSteps.value = item.supports_step_metrics ? "true" : "false";
+      els.monitorSchemaMetrics.value = formatMonitorSchemaMetrics(item.key_metrics || []);
+      els.monitorSchemaArtifacts.value = formatMonitorSchemaArtifacts(item.artifacts || []);
+      setMonitorSchemaFormStatus(item.kind ? `Editing ${item.kind} (${item.source || "built_in"})` : "新建 definition", item.kind ? "" : "warn");
+    }
+
+    function parseMonitorSchemaMetrics(text) {
+      return String(text || "")
+        .split(/\\r?\\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          const [key = "", label = "", unit = ""] = line.split("|");
+          return {key: key.trim(), label: label.trim(), unit: unit.trim() || null};
+        });
+    }
+
+    function parseMonitorSchemaArtifacts(text) {
+      return String(text || "")
+        .split(/\\r?\\n/)
+        .map(line => line.trim())
+        .filter(Boolean)
+        .map(line => {
+          const [kind = "", label = "", optional = "false", previewable = "false"] = line.split("|");
+          return {
+            kind: kind.trim(),
+            label: label.trim(),
+            optional: /^true$/i.test(optional.trim()),
+            previewable: /^true$/i.test(previewable.trim()),
+          };
+        });
+    }
+
+    function parseMonitorSchemaJson(text, fallback = {}) {
+      const trimmed = String(text || "").trim();
+      if (!trimmed) return fallback;
+      return JSON.parse(trimmed);
+    }
+
+    function currentMonitorSchemaFormPayload() {
+      return {
+        kind: els.monitorSchemaKind.value.trim(),
+        title: els.monitorSchemaTitle.value.trim(),
+        software: els.monitorSchemaSoftware.value.trim(),
+        task_family: els.monitorSchemaTaskFamily.value.trim(),
+        priority: 0,
+        input_matchers: parseMonitorSchemaJson(els.monitorSchemaInputMatchers.value, {}),
+        extraction: parseMonitorSchemaJson(els.monitorSchemaExtraction.value, {}),
+        health_rules: parseMonitorSchemaJson(els.monitorSchemaHealthRules.value, {}),
+        progress_kind: els.monitorSchemaProgressKind.value.trim(),
+        progress_label: els.monitorSchemaProgressLabel.value.trim(),
+        progress_unit: els.monitorSchemaProgressUnit.value.trim(),
+        running_phase: els.monitorSchemaRunningPhase.value.trim(),
+        running_phase_label: els.monitorSchemaRunningPhaseLabel.value.trim(),
+        supports_live_curves: els.monitorSchemaSupportsCurves.value === "true",
+        supports_step_metrics: els.monitorSchemaSupportsSteps.value === "true",
+        key_metrics: parseMonitorSchemaMetrics(els.monitorSchemaMetrics.value),
+        artifacts: parseMonitorSchemaArtifacts(els.monitorSchemaArtifacts.value),
+      };
+    }
+
+    window.createMonitorLibrarySchema = (software = "") => {
+      const normalizedSoftware = String(software || "").trim().toLowerCase();
+      state.selectedMonitorSchema = null;
+      populateMonitorSchemaForm({
+        kind: normalizedSoftware ? `${normalizedSoftware}_custom` : "",
+        title: normalizedSoftware ? `${normalizedSoftware.toUpperCase()} Custom Monitor` : "",
+        software: normalizedSoftware,
+        task_family: "generic",
+        input_matchers: {},
+        extraction: {},
+        health_rules: {},
+        progress_kind: "none",
+        progress_label: "Progress",
+        progress_unit: "",
+        running_phase: "running",
+        running_phase_label: "Running",
+        supports_live_curves: false,
+        supports_step_metrics: false,
+        key_metrics: [],
+        artifacts: [],
+        source: "user",
+      });
+      if (els.monitorSchemaKind.value) els.monitorSchemaKind.focus();
+    };
+
+    async function saveMonitorSchema() {
+      try {
+        setMonitorSchemaFormStatus("Saving definition...", "");
+        const res = await fetch("/api/monitor-schemas/save", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({target: state.selectedTarget, schema: currentMonitorSchemaFormPayload()}),
+        });
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || "Failed to save task definition");
+        if (state.currentPayload) {
+          state.currentPayload.monitor_library = result.monitor_library || state.currentPayload.monitor_library;
+        }
+        state.selectedMonitorSchema = result.schema?.kind || state.selectedMonitorSchema;
+        if (state.currentPayload) renderMonitorLibraryModule(state.currentPayload);
+        setMonitorSchemaFormStatus(`Saved ${state.selectedMonitorSchema || "definition"}`, "ok");
+      } catch (err) {
+        setMonitorSchemaFormStatus(String(err), "danger");
+      }
+    }
+
+    function formatMonitorDefinitionPreview(preview) {
+      const lines = [
+        `matched: ${preview?.matched ? "yes" : "no"}`,
+        `monitor_kind: ${preview?.definition?.kind || "-"}`,
+        `task_family: ${preview?.definition?.task_family || "-"}`,
+        `run_type: ${preview?.facts?.run_type || "-"}`,
+        `sections: ${Array.isArray(preview?.facts?.sections) ? preview.facts.sections.join(", ") : "-"}`,
+        "",
+        "values:",
+      ];
+      const values = preview?.values || {};
+      const valueKeys = Object.keys(values);
+      if (valueKeys.length) {
+        valueKeys.sort().forEach(key => {
+          lines.push(`- ${key}: ${values[key]}`);
+        });
+      } else {
+        lines.push("- none");
+      }
+      lines.push("");
+      lines.push("artifacts:");
+      const artifacts = preview?.artifacts || [];
+      if (artifacts.length) {
+        artifacts.forEach(item => {
+          lines.push(`- ${item.label || item.kind}: ${item.ready ? "ready" : "waiting"}${item.path ? ` (${item.path})` : ""}`);
+        });
+      } else {
+        lines.push("- none");
+      }
+      lines.push("");
+      lines.push("health:");
+      lines.push(`- state: ${preview?.health?.health_state || "-"}`);
+      lines.push(`- recommendation: ${preview?.health?.recommendation || "-"}`);
+      const reasons = preview?.health?.reasons || [];
+      if (reasons.length) {
+        reasons.forEach(item => lines.push(`- reason: ${item}`));
+      }
+      return lines.join("\\n");
+    }
+
+    async function previewMonitorSchema() {
+      try {
+        setMonitorSchemaFormStatus("Running preview...", "");
+        const res = await fetch("/api/monitor-schemas/preview", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            schema: currentMonitorSchemaFormPayload(),
+            sample_input_text: els.monitorSchemaSampleInput.value,
+            sample_main_output_text: els.monitorSchemaSampleMainOutput.value,
+            sample_stdout_text: els.monitorSchemaSampleStdout.value,
+            sample_artifact_names: String(els.monitorSchemaSampleArtifacts.value || "").split(/\\r?\\n/).map(item => item.trim()).filter(Boolean),
+            run_status: els.monitorSchemaPreviewRunStatus.value,
+          }),
+        });
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || "Failed to preview task definition");
+        updateElementText(els.monitorSchemaPreviewResult, formatMonitorDefinitionPreview(result.preview || {}));
+        setMonitorSchemaFormStatus("Preview updated", "ok");
+      } catch (err) {
+        updateElementText(els.monitorSchemaPreviewResult, String(err));
+        setMonitorSchemaFormStatus(String(err), "danger");
+      }
+    }
+
+    async function deleteMonitorSchemaEntry() {
+      const kind = els.monitorSchemaKind.value.trim();
+      if (!kind) {
+        setMonitorSchemaFormStatus("Definition kind is required to delete or reset.", "danger");
+        return;
+      }
+      if (!window.confirm(`Delete or reset definition ${kind}?`)) return;
+      try {
+        setMonitorSchemaFormStatus("Deleting definition...", "");
+        const res = await fetch("/api/monitor-schemas/delete", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({target: state.selectedTarget, kind}),
+        });
+        const result = await res.json();
+        if (!res.ok) throw new Error(result.error || "Failed to delete task definition");
+        if (state.currentPayload) {
+          state.currentPayload.monitor_library = result.monitor_library || state.currentPayload.monitor_library;
+        }
+        state.selectedMonitorSchema = null;
+        if (state.currentPayload) renderMonitorLibraryModule(state.currentPayload);
+        createMonitorLibrarySchema("");
+        setMonitorSchemaFormStatus(`Removed override for ${kind}`, "ok");
+      } catch (err) {
+        setMonitorSchemaFormStatus(String(err), "danger");
+      }
     }
 
     function renderTemplateLibraryModule(payload) {
@@ -3244,6 +3643,10 @@ DASHBOARD_HTML = """<!doctype html>
       if(state.timer) clearInterval(state.timer);
       if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
+    els.monitorSchemaNewButton.addEventListener("click", () => createMonitorLibrarySchema(""));
+    els.monitorSchemaSaveButton.addEventListener("click", saveMonitorSchema);
+    els.monitorSchemaPreviewButton.addEventListener("click", previewMonitorSchema);
+    els.monitorSchemaDeleteButton.addEventListener("click", deleteMonitorSchemaEntry);
     els.runLocalDataOpenButton.addEventListener("click", openLocalRunsDataDir);
     els.runImportToggleButton.addEventListener("click", () => toggleRunImportForm());
     els.runImportCancelButton.addEventListener("click", () => toggleRunImportForm(false));

@@ -39,7 +39,13 @@ from .job_templates import (
     validate_generated_inputs,
 )
 from .models import AppConfig, Target
-from .monitoring import monitor_library_payload
+from .monitoring import (
+    delete_monitor_schema,
+    monitor_library_payload,
+    monitor_schema_records,
+    preview_task_definition,
+    upsert_monitor_schema,
+)
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
 
@@ -219,6 +225,57 @@ class DashboardService:
             selected_snapshot=resources,
         )
         return payload
+
+    def monitor_library(self, target_name: str | None = None) -> dict[str, Any]:
+        selected_target = target_name if target_name in self.config.targets else None
+        if not selected_target:
+            hpc_targets = [item.name for item in self.config.targets.values() if item.kind == "hpc"]
+            selected_target = hpc_targets[0] if hpc_targets else ""
+        return monitor_library_payload(
+            [item for item in self.config.targets.values() if item.kind == "hpc"],
+            selected_target_name=selected_target,
+        )
+
+    def save_monitor_schema(self, *, target_name: str | None, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            schema = upsert_monitor_schema(payload)
+        except ValueError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        selected = next((item for item in monitor_schema_records() if item["kind"] == schema.kind), None)
+        return {
+            "schema": selected,
+            "monitor_library": self.monitor_library(target_name),
+        }
+
+    def delete_monitor_schema(self, *, target_name: str | None, kind: str | None) -> dict[str, Any]:
+        try:
+            delete_monitor_schema(str(kind or ""))
+        except ValueError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        return {"monitor_library": self.monitor_library(target_name)}
+
+    def preview_monitor_schema(
+        self,
+        *,
+        payload: dict[str, Any],
+        sample_input_text: str | None,
+        sample_main_output_text: str | None,
+        sample_stdout_text: str | None,
+        sample_artifact_names: list[str] | None,
+        run_status: str | None,
+    ) -> dict[str, Any]:
+        try:
+            preview = preview_task_definition(
+                payload,
+                sample_input_text=sample_input_text or "",
+                sample_main_output_text=sample_main_output_text or "",
+                sample_stdout_text=sample_stdout_text or "",
+                sample_artifact_names=sample_artifact_names or [],
+                run_status=run_status or "running",
+            )
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        return {"preview": preview}
 
     def _refresh_target_payload(self, target_name: str) -> dict[str, Any]:
         payload = self._build_target_payload(target_name)
@@ -1217,6 +1274,58 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             ppn=payload.get("ppn"),
                             walltime=payload.get("walltime"),
                             account=payload.get("account"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path == "/api/monitor-schemas/save":
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.save_monitor_schema(
+                            target_name=payload.get("target"),
+                            payload=dict(payload.get("schema") or {}),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path == "/api/monitor-schemas/delete":
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.delete_monitor_schema(
+                            target_name=payload.get("target"),
+                            kind=payload.get("kind"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path == "/api/monitor-schemas/preview":
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.preview_monitor_schema(
+                            payload=dict(payload.get("schema") or {}),
+                            sample_input_text=payload.get("sample_input_text"),
+                            sample_main_output_text=payload.get("sample_main_output_text"),
+                            sample_stdout_text=payload.get("sample_stdout_text"),
+                            sample_artifact_names=payload.get("sample_artifact_names"),
+                            run_status=payload.get("run_status"),
                         )
                     )
                 except DashboardRequestError as exc:

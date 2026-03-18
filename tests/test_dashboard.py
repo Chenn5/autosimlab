@@ -11,6 +11,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from autosimlab import dashboard as dashboard_module
+from autosimlab import monitoring as monitoring_module
 from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler, render_dashboard_html
 from autosimlab.automation import AutomationService, RunRepository, RunSpec
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
@@ -296,6 +297,105 @@ def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
     assert payload["resources"] is None
 
 
+def test_dashboard_service_can_save_and_delete_monitor_schema(tmp_path: Path, monkeypatch) -> None:
+    schema_path = tmp_path / "monitor_schemas.json"
+    monkeypatch.setattr(monitoring_module, "DEFAULT_MONITOR_SCHEMAS_PATH", schema_path)
+    service = DashboardService(FakeBroker(_config()))
+
+    saved = service.save_monitor_schema(
+        target_name="alpha",
+        payload={
+            "kind": "gpumd_custom",
+            "title": "GPUMD Custom",
+            "software": "gpumd",
+            "task_family": "generic",
+            "progress_kind": "none",
+            "progress_label": "Progress",
+            "progress_unit": "",
+            "running_phase": "running",
+            "running_phase_label": "Running",
+            "supports_live_curves": False,
+            "supports_step_metrics": False,
+            "key_metrics": [{"key": "stage", "label": "Stage", "unit": ""}],
+            "artifacts": [{"kind": "main_output", "label": "Main Output", "optional": False, "previewable": False}],
+        },
+    )
+
+    assert saved["schema"]["kind"] == "gpumd_custom"
+    assert schema_path.exists()
+    payload = service.target_payload("alpha")
+    assert payload["monitor_library"]["current_target"]["missing_count"] == 0
+    assert any(item["kind"] == "gpumd_custom" for item in payload["monitor_library"]["current_target"]["registered"])
+
+    deleted = service.delete_monitor_schema(target_name="alpha", kind="gpumd_custom")
+    assert deleted["monitor_library"]["current_target"]["missing_count"] == 1
+
+
+def test_dashboard_service_can_preview_task_definition() -> None:
+    service = DashboardService(FakeBroker(_config()))
+    result = service.preview_monitor_schema(
+        payload={
+            "kind": "cp2k_single_point_preview",
+            "title": "CP2K Single Point Preview",
+            "software": "cp2k",
+            "task_family": "single_point",
+            "priority": 10,
+            "input_matchers": {"run_types": ["ENERGY"]},
+            "extraction": {
+                "artifacts": [{"kind": "main_output", "path_patterns": ["*.out"]}],
+                "metrics": [
+                    {
+                        "key": "energy_current_au",
+                        "label": "Energy",
+                        "source": "main_output",
+                        "mode": "regex_last",
+                        "pattern": r"ENERGY\|\s+Total FORCE_EVAL.*?([+-]?\d+(?:\.\d+)?)",
+                    },
+                    {
+                        "key": "scf_warning_count_recent",
+                        "label": "SCF Warnings",
+                        "source": "main_output",
+                        "mode": "count_matches",
+                        "pattern": r"SCF run NOT converged",
+                    },
+                ],
+            },
+            "health_rules": {
+                "rules": [
+                    {
+                        "when": {"metric": "scf_warning_count_recent", "op": ">", "value": 0},
+                        "health_state": "watch",
+                        "recommendation": "continue_watch",
+                        "reason": "SCF warnings present.",
+                    }
+                ],
+                "default": {"health_state": "healthy", "recommendation": "continue", "reason": "Looks normal."},
+            },
+            "progress_kind": "none",
+            "progress_label": "Progress",
+            "progress_unit": "",
+            "running_phase": "scf",
+            "running_phase_label": "SCF convergence",
+            "supports_live_curves": False,
+            "supports_step_metrics": False,
+            "key_metrics": [{"key": "energy", "label": "Energy", "unit": "a.u."}],
+            "artifacts": [{"kind": "main_output", "label": "Main Output", "optional": False, "previewable": False}],
+        },
+        sample_input_text="&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n",
+        sample_main_output_text="ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:    -12.300000000000\nSCF run NOT converged\n",
+        sample_stdout_text="",
+        sample_artifact_names=["case.out"],
+        run_status="running",
+    )
+
+    preview = result["preview"]
+    assert preview["matched"] is True
+    assert preview["values"]["energy_current_au"] == -12.3
+    assert preview["values"]["scf_warning_count_recent"] == 1
+    assert preview["health"]["health_state"] == "watch"
+    assert preview["artifacts"][0]["ready"] is True
+
+
 def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) -> None:
     service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
 
@@ -312,6 +412,9 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="monitorLibraryPanel"' in html
     assert 'id="monitorCatalogGrid"' in html
     assert 'id="monitorLibraryPreview"' in html
+    assert 'id="monitorSchemaHealthRules"' in html
+    assert 'id="monitorSchemaPreviewButton"' in html
+    assert 'id="monitorSchemaPreviewResult"' in html
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html

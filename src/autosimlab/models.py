@@ -156,6 +156,10 @@ class MonitorSchema:
     software: str
     task_family: str
     title: str
+    priority: int = 0
+    input_matchers: dict[str, Any] = field(default_factory=dict)
+    extraction: dict[str, Any] = field(default_factory=dict)
+    health_rules: dict[str, Any] = field(default_factory=dict)
     progress_kind: str = "none"
     progress_label: str = "Progress"
     progress_unit: str | None = None

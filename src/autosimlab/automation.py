@@ -20,7 +20,12 @@ from .job_templates import (
     template_defaults,
     validate_generated_inputs,
 )
-from .monitoring import MONITOR_SCHEMA_VERSION, detect_cp2k_monitor_context, monitor_schema
+from .monitoring import (
+    MONITOR_SCHEMA_VERSION,
+    detect_cp2k_monitor_context,
+    evaluate_task_definition_health,
+    monitor_schema,
+)
 from .models import SubmissionResult
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler
@@ -699,6 +704,19 @@ class CP2KWorkflowAdapter:
         "*.wfn",
         "*.ener",
         "*.xyz",
+        "*.dos",
+        "*.pdos",
+        "*.bs",
+        "*.bands",
+        "*.dat",
+        "*.csv",
+        "*.cube",
+        "*.json",
+        "*.xml",
+        "*.yaml",
+        "*.png",
+        "*.svg",
+        "*.pdf",
     ]
 
     def create_run(
@@ -998,12 +1016,6 @@ class CP2KWorkflowAdapter:
                         live["timestep_fs"] = monitor_context["timestep_fs"]
                     if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
                         live["ensemble"] = monitor_context["ensemble"]
-        if not live.get("is_aimd"):
-            live["health_message"] = "No live progress yet."
-            run.live_monitor = _refresh_monitor_contract(run, live)
-            run.updated_at = _utcnow()
-            repo.update_run(run)
-            return run
 
         remote_files = _probe_remote_monitor_files(broker, run, self.download_patterns)
         previous_files = live.get("remote_files") or {}
@@ -1011,7 +1023,7 @@ class CP2KWorkflowAdapter:
         if changed:
             raw_dir = Path(run.raw_results_dir)
             raw_dir.mkdir(parents=True, exist_ok=True)
-            monitor_patterns = self._monitor_fetch_patterns(remote_files)
+            monitor_patterns = self._monitor_fetch_patterns(remote_files, live)
             command = broker.build_fetch_command(
                 run.target,
                 remote_path=f"{run.remote_dir}/",
@@ -1032,6 +1044,9 @@ class CP2KWorkflowAdapter:
                     reasons=[f"Could not refresh live outputs: {detail}"],
                     remote_files=remote_files,
                 )
+
+        if not live.get("is_aimd"):
+            return self._apply_generic_monitor_update(run, repo, live, remote_files)
 
         rules = _resolve_cp2k_aimd_monitoring_rules(broker.config, str(live.get("monitor_profile") or "cp2k_aimd_default"))
         snapshot = _parse_cp2k_live_snapshot(
@@ -1197,6 +1212,82 @@ class CP2KWorkflowAdapter:
             )
         return run
 
+    def _apply_generic_monitor_update(
+        self,
+        run: RunRecord,
+        repo: RunRepository,
+        live: dict[str, Any],
+        remote_files: dict[str, dict[str, Any]],
+    ) -> RunRecord:
+        definition = monitor_schema(live.get("monitor_kind"))
+        snapshot = _parse_generic_cp2k_task_snapshot(Path(run.raw_results_dir), remote_files, definition)
+        live["remote_files"] = remote_files
+        live["last_output_update_at"] = _remote_files_last_update(remote_files)
+        live["main_output_path"] = snapshot.get("main_output_path")
+        live["stdout_path"] = snapshot.get("stdout_path")
+        for key, value in snapshot.get("values", {}).items():
+            live[key] = value
+
+        previous_health = str(live.get("health_state") or "")
+        previous_message = str(live.get("health_message") or "")
+        previous_recommendation = str(live.get("recommendation") or "")
+        previous_reasons = list(live.get("reasons") or [])
+
+        fatal_reasons = snapshot.get("fatal_reasons") or []
+        if fatal_reasons:
+            live["health_state"] = "failed"
+            live["recommendation"] = "stop_and_debug"
+            live["reasons"] = [str(item) for item in fatal_reasons]
+            live["health_message"] = _derive_health_message(live["recommendation"], live["reasons"])
+        elif snapshot.get("has_parseable_output"):
+            preview_artifacts = _monitor_artifacts_for_run(run, live, definition)
+            health = evaluate_task_definition_health(
+                definition,
+                snapshot.get("values", {}),
+                preview_artifacts,
+                has_parseable_output=True,
+                run_status=run.status,
+            )
+            live["health_state"] = health["health_state"]
+            live["recommendation"] = health.get("recommendation")
+            live["reasons"] = health.get("reasons") or []
+            live["health_message"] = health["health_message"]
+        else:
+            if str(run.status or "").lower() == "running":
+                health = evaluate_task_definition_health(
+                    definition,
+                    snapshot.get("values", {}),
+                    _monitor_artifacts_for_run(run, live, definition),
+                    has_parseable_output=False,
+                    run_status=run.status,
+                )
+                live["health_state"] = health["health_state"]
+                live["recommendation"] = health.get("recommendation")
+                live["reasons"] = health.get("reasons") or []
+                live["health_message"] = health["health_message"]
+
+        run.live_monitor = _refresh_monitor_contract(run, live)
+        run.updated_at = _utcnow()
+        repo.update_run(run)
+        if run.live_monitor["health_state"] in {"warning", "stalled", "failed", "watch"} and (
+            run.live_monitor["health_state"] != previous_health
+            or run.live_monitor["health_message"] != previous_message
+            or str(run.live_monitor.get("recommendation") or "") != previous_recommendation
+            or list(run.live_monitor.get("reasons") or []) != previous_reasons
+        ):
+            repo.add_event(
+                run.run_id,
+                event_type="run.monitor_warning",
+                status=run.status,
+                message=run.live_monitor["health_message"],
+                payload={
+                    "health_state": run.live_monitor["health_state"],
+                    "recommendation": run.live_monitor.get("recommendation"),
+                    "reasons": run.live_monitor.get("reasons") or [],
+                },
+            )
+        return run
+
     def render_submission_bundle(self, run: RunRecord) -> tuple[str, str]:
         submit_dir = Path(run.submit_dir)
         _reset_directory(submit_dir)
@@ -1218,13 +1309,20 @@ class CP2KWorkflowAdapter:
             local_dir=submit_dir,
         )
 
-    def _monitor_fetch_patterns(self, remote_files: dict[str, dict[str, Any]]) -> list[str]:
+    def _monitor_fetch_patterns(self, remote_files: dict[str, dict[str, Any]], live: dict[str, Any] | None = None) -> list[str]:
         names = set(remote_files.keys())
+        patterns = ["*.o*", "*.e*"]
         if any(name.endswith(".ener") for name in names):
-            return ["*.ener", "*.o*", "*.e*"]
+            patterns.insert(0, "*.ener")
         if any(name.endswith(".out") for name in names):
-            return ["*.out", "*.o*", "*.e*"]
-        return ["*.o*", "*.e*"]
+            patterns.insert(0, "*.out")
+        definition = monitor_schema((live or {}).get("monitor_kind"))
+        for item in definition.extraction.get("artifacts", []):
+            for pattern in item.get("path_patterns", []):
+                text = str(pattern or "").strip()
+                if text and text not in patterns:
+                    patterns.append(text)
+        return patterns
 
     def _resolve_input_file(self, input_dir: Path, requested: str | None) -> str:
         if requested and requested.strip():
@@ -2345,7 +2443,7 @@ def _monitor_progress_for_run(live: dict[str, Any], schema: Any, artifacts: list
 
 def _monitor_artifacts_for_run(run: RunRecord, live: dict[str, Any], schema: Any) -> list[dict[str, Any]]:
     remote_files = live.get("remote_files") if isinstance(live.get("remote_files"), dict) else {}
-    lookup = {
+    fallback_lookup = {
         "main_output": _monitor_known_path(live.get("main_output_path"), remote_files, [r"\.out$"]),
         "stdout": _monitor_known_path(live.get("stdout_path"), remote_files, [r"\.o\d+$", r"\.e\d+$"]),
         "energy_summary": _monitor_known_path(live.get("energy_file_path"), remote_files, [r"\.ener$"]),
@@ -2359,8 +2457,16 @@ def _monitor_artifacts_for_run(run: RunRecord, live: dict[str, Any], schema: Any
         "band_plot": _monitor_known_path(live.get("band_plot_path"), remote_files, [r"band.*\.(png|svg|pdf)$"]),
     }
     artifacts: list[dict[str, Any]] = []
+    extraction_artifacts = {
+        str(item.get("kind") or "").strip(): list(item.get("path_patterns") or [])
+        for item in (schema.extraction or {}).get("artifacts", [])
+        if isinstance(item, dict)
+    }
     for spec in schema.artifacts:
-        path = lookup.get(spec.kind)
+        configured_patterns = [str(item) for item in extraction_artifacts.get(spec.kind, []) if str(item).strip()]
+        path = _monitor_known_path(None, remote_files, [_glob_to_regex(item) for item in configured_patterns]) if configured_patterns else None
+        if not path:
+            path = fallback_lookup.get(spec.kind)
         artifacts.append(
             {
                 "kind": spec.kind,
@@ -2386,6 +2492,11 @@ def _monitor_known_path(value: Any, remote_files: dict[str, Any], patterns: list
     return None
 
 
+def _glob_to_regex(pattern: str) -> str:
+    escaped = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    return rf"^{escaped}$"
+
+
 def _artifact_ready_counts(artifacts: list[dict[str, Any]]) -> tuple[int, int]:
     required = [item for item in artifacts if not bool(item.get("optional"))]
     return sum(1 for item in required if item.get("ready")), len(required)
@@ -2393,60 +2504,84 @@ def _artifact_ready_counts(artifacts: list[dict[str, Any]]) -> tuple[int, int]:
 
 def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     metrics: list[dict[str, Any]] = []
+    emitted_keys: set[str] = set()
     ready_count, required_count = _artifact_ready_counts(artifacts)
     run_type = str(live.get("run_type") or "").strip()
     if run_type:
         metrics.append(_metric_payload("run_type", "Run Type", run_type))
+        emitted_keys.add("run_type")
     if schema.kind == "cp2k_aimd":
         ensemble = str(live.get("ensemble") or "").strip().upper()
         if ensemble and ensemble != "UNKNOWN":
             metrics.append(_metric_payload("ensemble", "Ensemble", ensemble))
+            emitted_keys.add("ensemble")
         simulated = _format_simulated_time(live.get("simulated_time_current_fs"), live.get("simulated_time_target_fs"))
         if simulated:
             metrics.append(_metric_payload("simulated_time", "Simulated Time", simulated))
+            emitted_keys.add("simulated_time")
         temp_text = _format_temperature_pair(live.get("temperature_current_k"), live.get("temperature_target_k"))
         if temp_text:
             metrics.append(_metric_payload("temperature", "Temperature", temp_text))
+            emitted_keys.add("temperature")
         energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+            emitted_keys.add("energy")
         core_hours = _format_float_text(live.get("estimated_core_hours"), digits=1)
         if core_hours:
             metrics.append(_metric_payload("estimated_core_hours", "Estimated Core Hours", core_hours))
+            emitted_keys.add("estimated_core_hours")
         scf_warns = _safe_int(live.get("scf_warning_count_recent"))
         if scf_warns > 0:
             metrics.append(_metric_payload("scf_warning_count_recent", "SCF Warnings", str(scf_warns), status="warn"))
-        return metrics
+            emitted_keys.add("scf_warning_count_recent")
     if schema.kind == "cp2k_geometry_optimization":
         opt_step = _safe_int(live.get("opt_step") or live.get("current_step"))
         if opt_step > 0:
             metrics.append(_metric_payload("opt_step", "Optimization Step", str(opt_step)))
+            emitted_keys.add("opt_step")
         energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+            emitted_keys.add("energy")
     if schema.kind == "cp2k_single_point":
         scf_iter = _safe_int(live.get("scf_iteration"))
         if scf_iter > 0:
             metrics.append(_metric_payload("scf_iteration", "SCF Iteration", str(scf_iter)))
+            emitted_keys.add("scf_iteration")
         energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+            emitted_keys.add("energy")
     if schema.kind in {"cp2k_dos", "cp2k_band_structure"} and required_count > 0:
         metrics.append(_metric_payload("artifact_readiness", "Artifacts Ready", f"{ready_count} / {required_count}"))
+        emitted_keys.add("artifact_readiness")
     if schema.kind == "cp2k_dos":
         fermi = _format_float_text(live.get("fermi_energy_ev"), digits=3)
         if fermi:
             metrics.append(_metric_payload("fermi_energy", "Fermi Energy", fermi, unit="eV"))
+            emitted_keys.add("fermi_energy")
     if schema.kind == "cp2k_band_structure":
         gap = _format_float_text(live.get("band_gap_ev"), digits=3)
         if gap:
             metrics.append(_metric_payload("band_gap", "Band Gap", gap, unit="eV"))
+            emitted_keys.add("band_gap")
     updated = _format_timestamp_text(live.get("last_output_update_at"))
     if updated:
         metrics.append(_metric_payload("last_output_update_at", "Output Updated", updated))
+        emitted_keys.add("last_output_update_at")
     scf_warns = _safe_int(live.get("scf_warning_count_recent"))
     if scf_warns > 0 and schema.kind != "cp2k_aimd":
         metrics.append(_metric_payload("scf_warning_count_recent", "SCF Warnings", str(scf_warns), status="warn"))
+        emitted_keys.add("scf_warning_count_recent")
+    for spec in schema.key_metrics:
+        if spec.key in emitted_keys:
+            continue
+        value = _generic_metric_value(spec.key, live, ready_count, required_count)
+        if value is None:
+            continue
+        metrics.append(_metric_payload(spec.key, spec.label, value, unit=spec.unit))
+        emitted_keys.add(spec.key)
     return metrics
 
 
@@ -2496,6 +2631,21 @@ def _metric_payload(
     if status:
         payload["status"] = status
     return payload
+
+
+def _generic_metric_value(key: str, live: dict[str, Any], ready_count: int, required_count: int) -> str | None:
+    if key == "artifact_readiness":
+        return f"{ready_count} / {required_count}" if required_count > 0 else None
+    if key == "energy":
+        return _format_float_text(live.get("energy_current_au"), digits=6)
+    if key == "temperature":
+        return _format_temperature_pair(live.get("temperature_current_k"), live.get("temperature_target_k"))
+    if key == "simulated_time":
+        return _format_simulated_time(live.get("simulated_time_current_fs"), live.get("simulated_time_target_fs"))
+    value = live.get(key)
+    if value is None or value == "":
+        return None
+    return str(value)
 
 
 def _format_float_text(value: Any, *, digits: int) -> str | None:
@@ -2735,6 +2885,107 @@ def _parse_cp2k_live_snapshot(
         "scf_warning_count_recent": _count_recent_scf_warnings(primary_text, recent_window),
         "has_parseable_output": bool(ener_files or text_paths),
     }
+
+
+def _parse_generic_cp2k_task_snapshot(
+    raw_dir: Path,
+    remote_files: dict[str, dict[str, Any]],
+    definition: Any,
+) -> dict[str, Any]:
+    main_outputs = _cp2k_main_output_files(raw_dir)
+    stdout_files = _cp2k_stdout_files(raw_dir)
+    text_sources: dict[str, str] = {}
+    if main_outputs:
+        text_sources["main_output"] = main_outputs[0].read_text(encoding="utf-8", errors="replace")
+    if stdout_files:
+        text_sources["stdout"] = stdout_files[0].read_text(encoding="utf-8", errors="replace")
+    combined = "\n".join(part for part in [text_sources.get("main_output", ""), text_sources.get("stdout", "")] if part)
+    if combined:
+        text_sources["combined"] = combined
+
+    values: dict[str, Any] = {}
+    extraction = definition.extraction or {}
+    for rule in extraction.get("metrics", []):
+        if not isinstance(rule, dict):
+            continue
+        key = str(rule.get("key") or "").strip()
+        if not key:
+            continue
+        extracted = _extract_text_rule(text_sources, rule)
+        if extracted is None:
+            continue
+        values[key] = extracted
+    progress_rule = extraction.get("progress")
+    if isinstance(progress_rule, dict):
+        current_value = _extract_text_rule(text_sources, progress_rule, pattern_key="current_pattern")
+        total_value = _extract_text_rule(text_sources, progress_rule, pattern_key="total_pattern")
+        current_key = str(progress_rule.get("current_key") or "progress_current").strip()
+        total_key = str(progress_rule.get("total_key") or "progress_total").strip()
+        if current_value is not None:
+            values[current_key] = current_value
+        if total_value is not None:
+            values[total_key] = total_value
+
+    text_paths = list(dict.fromkeys([*main_outputs, *stdout_files]))
+    fatal_patterns = [str(item) for item in _default_cp2k_aimd_monitoring_rules().get("fatal_patterns", [])]
+    main_output_path = str(main_outputs[0]) if main_outputs else _monitor_known_remote_path(remote_files, [r"\.out$"])
+    stdout_path = str(stdout_files[0]) if stdout_files else _monitor_known_remote_path(remote_files, [r"\.o\d+$", r"\.e\d+$"])
+    return {
+        "values": values,
+        "fatal_reasons": _collect_fatal_messages(text_paths, fatal_patterns),
+        "has_parseable_output": bool(text_sources),
+        "main_output_path": main_output_path,
+        "stdout_path": stdout_path,
+    }
+
+
+def _extract_text_rule(
+    text_sources: dict[str, str],
+    rule: dict[str, Any],
+    *,
+    pattern_key: str = "pattern",
+) -> Any:
+    source = str(rule.get("source") or "combined").strip().lower()
+    text = text_sources.get(source) or text_sources.get("combined") or ""
+    if not text:
+        return None
+    mode = str(rule.get("mode") or "regex_last").strip().lower()
+    pattern = str(rule.get(pattern_key) or "").strip()
+    if not pattern:
+        return None
+    if mode == "count_matches":
+        return len(re.findall(pattern, text, flags=re.IGNORECASE | re.MULTILINE))
+    flags = re.IGNORECASE | re.MULTILINE
+    matches = list(re.finditer(pattern, text, flags=flags))
+    if not matches:
+        return None
+    match = matches[0] if mode == "regex_first" else matches[-1]
+    raw = match.group(1) if match.groups() else match.group(0)
+    return _coerce_rule_value(raw, cast=str(rule.get("cast") or "").strip().lower())
+
+
+def _coerce_rule_value(value: Any, *, cast: str) -> Any:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if cast == "int":
+        return _safe_int(text)
+    if cast == "float":
+        return _safe_float(text)
+    if re.fullmatch(r"[+-]?\d+", text):
+        return _safe_int(text)
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?", text):
+        return _safe_float(text.replace("D", "E").replace("d", "e"))
+    return text
+
+
+def _monitor_known_remote_path(remote_files: dict[str, dict[str, Any]], patterns: list[str]) -> str | None:
+    for rel_name, item in remote_files.items():
+        lowered = str(rel_name).lower()
+        if any(re.search(pattern, lowered) for pattern in patterns):
+            remote_path = str((item or {}).get("remote_path") or "").strip()
+            return remote_path or rel_name
+    return None
 
 
 def _cp2k_main_output_files(raw_dir: Path) -> list[Path]:

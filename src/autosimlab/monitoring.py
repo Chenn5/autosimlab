@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from .models import MonitorArtifactSpec, MonitorMetricSpec, MonitorSchema, Target
+from .system import ensure_parent, migrated_app_support_file
 
 
 MONITOR_SCHEMA_VERSION = 1
+DEFAULT_MONITOR_SCHEMAS_PATH = migrated_app_support_file("monitor_schemas.json")
 
 
 _GENERIC_SCHEMA = MonitorSchema(
@@ -25,13 +29,17 @@ _GENERIC_SCHEMA = MonitorSchema(
     ],
 )
 
-_MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
+_BUILTIN_MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
     "generic": _GENERIC_SCHEMA,
     "cp2k_aimd": MonitorSchema(
         kind="cp2k_aimd",
         software="cp2k",
         task_family="aimd",
         title="CP2K AIMD",
+        priority=100,
+        input_matchers={"requires_aimd": True},
+        extraction={"mode": "builtin_aimd"},
+        health_rules={},
         progress_kind="steps",
         progress_label="Ionic Step Progress",
         progress_unit="step",
@@ -58,6 +66,50 @@ _MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
         software="cp2k",
         task_family="geometry_optimization",
         title="CP2K Geometry Optimization",
+        priority=70,
+        input_matchers={
+            "run_types": ["GEO_OPT", "CELL_OPT"],
+            "forbidden_sections": ["BAND_STRUCTURE", "DOS", "PDOS"],
+        },
+        extraction={
+            "artifacts": [
+                {"kind": "main_output", "path_patterns": ["*.out"]},
+                {"kind": "stdout", "path_patterns": ["*.o*", "*.e*"]},
+                {"kind": "optimized_structure", "path_patterns": ["*pos*.xyz", "*opt*.xyz"]},
+                {"kind": "trajectory", "path_patterns": ["*.xyz"]},
+            ],
+            "metrics": [
+                {
+                    "key": "energy_current_au",
+                    "label": "Energy",
+                    "source": "main_output",
+                    "mode": "regex_last",
+                    "pattern": r"ENERGY\|\s+Total FORCE_EVAL.*?([+-]?\d+(?:\.\d+)?)",
+                },
+                {
+                    "key": "scf_warning_count_recent",
+                    "label": "SCF Warnings",
+                    "source": "main_output",
+                    "mode": "count_matches",
+                    "pattern": r"SCF run NOT converged",
+                },
+            ],
+        },
+        health_rules={
+            "rules": [
+                {
+                    "when": {"metric": "scf_warning_count_recent", "op": ">", "value": 0},
+                    "health_state": "watch",
+                    "recommendation": "continue_watch",
+                    "reason": "Optimization output contains SCF convergence warnings.",
+                }
+            ],
+            "default": {
+                "health_state": "healthy",
+                "recommendation": "continue",
+                "reason": "Optimization outputs look normal.",
+            },
+        },
         progress_kind="steps",
         progress_label="Optimization Progress",
         progress_unit="step",
@@ -84,6 +136,49 @@ _MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
         software="cp2k",
         task_family="single_point",
         title="CP2K Single Point",
+        priority=40,
+        input_matchers={
+            "run_types": ["ENERGY", "ENERGY_FORCE"],
+            "forbidden_sections": ["BAND_STRUCTURE", "DOS", "PDOS"],
+        },
+        extraction={
+            "artifacts": [
+                {"kind": "main_output", "path_patterns": ["*.out"]},
+                {"kind": "stdout", "path_patterns": ["*.o*", "*.e*"]},
+                {"kind": "wavefunction", "path_patterns": ["*.wfn"]},
+            ],
+            "metrics": [
+                {
+                    "key": "energy_current_au",
+                    "label": "Energy",
+                    "source": "main_output",
+                    "mode": "regex_last",
+                    "pattern": r"ENERGY\|\s+Total FORCE_EVAL.*?([+-]?\d+(?:\.\d+)?)",
+                },
+                {
+                    "key": "scf_warning_count_recent",
+                    "label": "SCF Warnings",
+                    "source": "main_output",
+                    "mode": "count_matches",
+                    "pattern": r"SCF run NOT converged",
+                },
+            ],
+        },
+        health_rules={
+            "rules": [
+                {
+                    "when": {"metric": "scf_warning_count_recent", "op": ">", "value": 0},
+                    "health_state": "watch",
+                    "recommendation": "continue_watch",
+                    "reason": "Single-point output contains SCF convergence warnings.",
+                }
+            ],
+            "default": {
+                "health_state": "healthy",
+                "recommendation": "continue",
+                "reason": "Single-point outputs look normal.",
+            },
+        },
         progress_kind="iterations",
         progress_label="SCF Progress",
         progress_unit="iter",
@@ -108,6 +203,34 @@ _MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
         software="cp2k",
         task_family="dos",
         title="CP2K DOS",
+        priority=60,
+        input_matchers={
+            "required_sections": ["DOS"],
+        },
+        extraction={
+            "artifacts": [
+                {"kind": "main_output", "path_patterns": ["*.out"]},
+                {"kind": "stdout", "path_patterns": ["*.o*", "*.e*"]},
+                {"kind": "dos_data", "path_patterns": ["*dos*", "*.dos", "*.pdos", "*.dat"]},
+                {"kind": "pdos_data", "path_patterns": ["*pdos*"]},
+            ],
+            "metrics": [
+                {
+                    "key": "fermi_energy_ev",
+                    "label": "Fermi Energy",
+                    "source": "main_output",
+                    "mode": "regex_last",
+                    "pattern": r"Fermi.*?([+-]?\d+(?:\.\d+)?)",
+                },
+            ],
+        },
+        health_rules={
+            "default": {
+                "health_state": "healthy",
+                "recommendation": "continue",
+                "reason": "DOS artifacts are ready to inspect.",
+            },
+        },
         progress_kind="artifacts",
         progress_label="Artifacts Ready",
         progress_unit="file",
@@ -132,6 +255,34 @@ _MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
         software="cp2k",
         task_family="band_structure",
         title="CP2K Band Structure",
+        priority=80,
+        input_matchers={
+            "required_sections": ["BAND_STRUCTURE"],
+        },
+        extraction={
+            "artifacts": [
+                {"kind": "main_output", "path_patterns": ["*.out"]},
+                {"kind": "stdout", "path_patterns": ["*.o*", "*.e*"]},
+                {"kind": "band_data", "path_patterns": ["*band*", "*.bs", "*.bands", "*.dat"]},
+                {"kind": "band_plot", "path_patterns": ["*band*.png", "*band*.svg", "*band*.pdf"]},
+            ],
+            "metrics": [
+                {
+                    "key": "band_gap_ev",
+                    "label": "Band Gap",
+                    "source": "main_output",
+                    "mode": "regex_last",
+                    "pattern": r"band gap.*?([+-]?\d+(?:\.\d+)?)",
+                },
+            ],
+        },
+        health_rules={
+            "default": {
+                "health_state": "healthy",
+                "recommendation": "continue",
+                "reason": "Band-structure artifacts are ready to inspect.",
+            },
+        },
         progress_kind="artifacts",
         progress_label="Artifacts Ready",
         progress_unit="file",
@@ -156,14 +307,71 @@ _MONITOR_SCHEMAS: dict[str, MonitorSchema] = {
 
 def monitor_schema(kind: str | None) -> MonitorSchema:
     key = str(kind or "").strip().lower()
-    return _MONITOR_SCHEMAS.get(key, _GENERIC_SCHEMA)
+    return _monitor_schema_registry().get(key, ("built_in", _GENERIC_SCHEMA))[1]
 
 
 def monitor_schemas(*, software: str | None = None) -> list[MonitorSchema]:
-    items = list(_MONITOR_SCHEMAS.values())
+    items = [item[1] for item in _monitor_schema_registry().values()]
     if software:
         return [item for item in items if item.software == software]
     return items
+
+
+def monitor_schema_records(*, software: str | None = None) -> list[dict[str, Any]]:
+    records = [
+        _schema_payload(schema, target_name="", source=source, editable=True)
+        for source, schema in _monitor_schema_registry().values()
+    ]
+    if software:
+        return [item for item in records if item["software"] == software]
+    return records
+
+
+def upsert_monitor_schema(payload: dict[str, Any], *, path: Path | None = None) -> MonitorSchema:
+    schema = _schema_from_payload(payload)
+    overrides = load_monitor_schema_overrides(path=path)
+    overrides[schema.kind] = schema
+    save_monitor_schema_overrides(overrides, path=path)
+    return schema
+
+
+def delete_monitor_schema(kind: str, *, path: Path | None = None) -> None:
+    normalized = _normalize_kind(kind)
+    if not normalized:
+        raise ValueError("Schema kind is required")
+    overrides = load_monitor_schema_overrides(path=path)
+    if normalized in overrides:
+        del overrides[normalized]
+        save_monitor_schema_overrides(overrides, path=path)
+
+
+def load_monitor_schema_overrides(*, path: Path | None = None) -> dict[str, MonitorSchema]:
+    source = path or DEFAULT_MONITOR_SCHEMAS_PATH
+    if not source.exists():
+        return {}
+    try:
+        payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    items = payload.get("schemas", payload) if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        return {}
+    overrides: dict[str, MonitorSchema] = {}
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        schema = _schema_from_payload(item)
+        overrides[schema.kind] = schema
+    return overrides
+
+
+def save_monitor_schema_overrides(overrides: dict[str, MonitorSchema], *, path: Path | None = None) -> None:
+    destination = path or DEFAULT_MONITOR_SCHEMAS_PATH
+    ensure_parent(destination)
+    payload = {
+        "schemas": [_schema_payload(schema, target_name="", source="user", editable=True) for schema in sorted(overrides.values(), key=lambda item: item.kind)]
+    }
+    destination.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def monitor_library_payload(
@@ -176,7 +384,7 @@ def monitor_library_payload(
     current_registered: list[dict[str, Any]] = []
     current_missing: list[dict[str, Any]] = []
     current_software_coverage: list[dict[str, Any]] = []
-    registered_total = len(_MONITOR_SCHEMAS) - 1  # exclude generic fallback
+    registered_total = sum(1 for key in _monitor_schema_registry().keys() if key != "generic")
     targets_with_registered = 0
     missing_total = 0
 
@@ -224,9 +432,10 @@ def target_monitor_coverage(target: Target) -> dict[str, Any]:
     software_coverage: list[dict[str, Any]] = []
     registered: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
+    records = monitor_schema_records()
 
     for software in sorted(set(profiles)):
-        schemas = [_schema_payload(item, target.name) for item in monitor_schemas(software=software)]
+        schemas = [{**item, "target": target.name} for item in records if item["software"] == software]
         software_coverage.append(
             {
                 "software": software,
@@ -253,16 +462,24 @@ def target_monitor_coverage(target: Target) -> dict[str, Any]:
     }
 
 
-def _schema_payload(schema: MonitorSchema, target_name: str) -> dict[str, Any]:
+def _schema_payload(schema: MonitorSchema, target_name: str, *, source: str = "built_in", editable: bool = True) -> dict[str, Any]:
     return {
         "kind": schema.kind,
         "title": schema.title,
         "software": schema.software,
         "target": target_name,
+        "source": source,
+        "editable": editable,
         "task_family": schema.task_family,
+        "priority": schema.priority,
+        "input_matchers": schema.input_matchers,
+        "extraction": schema.extraction,
+        "health_rules": schema.health_rules,
         "progress_kind": schema.progress_kind,
         "progress_label": schema.progress_label,
         "progress_unit": schema.progress_unit,
+        "running_phase": schema.running_phase,
+        "running_phase_label": schema.running_phase_label,
         "supports_live_curves": schema.supports_live_curves,
         "supports_step_metrics": schema.supports_step_metrics,
         "key_metrics": [
@@ -279,6 +496,77 @@ def _schema_payload(schema: MonitorSchema, target_name: str) -> dict[str, Any]:
             for item in schema.artifacts
         ],
     }
+
+
+def _monitor_schema_registry(*, path: Path | None = None) -> dict[str, tuple[str, MonitorSchema]]:
+    registry = {key: ("built_in", value) for key, value in _BUILTIN_MONITOR_SCHEMAS.items()}
+    for key, value in load_monitor_schema_overrides(path=path).items():
+        registry[key] = ("user", value)
+    return registry
+
+
+def _schema_from_payload(payload: dict[str, Any]) -> MonitorSchema:
+    kind = _normalize_kind(payload.get("kind"))
+    if not kind:
+        raise ValueError("Schema kind is required")
+    software = str(payload.get("software") or "").strip().lower()
+    if not software:
+        raise ValueError("Schema software is required")
+    task_family = str(payload.get("task_family") or "generic").strip() or "generic"
+    title = str(payload.get("title") or kind).strip() or kind
+    priority = int(payload.get("priority", 0) or 0)
+    input_matchers = dict(payload.get("input_matchers") or {})
+    extraction = dict(payload.get("extraction") or {})
+    health_rules = dict(payload.get("health_rules") or {})
+    progress_kind = str(payload.get("progress_kind") or "none").strip() or "none"
+    progress_label = str(payload.get("progress_label") or "Progress").strip() or "Progress"
+    progress_unit = str(payload.get("progress_unit") or "").strip() or None
+    running_phase = str(payload.get("running_phase") or "running").strip() or "running"
+    running_phase_label = str(payload.get("running_phase_label") or running_phase.replace("_", " ").title()).strip()
+    key_metrics = [
+        MonitorMetricSpec(
+            key=_normalize_kind(item.get("key")) or f"metric_{index + 1}",
+            label=str(item.get("label") or item.get("key") or f"Metric {index + 1}").strip(),
+            unit=(str(item.get("unit") or "").strip() or None),
+        )
+        for index, item in enumerate(payload.get("key_metrics", []))
+        if isinstance(item, dict)
+    ]
+    artifacts = [
+        MonitorArtifactSpec(
+            kind=_normalize_kind(item.get("kind")) or f"artifact_{index + 1}",
+            label=str(item.get("label") or item.get("kind") or f"Artifact {index + 1}").strip(),
+            optional=bool(item.get("optional", False)),
+            previewable=bool(item.get("previewable", False)),
+        )
+        for index, item in enumerate(payload.get("artifacts", []))
+        if isinstance(item, dict)
+    ]
+    return MonitorSchema(
+        kind=kind,
+        software=software,
+        task_family=task_family,
+        title=title,
+        priority=priority,
+        input_matchers=input_matchers,
+        extraction=extraction,
+        health_rules=health_rules,
+        progress_kind=progress_kind,
+        progress_label=progress_label,
+        progress_unit=progress_unit,
+        running_phase=running_phase,
+        running_phase_label=running_phase_label,
+        key_metrics=key_metrics,
+        artifacts=artifacts,
+        supports_live_curves=bool(payload.get("supports_live_curves", False)),
+        supports_step_metrics=bool(payload.get("supports_step_metrics", False)),
+    )
+
+
+def _normalize_kind(value: Any) -> str:
+    text = re.sub(r"[^a-z0-9_]+", "_", str(value or "").strip().lower())
+    text = re.sub(r"_+", "_", text).strip("_")
+    return text
 
 
 def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
@@ -359,25 +647,7 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
             ensemble = "nve"
 
     run_type = run_type.strip().upper()
-    is_band = "BAND_STRUCTURE" in sections_seen or "BANDS" in run_type or run_type in {"BAND", "BAND_STRUCTURE"}
-    is_dos = any(section in sections_seen for section in {"DOS", "PDOS", "LDOS"})
-    is_geoopt = run_type in {"GEO_OPT", "CELL_OPT"} or any(section in sections_seen for section in {"GEO_OPT", "CELL_OPT"})
-
-    if is_aimd:
-        schema = monitor_schema("cp2k_aimd")
-    elif is_band:
-        schema = monitor_schema("cp2k_band_structure")
-    elif is_dos:
-        schema = monitor_schema("cp2k_dos")
-    elif is_geoopt:
-        schema = monitor_schema("cp2k_geometry_optimization")
-    else:
-        schema = monitor_schema("cp2k_single_point")
-
-    return {
-        "monitor_kind": schema.kind,
-        "task_family": schema.task_family,
-        "title": schema.title,
+    facts = {
         "run_type": run_type,
         "sections": sorted(sections_seen),
         "is_aimd": is_aimd or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)),
@@ -385,6 +655,66 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
         "temperature_target_k": temperature_target_k,
         "timestep_fs": timestep_fs,
         "ensemble": ensemble,
+        "raw_text": text,
+    }
+    schema = _match_task_definition("cp2k", facts) or monitor_schema("cp2k_single_point")
+
+    return {
+        "monitor_kind": schema.kind,
+        "task_family": schema.task_family,
+        "title": schema.title,
+        "run_type": facts["run_type"],
+        "sections": facts["sections"],
+        "is_aimd": facts["is_aimd"],
+        "target_steps": target_steps,
+        "temperature_target_k": temperature_target_k,
+        "timestep_fs": timestep_fs,
+        "ensemble": ensemble,
+    }
+
+
+def preview_task_definition(
+    payload: dict[str, Any],
+    *,
+    sample_input_text: str,
+    sample_main_output_text: str = "",
+    sample_stdout_text: str = "",
+    sample_artifact_names: list[str] | None = None,
+    run_status: str = "running",
+) -> dict[str, Any]:
+    definition = _schema_from_payload(payload)
+    facts = _build_cp2k_input_facts(sample_input_text)
+    matched = _matches_input_matchers(definition.input_matchers, facts)
+    artifact_names = [str(item).strip() for item in (sample_artifact_names or []) if str(item).strip()]
+    artifacts = _preview_artifacts(definition, artifact_names)
+    text_sources = {
+        "main_output": str(sample_main_output_text or ""),
+        "stdout": str(sample_stdout_text or ""),
+    }
+    combined = "\n".join(part for part in [text_sources["main_output"], text_sources["stdout"]] if part)
+    if combined:
+        text_sources["combined"] = combined
+    values = _extract_definition_values(definition, text_sources)
+    progress = _extract_definition_progress(definition, text_sources)
+    values.update(progress)
+    health = evaluate_task_definition_health(
+        definition,
+        values,
+        artifacts,
+        has_parseable_output=bool(combined),
+        run_status=run_status,
+    )
+    return {
+        "definition": _schema_payload(definition, target_name="", source="preview", editable=True),
+        "matched": matched,
+        "facts": {
+            "run_type": facts.get("run_type"),
+            "sections": facts.get("sections"),
+            "is_aimd": facts.get("is_aimd"),
+        },
+        "values": values,
+        "artifacts": artifacts,
+        "health": health,
     }
 
 
@@ -408,6 +738,275 @@ def _parse_cp2k_timestep_fs(line: str) -> float | None:
     if factor is None:
         return None
     return value * factor
+
+
+def _match_task_definition(software: str, facts: dict[str, Any]) -> MonitorSchema | None:
+    candidates = sorted(
+        monitor_schemas(software=software),
+        key=lambda item: (-int(item.priority or 0), item.kind),
+    )
+    for item in candidates:
+        if _matches_input_matchers(item.input_matchers, facts):
+            return item
+    return None
+
+
+def evaluate_task_definition_health(
+    definition: MonitorSchema,
+    values: dict[str, Any],
+    artifacts: list[dict[str, Any]],
+    *,
+    has_parseable_output: bool,
+    run_status: str,
+) -> dict[str, Any]:
+    ready_count = sum(1 for item in artifacts if item.get("ready") and not item.get("optional"))
+    required_items = [item for item in artifacts if not item.get("optional")]
+    required_count = len(required_items)
+    derived = dict(values)
+    derived["has_parseable_output"] = bool(has_parseable_output)
+    derived["artifact_ready_count"] = ready_count
+    derived["artifact_required_count"] = required_count
+    derived["artifact_ready_ratio"] = (ready_count / required_count) if required_count else None
+    derived["run_status"] = str(run_status or "").lower()
+    for item in artifacts:
+        derived[f"artifact_{item.get('kind')}_ready"] = bool(item.get("ready"))
+    rules = (definition.health_rules or {}).get("rules", [])
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if _health_rule_matches(rule.get("when"), derived):
+            health_state = str(rule.get("health_state") or "watch")
+            recommendation = str(rule.get("recommendation") or "continue_watch")
+            reason = str(rule.get("reason") or "Health rule matched.")
+            return {
+                "health_state": health_state,
+                "recommendation": recommendation,
+                "reasons": [reason],
+                "health_message": _derive_health_message(recommendation, [reason]),
+            }
+    default = (definition.health_rules or {}).get("default", {})
+    if default:
+        reason = str(default.get("reason") or "Outputs look normal.")
+        recommendation = str(default.get("recommendation") or "continue")
+        return {
+            "health_state": str(default.get("health_state") or "healthy"),
+            "recommendation": recommendation,
+            "reasons": [reason],
+            "health_message": _derive_health_message(recommendation, [reason]),
+        }
+    if not has_parseable_output and str(run_status or "").lower() == "running":
+        return {
+            "health_state": "running",
+            "recommendation": None,
+            "reasons": [],
+            "health_message": "Waiting for parseable task output.",
+        }
+    scf_warns = _safe_int(derived.get("scf_warning_count_recent"))
+    if scf_warns > 0:
+        return {
+            "health_state": "watch",
+            "recommendation": "continue_watch",
+            "reasons": [f"{definition.title} output contains SCF convergence warnings."],
+            "health_message": _derive_health_message("continue_watch", [f"{definition.title} output contains SCF convergence warnings."]),
+        }
+    return {
+        "health_state": "healthy",
+        "recommendation": "continue",
+        "reasons": [f"{definition.title} outputs look normal."],
+        "health_message": _derive_health_message("continue", [f"{definition.title} outputs look normal."]),
+    }
+
+
+def _matches_input_matchers(matchers: dict[str, Any], facts: dict[str, Any]) -> bool:
+    if not matchers:
+        return False
+    run_type = str(facts.get("run_type") or "").upper()
+    sections = {str(item).upper() for item in facts.get("sections", [])}
+    raw_text = str(facts.get("raw_text") or "")
+    if matchers.get("requires_aimd") is True and not bool(facts.get("is_aimd")):
+        return False
+    required_sections = {str(item).upper() for item in matchers.get("required_sections", [])}
+    if required_sections and not required_sections.issubset(sections):
+        return False
+    forbidden_sections = {str(item).upper() for item in matchers.get("forbidden_sections", [])}
+    if forbidden_sections.intersection(sections):
+        return False
+    run_types = {str(item).upper() for item in matchers.get("run_types", [])}
+    if run_types and run_type not in run_types:
+        return False
+    regexes = [str(item) for item in matchers.get("input_regexes", []) if str(item).strip()]
+    if regexes and not all(re.search(pattern, raw_text, flags=re.IGNORECASE | re.MULTILINE) for pattern in regexes):
+        return False
+    return True
+
+
+def _health_rule_matches(condition: Any, values: dict[str, Any]) -> bool:
+    if not condition:
+        return False
+    if isinstance(condition, dict):
+        if "all" in condition:
+            return all(_health_rule_matches(item, values) for item in condition.get("all", []))
+        if "any" in condition:
+            return any(_health_rule_matches(item, values) for item in condition.get("any", []))
+        key = str(condition.get("metric") or condition.get("field") or condition.get("lhs") or "").strip()
+        op = str(condition.get("op") or "==").strip()
+        expected = condition.get("value")
+        actual = values.get(key)
+        return _compare_rule_values(actual, op, expected)
+    return False
+
+
+def _compare_rule_values(actual: Any, op: str, expected: Any) -> bool:
+    if op == "exists":
+        return actual is not None and actual != "" and actual != []
+    if op == "truthy":
+        return bool(actual)
+    if op == "falsy":
+        return not bool(actual)
+    left_num = _safe_float(actual)
+    right_num = _safe_float(expected)
+    if left_num is not None and right_num is not None:
+        if op == ">":
+            return left_num > right_num
+        if op == ">=":
+            return left_num >= right_num
+        if op == "<":
+            return left_num < right_num
+        if op == "<=":
+            return left_num <= right_num
+    if op == "contains":
+        return str(expected) in str(actual or "")
+    if op == "!=":
+        return actual != expected
+    return actual == expected
+
+
+def _extract_definition_values(definition: MonitorSchema, text_sources: dict[str, str]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for rule in (definition.extraction or {}).get("metrics", []):
+        if not isinstance(rule, dict):
+            continue
+        key = str(rule.get("key") or "").strip()
+        if not key:
+            continue
+        extracted = _extract_text_rule(text_sources, rule)
+        if extracted is None:
+            continue
+        values[key] = extracted
+    return values
+
+
+def _extract_definition_progress(definition: MonitorSchema, text_sources: dict[str, str]) -> dict[str, Any]:
+    progress_rule = (definition.extraction or {}).get("progress")
+    if not isinstance(progress_rule, dict):
+        return {}
+    result: dict[str, Any] = {}
+    current_value = _extract_text_rule(text_sources, progress_rule, pattern_key="current_pattern")
+    total_value = _extract_text_rule(text_sources, progress_rule, pattern_key="total_pattern")
+    current_key = str(progress_rule.get("current_key") or "progress_current").strip()
+    total_key = str(progress_rule.get("total_key") or "progress_total").strip()
+    if current_value is not None:
+        result[current_key] = current_value
+    if total_value is not None:
+        result[total_key] = total_value
+    return result
+
+
+def _preview_artifacts(definition: MonitorSchema, artifact_names: list[str]) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    extraction_lookup = {
+        str(rule.get("kind") or "").strip(): [str(pattern) for pattern in rule.get("path_patterns", []) if str(pattern).strip()]
+        for rule in (definition.extraction or {}).get("artifacts", [])
+        if isinstance(rule, dict)
+    }
+    for spec in definition.artifacts:
+        patterns = extraction_lookup.get(spec.kind, [])
+        matched = next((name for name in artifact_names if any(re.search(_glob_to_regex(pattern), name, flags=re.IGNORECASE) for pattern in patterns)), None)
+        items.append(
+            {
+                "kind": spec.kind,
+                "label": spec.label,
+                "optional": spec.optional,
+                "previewable": spec.previewable,
+                "ready": bool(matched),
+                "path": matched,
+            }
+        )
+    return items
+
+
+def _glob_to_regex(pattern: str) -> str:
+    escaped = re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".")
+    return rf"^{escaped}$"
+
+
+def _extract_text_rule(
+    text_sources: dict[str, str],
+    rule: dict[str, Any],
+    *,
+    pattern_key: str = "pattern",
+) -> Any:
+    source = str(rule.get("source") or "combined").strip().lower()
+    text = text_sources.get(source) or text_sources.get("combined") or ""
+    if not text:
+        return None
+    mode = str(rule.get("mode") or "regex_last").strip().lower()
+    pattern = str(rule.get(pattern_key) or "").strip()
+    if not pattern:
+        return None
+    if mode == "count_matches":
+        return len(re.findall(pattern, text, flags=re.IGNORECASE | re.MULTILINE))
+    flags = re.IGNORECASE | re.MULTILINE
+    matches = list(re.finditer(pattern, text, flags=flags))
+    if not matches:
+        return None
+    match = matches[0] if mode == "regex_first" else matches[-1]
+    raw = match.group(1) if match.groups() else match.group(0)
+    return _coerce_rule_value(raw, cast=str(rule.get("cast") or "").strip().lower())
+
+
+def _coerce_rule_value(value: Any, *, cast: str) -> Any:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if cast == "int":
+        return _safe_int(text)
+    if cast == "float":
+        return _safe_float(text)
+    if re.fullmatch(r"[+-]?\d+", text):
+        return _safe_int(text)
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?", text):
+        return _safe_float(text.replace("D", "E").replace("d", "e"))
+    return text
+
+
+def _build_cp2k_input_facts(text: str) -> dict[str, Any]:
+    context = detect_cp2k_monitor_context(text)
+    return {
+        "run_type": context.get("run_type"),
+        "sections": context.get("sections", []),
+        "is_aimd": context.get("is_aimd"),
+        "target_steps": context.get("target_steps"),
+        "temperature_target_k": context.get("temperature_target_k"),
+        "timestep_fs": context.get("timestep_fs"),
+        "ensemble": context.get("ensemble"),
+        "raw_text": text,
+    }
+
+
+def _derive_health_message(recommendation: str | None, reasons: list[str]) -> str:
+    if not reasons:
+        return "No live progress yet."
+    if not recommendation:
+        return reasons[0]
+    return f"{recommendation.replace('_', ' ')} · {reasons[0]}"
+
+
+def _safe_int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 def _safe_float(value: Any) -> float | None:
