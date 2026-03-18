@@ -5,6 +5,17 @@ from pathlib import Path
 from typing import Any
 
 TASK_PROFILE_POLICIES = frozenset({"any", "cpu_fullnode_flexible", "gpu_fullnode", "hybrid_fullnode"})
+MONITOR_TASK_FAMILIES = frozenset(
+    {
+        "generic",
+        "aimd",
+        "geometry_optimization",
+        "single_point",
+        "dos",
+        "band_structure",
+    }
+)
+MONITOR_PROGRESS_KINDS = frozenset({"steps", "iterations", "stages", "artifacts", "none"})
 
 
 def normalize_task_profiles(value: dict[str, Any] | None) -> dict[str, str]:
@@ -122,6 +133,38 @@ class MonitoringProfile:
     physics: dict[str, Any] = field(default_factory=dict)
     cost: dict[str, Any] = field(default_factory=dict)
     fatal_patterns: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MonitorMetricSpec:
+    key: str
+    label: str
+    unit: str | None = None
+
+
+@dataclass(frozen=True)
+class MonitorArtifactSpec:
+    kind: str
+    label: str
+    optional: bool = False
+    previewable: bool = False
+
+
+@dataclass(frozen=True)
+class MonitorSchema:
+    kind: str
+    software: str
+    task_family: str
+    title: str
+    progress_kind: str = "none"
+    progress_label: str = "Progress"
+    progress_unit: str | None = None
+    running_phase: str = "running"
+    running_phase_label: str = "Running"
+    key_metrics: list[MonitorMetricSpec] = field(default_factory=list)
+    artifacts: list[MonitorArtifactSpec] = field(default_factory=list)
+    supports_live_curves: bool = False
+    supports_step_metrics: bool = False
 
 
 @dataclass

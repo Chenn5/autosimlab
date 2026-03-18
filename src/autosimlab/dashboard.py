@@ -39,6 +39,7 @@ from .job_templates import (
     validate_generated_inputs,
 )
 from .models import AppConfig, Target
+from .monitoring import monitor_library_payload
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
 
@@ -195,6 +196,10 @@ class DashboardService:
             "resources": None,
             "submission_context": self._submission_context(target),
             "generated_templates": [],
+            "monitor_library": monitor_library_payload(
+                [item for item in self.config.targets.values() if item.kind == "hpc"],
+                selected_target_name=target_name,
+            ),
             "template_library": template_library_payload(
                 [item for item in self.config.targets.values() if item.kind == "hpc"],
                 selected_target_name=target_name,

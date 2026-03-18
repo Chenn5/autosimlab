@@ -1148,6 +1148,56 @@ DASHBOARD_HTML = """<!doctype html>
         </section>
 
         <!-- Template Library -->
+        <section id="monitorLibraryPanel" class="glass-panel panel collapsed" data-mobile-focus="info">
+          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
+            <div class="panel-title-area">
+              <div class="panel-kicker">Monitor Schemas</div>
+              <h2>Coverage & Preview</h2>
+            </div>
+            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+          </div>
+          <div class="panel-body">
+            <div class="summary-grid" id="monitorLibrarySummary"></div>
+            <div class="data-card" style="margin-top: 16px;">
+              <div class="form-grid-inner">
+                <div class="form-group">
+                  <span class="form-label">Coverage by Target</span>
+                  <div class="muted">快速查看每个 HPC target 的 task profiles 已经覆盖了多少监测 schema、还缺哪些软件族入口。</div>
+                </div>
+                <div class="template-grid" id="monitorCoverageGrid"></div>
+              </div>
+            </div>
+            <div class="submit-grid" style="margin-top: 16px;">
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">Registered Schemas</span>
+                    <div class="muted">当前 target 已可用于 runs 详情页的监测 schema。点击卡片可预览结构化字段。</div>
+                  </div>
+                  <div class="template-grid" id="monitorCatalogGrid"></div>
+                </div>
+                <div class="form-grid-inner" style="margin-top: 20px;">
+                  <div class="form-group">
+                    <span class="form-label">Gap Candidates</span>
+                    <div class="muted">当前 target 的 task profiles 中还没有对应 monitor schema 的软件，适合优先补定义。</div>
+                  </div>
+                  <div class="template-grid" id="monitorGapGrid"></div>
+                </div>
+              </div>
+              <div class="data-card">
+                <div class="form-grid-inner">
+                  <div class="form-group">
+                    <span class="form-label">Schema Preview</span>
+                    <div id="monitorLibraryPreviewMeta" class="template-preview-meta muted"></div>
+                  </div>
+                  <div id="monitorLibraryPreview" class="submit-result template-preview"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Template Library -->
         <section id="templateLibraryPanel" class="glass-panel panel collapsed" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
@@ -1268,6 +1318,7 @@ DASHBOARD_HTML = """<!doctype html>
       currentPayload: null,
       submissionMode: "auto",
       selectedTemplateSoftware: null,
+      selectedMonitorSchema: null,
       autoRefresh: true,
       timer: null,
       submitQueueDirty: false,
@@ -1311,11 +1362,18 @@ DASHBOARD_HTML = """<!doctype html>
       overviewPanel: document.getElementById("overviewPanel"),
       runsPanel: document.getElementById("runsPanel"),
       submitPanel: document.getElementById("submitPanel"),
+      monitorLibraryPanel: document.getElementById("monitorLibraryPanel"),
       templateLibraryPanel: document.getElementById("templateLibraryPanel"),
       plannerPanel: document.getElementById("plannerPanel"),
       overviewTitle: document.getElementById("overviewTitle"),
       overviewMeta: document.getElementById("overviewMeta"),
       summaryGrid: document.getElementById("summaryGrid"),
+      monitorLibrarySummary: document.getElementById("monitorLibrarySummary"),
+      monitorCoverageGrid: document.getElementById("monitorCoverageGrid"),
+      monitorCatalogGrid: document.getElementById("monitorCatalogGrid"),
+      monitorGapGrid: document.getElementById("monitorGapGrid"),
+      monitorLibraryPreviewMeta: document.getElementById("monitorLibraryPreviewMeta"),
+      monitorLibraryPreview: document.getElementById("monitorLibraryPreview"),
       templateLibrarySummary: document.getElementById("templateLibrarySummary"),
       templateCoverageGrid: document.getElementById("templateCoverageGrid"),
       templateCatalogGrid: document.getElementById("templateCatalogGrid"),
@@ -1881,6 +1939,7 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.recommendGrid, "");
         updateElementHTML(els.queueTable, "");
         renderSubmissionModule(payload);
+        renderMonitorLibraryModule(payload);
         renderTemplateLibraryModule(payload);
         setStatus("VPN Unreachable", "danger");
         return;
@@ -1929,6 +1988,7 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.queueTable, tbHtml);
       
       renderSubmissionModule(payload);
+      renderMonitorLibraryModule(payload);
       renderTemplateLibraryModule(payload);
       if (snapshotMeta.cached && snapshotMeta.refreshing) {
         setStatus("Cached Snapshot · Refreshing", "");
@@ -2032,6 +2092,132 @@ DASHBOARD_HTML = """<!doctype html>
         };
       }
       return best;
+    }
+
+    function renderMonitorLibraryModule(payload) {
+      const library = payload?.monitor_library || {};
+      const summary = library.summary || {};
+      const coverage = library.targets || [];
+      const current = library.current_target || {};
+      const registered = current.registered || [];
+      const missing = current.missing || [];
+
+      if (!registered.some(item => item.kind === state.selectedMonitorSchema)) {
+        state.selectedMonitorSchema = registered[0]?.kind || null;
+      }
+      const selected = registered.find(item => item.kind === state.selectedMonitorSchema) || registered[0] || null;
+
+      const summaryHtml = [
+        {label: "Registered", value: summary.registered_schemas ?? 0, caption: "已注册可供 runs 详情消费的 monitor schema 总数"},
+        {label: "Targets Covered", value: summary.targets_with_registered ?? 0, caption: "至少有一个 task profile 已接入监测 schema 的 HPC target"},
+        {label: "Gap Candidates", value: summary.missing_candidates ?? 0, caption: "当前各 target 的 task profiles 中仍缺监测 schema 的候选软件数"},
+        {label: "HPC Targets", value: summary.hpc_targets ?? 0, caption: "当前配置中纳入 schema 覆盖检查的 HPC target"},
+      ].map(item => `
+        <div class="data-card">
+          <div class="data-label">${escapeHtml(item.label)}</div>
+          <div class="metric-value">${escapeHtml(String(item.value))}</div>
+          <div class="data-caption">${escapeHtml(item.caption)}</div>
+        </div>
+      `).join("");
+      updateElementHTML(els.monitorLibrarySummary, summaryHtml);
+
+      const coverageHtml = coverage.length
+        ? coverage.map(item => {
+            const active = item.target === payload?.target?.name ? " active" : "";
+            const registeredSoftwares = (item.registered_softwares || []).join(", ") || "none";
+            const missingSoftwares = (item.missing_softwares || []).join(", ") || "none";
+            return `
+              <div class="target-card${active}" style="cursor:default">
+                <div class="target-name">${escapeHtml(item.target)}</div>
+                <div class="target-meta">${escapeHtml(String(item.scheduler || "-").toUpperCase())} • ${escapeHtml(`${item.registered_count} schemas / ${item.missing_count} gaps`)}</div>
+                <div class="target-meta" style="margin-top: 8px;">Registered: ${escapeHtml(registeredSoftwares)}</div>
+                <div class="target-meta">Gaps: ${escapeHtml(missingSoftwares)}</div>
+              </div>
+            `;
+          }).join("")
+        : `<div class="muted">No monitor schema coverage data yet.</div>`;
+      updateElementHTML(els.monitorCoverageGrid, coverageHtml);
+
+      const catalogHtml = registered.length
+        ? registered.map(item => {
+            const active = item.kind === (selected?.kind || "") ? " active" : "";
+            const keyMetricLabels = (item.key_metrics || []).map(metric => metric.label).join(", ") || "none";
+            const artifactLabels = (item.artifacts || []).map(artifact => artifact.label).join(", ") || "none";
+            return `
+              <button class="target-card${active}" onclick="selectMonitorLibrarySchema('${escapeHtml(item.kind)}')">
+                <div class="target-name">${escapeHtml(item.title || item.kind)}</div>
+                <div class="target-meta">${escapeHtml(String(item.software || "-").toUpperCase())} • ${escapeHtml(item.task_family || "-")}</div>
+                <div class="target-meta" style="margin-top: 8px;">Progress: ${escapeHtml(item.progress_kind || "-")} • Curves: ${item.supports_live_curves ? "yes" : "no"} • Steps: ${item.supports_step_metrics ? "yes" : "no"}</div>
+                <div class="target-meta">Key metrics: ${escapeHtml(keyMetricLabels)}</div>
+                <div class="target-meta">Artifacts: ${escapeHtml(artifactLabels)}</div>
+              </button>
+            `;
+          }).join("")
+        : `<div class="muted">Current target has no registered monitor schemas yet.</div>`;
+      updateElementHTML(els.monitorCatalogGrid, catalogHtml);
+
+      const gapHtml = missing.length
+        ? missing.map(item => `
+          <div class="data-card">
+            <div class="data-label">Gap Candidate</div>
+            <div class="target-name" style="margin-top: 8px;">${escapeHtml(String(item.software || "-").toUpperCase())}</div>
+            <div class="data-caption" style="margin-top: 10px;">${escapeHtml(item.reason || "")}</div>
+            <div class="template-chip-row">
+              <span class="template-chip warn">todo schema</span>
+            </div>
+          </div>
+        `).join("")
+        : `<div class="muted">Current target has no obvious monitor schema gaps from its task profiles.</div>`;
+      updateElementHTML(els.monitorGapGrid, gapHtml);
+
+      if (!selected) {
+        updateElementHTML(
+          els.monitorLibraryPreviewMeta,
+          `<div>当前 target 暂无可预览的 monitor schema。可以先看左侧 Gap Candidates 决定下一步先补哪个 schema。</div>`,
+        );
+        updateElementText(els.monitorLibraryPreview, "No monitor schema preview available yet.");
+        return;
+      }
+
+      const metaBits = [
+        `Target: ${selected.target || payload?.target?.name || "-"}`,
+        `Software: ${String(selected.software || "-").toUpperCase()}`,
+        `Task family: ${selected.task_family || "-"}`,
+        `Progress: ${selected.progress_kind || "-"}${selected.progress_unit ? ` (${selected.progress_unit})` : ""}`,
+        `Live curves: ${selected.supports_live_curves ? "yes" : "no"}`,
+        `Step metrics: ${selected.supports_step_metrics ? "yes" : "no"}`,
+      ];
+      updateElementHTML(
+        els.monitorLibraryPreviewMeta,
+        metaBits.map(item => `<div>${escapeHtml(String(item))}</div>`).join(""),
+      );
+      const previewLines = [
+        selected.title || selected.kind,
+        `kind: ${selected.kind || "-"}`,
+        `software: ${selected.software || "-"}`,
+        `task_family: ${selected.task_family || "-"}`,
+        `progress_kind: ${selected.progress_kind || "-"}`,
+        "",
+        "key_metrics:",
+      ];
+      if ((selected.key_metrics || []).length) {
+        selected.key_metrics.forEach(item => {
+          previewLines.push(`- ${item.label || item.key}${item.unit ? ` (${item.unit})` : ""}`);
+        });
+      } else {
+        previewLines.push("- none");
+      }
+      previewLines.push("");
+      previewLines.push("artifacts:");
+      if ((selected.artifacts || []).length) {
+        selected.artifacts.forEach(item => {
+          const flags = [item.optional ? "optional" : "required", item.previewable ? "previewable" : null].filter(Boolean).join(", ");
+          previewLines.push(`- ${item.label || item.kind}${flags ? ` [${flags}]` : ""}`);
+        });
+      } else {
+        previewLines.push("- none");
+      }
+      updateElementText(els.monitorLibraryPreview, previewLines.join("\\n"));
     }
 
     function renderTemplateLibraryModule(payload) {
@@ -2328,6 +2514,18 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function renderMonitorMetricItem(metric) {
+      const label = metric?.label || metric?.key || "Metric";
+      const unit = metric?.unit ? ` ${metric.unit}` : "";
+      return renderRunKeyItem(label, `${metric?.value || "-"}${unit}`);
+    }
+
+    function renderMonitorArtifactItem(artifact) {
+      const status = artifact?.ready ? "Ready" : (artifact?.optional ? "Optional" : "Waiting");
+      const path = artifact?.path ? `\n${artifact.path}` : "";
+      return renderRunKeyItem(artifact?.label || artifact?.kind || "Artifact", `${status}${path}`);
+    }
+
     function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false) {
       const open = isRunDetailSectionOpen(sectionId, defaultOpen);
       return `
@@ -2362,6 +2560,10 @@ DASHBOARD_HTML = """<!doctype html>
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
       const reasons = Array.isArray(live.reasons) ? live.reasons : [];
+      const structuredMetrics = Array.isArray(live.key_metrics) ? live.key_metrics : [];
+      const artifacts = Array.isArray(live.artifacts) ? live.artifacts : [];
+      const supportsLiveCurves = Boolean(live.supports_live_curves);
+      const supportsStepMetrics = Boolean(live.supports_step_metrics);
       const bannerStyle = decisionBannerStyle(live.health_state);
       const recommendationText = hasLive ? recommendationLabel(live.recommendation) : "暂无实时监测数据";
       const healthText = hasLive
@@ -2370,22 +2572,29 @@ DASHBOARD_HTML = """<!doctype html>
       const reasonsHtml = reasons.length
         ? `<div class="run-reason-list">${reasons.map(item => `<div class="run-reason-item">${escapeHtml(String(item))}</div>`).join("")}</div>`
         : "<div class='muted'>No structured reasons yet.</div>";
+      const progressKind = live.progress_kind || ((live.current_step || live.target_steps) ? "steps" : "none");
+      const progressLabel = live.progress_label || "Progress";
+      const progressUnit = live.progress_unit || (progressKind === "steps" ? "step" : "");
+      const progressCurrent = live.progress_current ?? live.current_step ?? null;
+      const progressTotal = live.progress_total ?? live.target_steps ?? null;
       const progressPercent = Number(live.progress_percent || 0);
       const stepFraction = progressPercent / 100;
-      const stepPrimary = `${live.current_step || "-"} / ${live.target_steps || "-"} steps`;
-      const stepSecondary = live.timestep_fs
+      const progressPrimary = progressKind === "none"
+        ? "No structured progress"
+        : `${progressCurrent ?? "-"} / ${progressTotal ?? "-"}${progressUnit ? ` ${progressUnit}${Number(progressTotal) === 1 ? "" : "s"}` : ""}`;
+      const progressSecondary = progressKind === "steps" && live.timestep_fs
         ? `${formatSimulationTimeFs(live.simulated_time_current_fs)} / ${formatSimulationTimeFs(live.simulated_time_target_fs)}`
-        : `${formatNumeric(live.progress_percent, 1)}%`;
+        : (Number.isFinite(progressPercent) && progressPercent > 0 ? `${formatNumeric(progressPercent, 1)}%` : (live.phase_label || "Waiting for progress signal"));
       const runtimeTotal = Number(live.estimated_total_runtime_seconds || 0);
       const runtimeRemaining = Number(live.estimated_remaining_seconds || 0);
       const runtimeElapsed = runtimeTotal > 0 ? Math.max(runtimeTotal - runtimeRemaining, 0) : null;
       const runtimeFraction = runtimeTotal > 0 ? runtimeElapsed / runtimeTotal : 0;
       const runtimePrimary = runtimeTotal > 0
         ? `${formatSeconds(runtimeElapsed)} / ${formatSeconds(runtimeTotal)}`
-        : "-";
+        : (live.phase_label || shownStatus);
       const runtimeSecondary = runtimeTotal > 0
         ? `ETA ${formatSeconds(live.estimated_remaining_seconds)}`
-        : "ETA -";
+        : `${live.monitor_title || "Structured monitor"} · ${live.task_family || "generic"}`;
       const projectName = run.project_name || run.task_group_label || run.job_name || run.run_id;
       const headerTitle = run.job_name || run.run_id;
       const jobLabel = run.job_id || "-";
@@ -2394,6 +2603,9 @@ DASHBOARD_HTML = """<!doctype html>
       const createdAt = formatTimestamp(run.created_at);
       const approvalLabel = pending ? `Pending ${pending.action}` : "None pending";
       const importedLabel = run.is_imported ? "yes" : "no";
+      const artifactSummary = artifacts.length
+        ? `${artifacts.filter(item => item.ready).length} / ${artifacts.filter(item => !item.optional).length || artifacts.length} ready`
+        : "No structured artifacts";
       const mobileBackButton = state.mobileMode
         ? `<button class="button small" type="button" data-run-detail-action="back-to-list">Back to List</button>`
         : "";
@@ -2408,18 +2620,18 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">Step Progress</div>
-            <div class="run-summary-value">${escapeHtml(stepPrimary)}</div>
-            <div class="run-summary-meta">${escapeHtml(stepSecondary)}</div>
-            ${renderProgressBar("Step Progress", stepFraction, stepPrimary, `${formatNumeric(progressPercent, 1)}%`, "#0f766e")}
+            <div class="run-summary-kicker">${escapeHtml(progressLabel)}</div>
+            <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
+            <div class="run-summary-meta">${escapeHtml(progressSecondary)}</div>
+            ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "#0f766e")}
           </div>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">Runtime / ETA</div>
+            <div class="run-summary-kicker">${runtimeTotal > 0 ? "Runtime / ETA" : "Current Phase"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
-            ${renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a")}
+            ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a") : ""}
           </div>
         `,
         `
@@ -2428,6 +2640,7 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="run-summary-value">${escapeHtml(jobLabel)}</div>
             <div class="run-summary-meta">${escapeHtml(`Queue / PPN ${queueLabel}`)}</div>
             <div class="run-summary-meta">${escapeHtml(`Updated ${updatedAt}`)}</div>
+            <div class="run-summary-meta">${escapeHtml(artifactSummary)}</div>
           </div>
         `,
       ].join("");
@@ -2435,6 +2648,8 @@ DASHBOARD_HTML = """<!doctype html>
       const metadataContent = `
         <div class="run-key-grid">
           ${renderRunKeyItem("Run ID", run.run_id || "-")}
+          ${renderRunKeyItem("Monitor", live.monitor_title || "-")}
+          ${renderRunKeyItem("Task Family", live.task_family || "-")}
           ${renderRunKeyItem("Project Source", run.project_source || run.task_group_source || "-")}
           ${renderRunKeyItem("Imported", importedLabel)}
           ${renderRunKeyItem("Approvals", approvalLabel)}
@@ -2447,10 +2662,16 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
       `;
 
+      const metricsHtml = structuredMetrics.length
+        ? `<div class="run-key-grid">${structuredMetrics.map(renderMonitorMetricItem).join("")}</div>`
+        : "";
       const liveSignalsContent = hasLive ? `
+        ${metricsHtml}
         ${reasonsHtml}
         <div class="run-key-grid">
           ${renderRunKeyItem("Health", healthText)}
+          ${renderRunKeyItem("Phase", live.phase_label || live.phase || "-")}
+          ${renderRunKeyItem("Run Type", String(live.run_type || "-"))}
           ${renderRunKeyItem("Ensemble", String(live.ensemble || "-").toUpperCase())}
           ${renderRunKeyItem("Last Step Time", formatSeconds(live.last_step_duration_seconds))}
           ${renderRunKeyItem("Average Step Time", formatSeconds(live.average_step_duration_seconds))}
@@ -2464,6 +2685,9 @@ DASHBOARD_HTML = """<!doctype html>
           ${renderRunKeyItem("Progress Source", String(live.progress_source || "-"))}
         </div>
       ` : `<div class="muted">暂无实时监测数据。当前 run 还没有结构化 progress / health 信号。</div>`;
+      const artifactsHtml = artifacts.length
+        ? `<div class="run-key-grid">${artifacts.map(renderMonitorArtifactItem).join("")}</div>`
+        : `<div class="muted">No structured artifacts are registered for this monitor schema.</div>`;
 
       const stepRows = stepMetrics.map(item => `
         <tr>
@@ -2490,6 +2714,13 @@ DASHBOARD_HTML = """<!doctype html>
           </table>
         </div>
       ` : `<div class="muted">No ionic steps recorded yet.</div>`;
+      const artifactSection = renderRunDetailSection("artifacts", "Artifacts", "Expected outputs registered by the active monitor schema.", artifactsHtml);
+      const liveCurvesSection = supportsLiveCurves
+        ? renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`)
+        : "";
+      const recentStepsSection = supportsStepMetrics
+        ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable)
+        : "";
       const html = `
         <div class="run-detail-header">
           <div class="run-detail-title">
@@ -2498,6 +2729,7 @@ DASHBOARD_HTML = """<!doctype html>
             <h3>${escapeHtml(headerTitle)}</h3>
             <div class="run-detail-meta-line">${escapeHtml(projectName)}</div>
             <div class="run-detail-meta-line">${escapeHtml(`${String(run.software || "-").toUpperCase()} · ${run.target || "-"}`)}</div>
+            <div class="run-detail-meta-line">${escapeHtml(live.monitor_title || "Structured monitor")}</div>
           </div>
           <div class="run-detail-action-group">
             <span class="status-pill ${statusPillClass(run.status)}">${escapeHtml(shownStatus)}</span>
@@ -2507,8 +2739,9 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="run-summary-grid">${summaryCards}</div>
         ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent)}
         ${renderRunDetailSection("live-signals", "Live Signals", hasLive ? "Reasons, diagnostics, and detailed monitoring signals." : "No structured live signals yet.", liveSignalsContent)}
-        ${renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`)}
-        ${renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable)}
+        ${artifactSection}
+        ${liveCurvesSection}
+        ${recentStepsSection}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -2992,6 +3225,11 @@ DASHBOARD_HTML = """<!doctype html>
       if (state.mobileMode) setMobileRunView("detail");
       renderRunsPanel();
       loadRunDetail(runId);
+    };
+
+    window.selectMonitorLibrarySchema = (kind) => {
+      state.selectedMonitorSchema = kind;
+      if (state.currentPayload) renderMonitorLibraryModule(state.currentPayload);
     };
 
     window.selectTemplateLibraryTemplate = (software) => {

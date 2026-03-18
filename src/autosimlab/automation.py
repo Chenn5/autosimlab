@@ -20,6 +20,7 @@ from .job_templates import (
     template_defaults,
     validate_generated_inputs,
 )
+from .monitoring import MONITOR_SCHEMA_VERSION, detect_cp2k_monitor_context, monitor_schema
 from .models import SubmissionResult
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler
@@ -748,8 +749,8 @@ class CP2KWorkflowAdapter:
         copied_input = selected_input.replace("\\", "/")
         validate_generated_inputs(spec.target, software=self.name, local_dir=inputs_dir, input_file=copied_input)
         input_text = (inputs_dir / copied_input).read_text(encoding="utf-8", errors="replace")
-        aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
-        monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
+        monitor_context = detect_cp2k_monitor_context(input_text)
+        monitor_profile = "cp2k_aimd_default" if monitor_context["monitor_kind"] == "cp2k_aimd" else None
         input_source = _normalize_source_label(spec.input_source or str(input_dir)) or str(input_dir)
         project = _resolve_project_identity(
             repo,
@@ -795,18 +796,22 @@ class CP2KWorkflowAdapter:
             manifest=manifest,
             live_monitor=_initial_live_monitor(
                 scheduler_state="not_submitted",
-                is_aimd=aimd_metadata["is_aimd"],
-                target_steps=aimd_metadata["target_steps"],
+                is_aimd=monitor_context["is_aimd"],
+                target_steps=monitor_context["target_steps"],
                 health_state="queued",
                 health_message="Waiting for submission approval.",
                 monitor_profile=monitor_profile,
-                ensemble=str(aimd_metadata.get("ensemble") or "unknown"),
-                temperature_target_k=_safe_float(aimd_metadata.get("temperature_target_k")),
-                timestep_fs=_safe_float(aimd_metadata.get("timestep_fs")),
+                ensemble=str(monitor_context.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+                timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+                monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
+                task_family=str(monitor_context.get("task_family") or "generic"),
+                run_type=str(monitor_context.get("run_type") or ""),
             ),
             created_at=created_at,
             updated_at=created_at,
         )
+        run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         repo.insert_run(run)
         repo.add_event(
             run.run_id,
@@ -889,8 +894,8 @@ class CP2KWorkflowAdapter:
             spec.walltime or parsed_submit.get("walltime") or recommended_walltime,
         )
         input_text = (inputs_dir / imported_input).read_text(encoding="utf-8", errors="replace")
-        aimd_metadata = _parse_cp2k_aimd_metadata(input_text)
-        monitor_profile = "cp2k_aimd_default" if aimd_metadata["is_aimd"] else None
+        monitor_context = detect_cp2k_monitor_context(input_text)
+        monitor_profile = "cp2k_aimd_default" if monitor_context["monitor_kind"] == "cp2k_aimd" else None
         input_source = _normalize_source_label(spec.input_source or f"remote:{spec.remote_dir}") or f"remote:{spec.remote_dir}"
         project = _resolve_project_identity(
             repo,
@@ -941,18 +946,22 @@ class CP2KWorkflowAdapter:
             manifest=manifest,
             live_monitor=_initial_live_monitor(
                 scheduler_state="queued",
-                is_aimd=aimd_metadata["is_aimd"],
-                target_steps=aimd_metadata["target_steps"],
+                is_aimd=monitor_context["is_aimd"],
+                target_steps=monitor_context["target_steps"],
                 health_state="queued",
                 health_message="Imported remote run; waiting for scheduler refresh.",
                 monitor_profile=monitor_profile,
-                ensemble=str(aimd_metadata.get("ensemble") or "unknown"),
-                temperature_target_k=_safe_float(aimd_metadata.get("temperature_target_k")),
-                timestep_fs=_safe_float(aimd_metadata.get("timestep_fs")),
+                ensemble=str(monitor_context.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+                timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+                monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
+                task_family=str(monitor_context.get("task_family") or "generic"),
+                run_type=str(monitor_context.get("run_type") or ""),
             ),
             created_at=created_at,
             updated_at=created_at,
         )
+        run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         repo.insert_run(run)
         repo.add_event(
             run.run_id,
@@ -973,21 +982,25 @@ class CP2KWorkflowAdapter:
         if run.input_file:
             input_path = Path(run.inputs_dir) / run.input_file
             if input_path.exists():
-                metadata = _parse_cp2k_aimd_metadata(input_path.read_text(encoding="utf-8", errors="replace"))
-                if metadata["is_aimd"]:
+                monitor_context = detect_cp2k_monitor_context(input_path.read_text(encoding="utf-8", errors="replace"))
+                live["monitor_kind"] = str(monitor_context.get("monitor_kind") or live.get("monitor_kind") or "generic")
+                live["task_family"] = str(monitor_context.get("task_family") or live.get("task_family") or "generic")
+                if monitor_context.get("run_type"):
+                    live["run_type"] = str(monitor_context["run_type"])
+                if monitor_context["is_aimd"]:
                     live["is_aimd"] = True
                     live["monitor_profile"] = "cp2k_aimd_default"
-                    if live.get("target_steps") is None and metadata.get("target_steps") is not None:
-                        live["target_steps"] = metadata["target_steps"]
-                    if metadata.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
-                        live["temperature_target_k"] = metadata["temperature_target_k"]
-                    if metadata.get("timestep_fs") is not None and live.get("timestep_fs") is None:
-                        live["timestep_fs"] = metadata["timestep_fs"]
-                    if metadata.get("ensemble") and metadata["ensemble"] != "unknown":
-                        live["ensemble"] = metadata["ensemble"]
+                    if live.get("target_steps") is None and monitor_context.get("target_steps") is not None:
+                        live["target_steps"] = monitor_context["target_steps"]
+                    if monitor_context.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
+                        live["temperature_target_k"] = monitor_context["temperature_target_k"]
+                    if monitor_context.get("timestep_fs") is not None and live.get("timestep_fs") is None:
+                        live["timestep_fs"] = monitor_context["timestep_fs"]
+                    if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
+                        live["ensemble"] = monitor_context["ensemble"]
         if not live.get("is_aimd"):
             live["health_message"] = "No live progress yet."
-            run.live_monitor = live
+            run.live_monitor = _refresh_monitor_contract(run, live)
             run.updated_at = _utcnow()
             repo.update_run(run)
             return run
@@ -1116,24 +1129,24 @@ class CP2KWorkflowAdapter:
         live["energy_current_au"] = decision["energy_current_au"]
         live["total_energy_drift_recent"] = decision["total_energy_drift_recent"]
         live["scf_warning_count_recent"] = decision["scf_warning_count_recent"]
-        run.live_monitor = live
+        run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = now
         repo.update_run(run)
-        if live["health_state"] in {"warning", "stalled", "failed"} and (
-            live["health_state"] != previous_health
-            or live["health_message"] != previous_message
-            or str(live.get("recommendation") or "") != previous_recommendation
-            or list(live.get("reasons") or []) != previous_reasons
+        if run.live_monitor["health_state"] in {"warning", "stalled", "failed"} and (
+            run.live_monitor["health_state"] != previous_health
+            or run.live_monitor["health_message"] != previous_message
+            or str(run.live_monitor.get("recommendation") or "") != previous_recommendation
+            or list(run.live_monitor.get("reasons") or []) != previous_reasons
         ):
             repo.add_event(
                 run.run_id,
                 event_type="run.monitor_warning",
                 status=run.status,
-                message=live["health_message"],
+                message=run.live_monitor["health_message"],
                 payload={
-                    "health_state": live["health_state"],
-                    "recommendation": live.get("recommendation"),
-                    "reasons": live.get("reasons") or [],
+                    "health_state": run.live_monitor["health_state"],
+                    "recommendation": run.live_monitor.get("recommendation"),
+                    "reasons": run.live_monitor.get("reasons") or [],
                 },
             )
         elif step_advanced:
@@ -1162,24 +1175,24 @@ class CP2KWorkflowAdapter:
         live["health_message"] = health_message
         live["recommendation"] = recommendation or ("inspect_or_stop" if health_state in {"warning", "stalled"} else "continue")
         live["reasons"] = reasons or [health_message]
-        run.live_monitor = live
+        run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = _utcnow()
         repo.update_run(run)
         if (
-            health_state != previous_health
-            or health_message != previous_message
-            or str(live.get("recommendation") or "") != previous_recommendation
-            or list(live.get("reasons") or []) != previous_reasons
+            run.live_monitor["health_state"] != previous_health
+            or run.live_monitor["health_message"] != previous_message
+            or str(run.live_monitor.get("recommendation") or "") != previous_recommendation
+            or list(run.live_monitor.get("reasons") or []) != previous_reasons
         ):
             repo.add_event(
                 run.run_id,
                 event_type="run.monitor_warning",
                 status=run.status,
-                message=health_message,
+                message=run.live_monitor["health_message"],
                 payload={
-                    "health_state": health_state,
-                    "recommendation": live.get("recommendation"),
-                    "reasons": live.get("reasons") or [],
+                    "health_state": run.live_monitor["health_state"],
+                    "recommendation": run.live_monitor.get("recommendation"),
+                    "reasons": run.live_monitor.get("reasons") or [],
                 },
             )
         return run
@@ -1316,6 +1329,7 @@ class AutomationService:
 
     def get_run_detail(self, run_id: str) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
+        run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         live_curves = _load_cached_live_curves(run)
         if live_curves is None:
             live_curves = _load_cp2k_live_curves(run)
@@ -1362,7 +1376,7 @@ class AutomationService:
         live["health_message"] = "Run was cancelled."
         live["recommendation"] = None
         live["reasons"] = []
-        run.live_monitor = live
+        run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = _utcnow()
         self.repo.update_run(run)
         self.repo.add_event(
@@ -1409,6 +1423,7 @@ class AutomationService:
             self.repo.create_approval_request(run_id, action="retry", note=note or "Retry requested.")
         run.status = "awaiting_retry_approval"
         run.updated_at = _utcnow()
+        run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         self.repo.update_run(run)
         self.repo.add_event(
             run_id,
@@ -1426,6 +1441,7 @@ class AutomationService:
         workflow = self._workflow_for(run.software)
         run.status = "submitting"
         run.updated_at = _utcnow()
+        run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         self.repo.update_run(run)
         self.repo.add_event(
             run_id,
@@ -1512,9 +1528,10 @@ class AutomationService:
                 live["recommendation"] = "stop_and_debug" if status.state == "failed" else "inspect_or_stop"
                 live["reasons"] = [run.last_error]
                 live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
-            run.live_monitor = live
             if next_status != run.status:
                 run.status = next_status
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            if next_status != previous_status:
                 run.updated_at = _utcnow()
                 self.repo.update_run(run)
                 self.repo.add_event(
@@ -1551,7 +1568,7 @@ class AutomationService:
                 live["recommendation"] = "inspect_or_stop"
                 live["reasons"] = [f"Live monitor failed: {exc}"]
                 live["health_message"] = _derive_health_message(live["recommendation"], live["reasons"])
-                run.live_monitor = live
+                run.live_monitor = _refresh_monitor_contract(run, live)
                 run.updated_at = _utcnow()
                 self.repo.update_run(run)
                 if (
@@ -1622,7 +1639,7 @@ class AutomationService:
         live["health_message"] = "Job is queued in the scheduler."
         live["recommendation"] = None
         live["reasons"] = []
-        run.live_monitor = live
+        run.live_monitor = _refresh_monitor_contract(run, live)
         self.repo.update_run(run)
         return run
 
@@ -2124,14 +2141,28 @@ def _initial_live_monitor(
     ensemble: str = "unknown",
     temperature_target_k: float | None = None,
     timestep_fs: float | None = None,
+    monitor_kind: str = "generic",
+    task_family: str = "generic",
+    run_type: str = "",
 ) -> dict[str, Any]:
     return {
+        "monitor_schema_version": MONITOR_SCHEMA_VERSION,
+        "monitor_kind": monitor_kind,
+        "task_family": task_family,
+        "monitor_title": monitor_schema(monitor_kind).title,
         "scheduler_state": scheduler_state,
         "health_state": health_state,
         "health_message": health_message,
         "recommendation": None,
         "reasons": [],
+        "phase": None,
+        "phase_label": None,
         "progress_source": None,
+        "progress_kind": "none",
+        "progress_label": monitor_schema(monitor_kind).progress_label,
+        "progress_current": None,
+        "progress_total": target_steps,
+        "progress_unit": monitor_schema(monitor_kind).progress_unit,
         "target_steps": target_steps,
         "current_step": None,
         "progress_percent": 0.0 if target_steps else None,
@@ -2157,7 +2188,13 @@ def _initial_live_monitor(
         "total_energy_drift_recent": None,
         "scf_warning_count_recent": 0,
         "monitor_profile": monitor_profile,
+        "run_type": run_type,
         "remote_files": {},
+        "key_metrics": [],
+        "artifacts": [],
+        "task_signals": {},
+        "supports_live_curves": monitor_schema(monitor_kind).supports_live_curves,
+        "supports_step_metrics": monitor_schema(monitor_kind).supports_step_metrics,
     }
 
 
@@ -2173,109 +2210,332 @@ def _normalize_live_monitor(payload: dict[str, Any] | None) -> dict[str, Any]:
         base[key] = value
     if not isinstance(base.get("reasons"), list):
         base["reasons"] = []
+    if not isinstance(base.get("key_metrics"), list):
+        base["key_metrics"] = []
+    if not isinstance(base.get("artifacts"), list):
+        base["artifacts"] = []
+    if not isinstance(base.get("task_signals"), dict):
+        base["task_signals"] = {}
     return base
 
 
 def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
-    target_steps: int | None = None
-    temperature_target_k: float | None = None
-    timestep_fs: float | None = None
-    explicit_ensemble: str | None = None
-    thermostat_hint = False
-    barostat_hint = False
-    section_stack: list[str] = []
-    is_aimd = False
-    for raw_line in text.splitlines():
-        line = re.split(r"[!#]", raw_line, 1)[0].strip()
-        if not line:
-            continue
-        upper = line.upper()
-        if upper.startswith("&END"):
-            parts = upper.split()
-            end_section = parts[1] if len(parts) > 1 else ""
-            if section_stack:
-                if end_section and end_section in section_stack:
-                    while section_stack:
-                        item = section_stack.pop()
-                        if item == end_section:
-                            break
-                else:
-                    section_stack.pop()
-            continue
-        if upper.startswith("&"):
-            section = upper[1:].split()[0]
-            section_stack.append(section)
-            if section == "MD" and "MOTION" in section_stack:
-                is_aimd = True
-            if "MD" in section_stack:
-                if section in {"THERMOSTAT", "TEMP_CONTROL"}:
-                    thermostat_hint = True
-                if section in {"BAROSTAT", "BAROSTAT_THERMOSTAT", "FLEXIBLE_CELL", "CELL", "CELL_REF"}:
-                    barostat_hint = True
-            continue
-        in_md = "MOTION" in section_stack and "MD" in section_stack
-        if not in_md:
-            continue
-        is_aimd = True
-        if upper.startswith("STEPS"):
-            match = re.search(r"\bSTEPS\s+([+-]?\d+)", upper)
-            if match:
-                target_steps = int(match.group(1))
-            continue
-        if upper.startswith("TEMPERATURE"):
-            match = re.search(r"\bTEMPERATURE\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
-            if match:
-                temperature_target_k = _safe_float(match.group(1).replace("D", "E"))
-            continue
-        if upper.startswith("TIMESTEP"):
-            timestep_fs = _parse_cp2k_timestep_fs(upper)
-            continue
-        if upper.startswith("ENSEMBLE"):
-            explicit_ensemble = upper.split(None, 1)[1] if " " in upper else ""
-        if "THERMOSTAT" in upper or upper.startswith("TEMP_CONTROL"):
-            thermostat_hint = True
-        if upper.startswith("PRESSURE") or "BAROSTAT" in upper or "FLEXIBLE_CELL" in upper:
-            barostat_hint = True
-
-    ensemble = "unknown"
-    explicit = explicit_ensemble or ""
-    if is_aimd:
-        if "NPT" in explicit or barostat_hint:
-            ensemble = "npt"
-        elif "NVT" in explicit or thermostat_hint:
-            ensemble = "nvt"
-        elif "NVE" in explicit or explicit == "" or not thermostat_hint:
-            ensemble = "nve"
-
+    context = detect_cp2k_monitor_context(text)
     return {
-        "is_aimd": is_aimd or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)),
-        "target_steps": target_steps,
-        "temperature_target_k": temperature_target_k,
-        "timestep_fs": timestep_fs,
-        "ensemble": ensemble,
+        "is_aimd": bool(context.get("is_aimd")),
+        "target_steps": context.get("target_steps"),
+        "temperature_target_k": context.get("temperature_target_k"),
+        "timestep_fs": context.get("timestep_fs"),
+        "ensemble": context.get("ensemble"),
     }
 
 
-def _parse_cp2k_timestep_fs(line: str) -> float | None:
-    match = re.search(r"\bTIMESTEP(?:\s+\[([A-Z]+)\])?\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", line)
-    if not match:
-        return None
-    unit = (match.group(1) or "FS").strip().upper()
-    value = _safe_float(match.group(2).replace("D", "E"))
-    if value is None:
-        return None
-    factors = {
-        "FS": 1.0,
-        "FEMTOSECONDS": 1.0,
-        "PS": 1000.0,
-        "PICOSECONDS": 1000.0,
-        "AS": 0.001,
-        "ATTOSECONDS": 0.001,
+def _refresh_monitor_contract(run: RunRecord, payload: dict[str, Any] | None) -> dict[str, Any]:
+    live = _normalize_live_monitor(payload)
+    schema = monitor_schema(live.get("monitor_kind"))
+    live["monitor_schema_version"] = MONITOR_SCHEMA_VERSION
+    live["monitor_kind"] = schema.kind
+    live["task_family"] = schema.task_family
+    live["monitor_title"] = schema.title
+    live["supports_live_curves"] = schema.supports_live_curves
+    live["supports_step_metrics"] = schema.supports_step_metrics
+    live["scheduler_state"] = str(live.get("scheduler_state") or run.status)
+    phase, phase_label = _monitor_phase_for_run(run, live, schema)
+    live["phase"] = phase
+    live["phase_label"] = phase_label
+    artifacts = _monitor_artifacts_for_run(run, live, schema)
+    progress = _monitor_progress_for_run(live, schema, artifacts)
+    live["progress_kind"] = progress["kind"]
+    live["progress_label"] = progress["label"]
+    live["progress_current"] = progress["current"]
+    live["progress_total"] = progress["total"]
+    live["progress_unit"] = progress["unit"]
+    live["progress_percent"] = progress["percent"]
+    live["artifacts"] = artifacts
+    live["key_metrics"] = _monitor_key_metrics_for_run(live, schema, artifacts)
+    live["task_signals"] = _monitor_task_signals(live, schema, artifacts)
+    return live
+
+
+def _monitor_phase_for_run(run: RunRecord, live: dict[str, Any], schema: Any) -> tuple[str, str]:
+    status = str(run.status or live.get("scheduler_state") or "").lower()
+    if status == "draft":
+        return "draft", "Draft"
+    if status in {"awaiting_submit_approval", "awaiting_retry_approval"}:
+        return "awaiting_approval", "Awaiting Approval"
+    if status == "submitting":
+        return "submitting", "Submitting"
+    if status == "queued":
+        return "queued", "Queued"
+    if status == "cancelled":
+        return "cancelled", "Cancelled"
+    if status == "completed":
+        return "completed", "Completed"
+    if status == "submit_failed":
+        return "failed", "Submit Failed"
+    if status == "stalled":
+        return "stalled", "Stalled"
+    if status == "running":
+        if schema.kind == "cp2k_aimd":
+            current_step = _safe_int(live.get("current_step"))
+            if current_step > 0:
+                return schema.running_phase, schema.running_phase_label
+            return "warmup", "Waiting for first ionic step"
+        return schema.running_phase, schema.running_phase_label
+    fallback = str(live.get("phase") or schema.running_phase or "running")
+    label = str(live.get("phase_label") or schema.running_phase_label or fallback.replace("_", " ").title())
+    return fallback, label
+
+
+def _monitor_progress_for_run(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
+    if schema.kind == "cp2k_aimd":
+        current = _safe_int(live.get("current_step"))
+        total = _safe_int(live.get("target_steps"))
+        return {
+            "kind": "steps",
+            "label": schema.progress_label,
+            "current": current if current > 0 else None,
+            "total": total if total > 0 else None,
+            "unit": schema.progress_unit,
+            "percent": _progress_percent(current, total),
+        }
+    if schema.kind == "cp2k_geometry_optimization":
+        current = _safe_int(live.get("opt_step") or live.get("current_step"))
+        total = _safe_int(live.get("target_optimization_steps") or live.get("target_steps"))
+        kind = "steps" if current > 0 or total > 0 else "none"
+        return {
+            "kind": kind,
+            "label": schema.progress_label,
+            "current": current if current > 0 else None,
+            "total": total if total > 0 else None,
+            "unit": schema.progress_unit,
+            "percent": _progress_percent(current, total) if kind != "none" else None,
+        }
+    if schema.kind == "cp2k_single_point":
+        current = _safe_int(live.get("scf_iteration"))
+        total = _safe_int(live.get("scf_iteration_limit"))
+        kind = "iterations" if current > 0 or total > 0 else "none"
+        return {
+            "kind": kind,
+            "label": schema.progress_label,
+            "current": current if current > 0 else None,
+            "total": total if total > 0 else None,
+            "unit": schema.progress_unit,
+            "percent": _progress_percent(current, total) if kind != "none" else None,
+        }
+    if schema.kind in {"cp2k_dos", "cp2k_band_structure"}:
+        ready_count, required_count = _artifact_ready_counts(artifacts)
+        return {
+            "kind": "artifacts" if required_count > 0 else "none",
+            "label": schema.progress_label,
+            "current": ready_count if required_count > 0 else None,
+            "total": required_count if required_count > 0 else None,
+            "unit": schema.progress_unit,
+            "percent": round((ready_count / required_count) * 100.0, 2) if required_count > 0 else None,
+        }
+    return {
+        "kind": "none",
+        "label": schema.progress_label,
+        "current": None,
+        "total": None,
+        "unit": schema.progress_unit,
+        "percent": None,
     }
-    factor = factors.get(unit)
-    if factor is None:
+
+
+def _monitor_artifacts_for_run(run: RunRecord, live: dict[str, Any], schema: Any) -> list[dict[str, Any]]:
+    remote_files = live.get("remote_files") if isinstance(live.get("remote_files"), dict) else {}
+    lookup = {
+        "main_output": _monitor_known_path(live.get("main_output_path"), remote_files, [r"\.out$"]),
+        "stdout": _monitor_known_path(live.get("stdout_path"), remote_files, [r"\.o\d+$", r"\.e\d+$"]),
+        "energy_summary": _monitor_known_path(live.get("energy_file_path"), remote_files, [r"\.ener$"]),
+        "restart": _monitor_known_path(live.get("restart_path"), remote_files, [r"\.restart$", r"\.wfn$"]),
+        "trajectory": _monitor_known_path(live.get("trajectory_path"), remote_files, [r"pos.*\.xyz$", r"\.xyz$"]),
+        "optimized_structure": _monitor_known_path(live.get("optimized_structure_path"), remote_files, [r"pos.*\.xyz$", r"opt.*\.xyz$"]),
+        "wavefunction": _monitor_known_path(live.get("wavefunction_path"), remote_files, [r"\.wfn$"]),
+        "dos_data": _monitor_known_path(live.get("dos_path"), remote_files, [r"dos", r"\.dos$"]),
+        "pdos_data": _monitor_known_path(live.get("pdos_path"), remote_files, [r"pdos"]),
+        "band_data": _monitor_known_path(live.get("band_path"), remote_files, [r"band"]),
+        "band_plot": _monitor_known_path(live.get("band_plot_path"), remote_files, [r"band.*\.(png|svg|pdf)$"]),
+    }
+    artifacts: list[dict[str, Any]] = []
+    for spec in schema.artifacts:
+        path = lookup.get(spec.kind)
+        artifacts.append(
+            {
+                "kind": spec.kind,
+                "label": spec.label,
+                "path": path,
+                "ready": bool(path),
+                "previewable": bool(spec.previewable and path),
+                "optional": bool(spec.optional),
+            }
+        )
+    return artifacts
+
+
+def _monitor_known_path(value: Any, remote_files: dict[str, Any], patterns: list[str]) -> str | None:
+    text = str(value or "").strip()
+    if text:
+        return text
+    for rel_name, item in remote_files.items():
+        lowered = str(rel_name).lower()
+        if any(re.search(pattern, lowered) for pattern in patterns):
+            remote_path = str((item or {}).get("remote_path") or "").strip()
+            return remote_path or rel_name
+    return None
+
+
+def _artifact_ready_counts(artifacts: list[dict[str, Any]]) -> tuple[int, int]:
+    required = [item for item in artifacts if not bool(item.get("optional"))]
+    return sum(1 for item in required if item.get("ready")), len(required)
+
+
+def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    metrics: list[dict[str, Any]] = []
+    ready_count, required_count = _artifact_ready_counts(artifacts)
+    run_type = str(live.get("run_type") or "").strip()
+    if run_type:
+        metrics.append(_metric_payload("run_type", "Run Type", run_type))
+    if schema.kind == "cp2k_aimd":
+        ensemble = str(live.get("ensemble") or "").strip().upper()
+        if ensemble and ensemble != "UNKNOWN":
+            metrics.append(_metric_payload("ensemble", "Ensemble", ensemble))
+        simulated = _format_simulated_time(live.get("simulated_time_current_fs"), live.get("simulated_time_target_fs"))
+        if simulated:
+            metrics.append(_metric_payload("simulated_time", "Simulated Time", simulated))
+        temp_text = _format_temperature_pair(live.get("temperature_current_k"), live.get("temperature_target_k"))
+        if temp_text:
+            metrics.append(_metric_payload("temperature", "Temperature", temp_text))
+        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        if energy_text:
+            metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+        core_hours = _format_float_text(live.get("estimated_core_hours"), digits=1)
+        if core_hours:
+            metrics.append(_metric_payload("estimated_core_hours", "Estimated Core Hours", core_hours))
+        scf_warns = _safe_int(live.get("scf_warning_count_recent"))
+        if scf_warns > 0:
+            metrics.append(_metric_payload("scf_warning_count_recent", "SCF Warnings", str(scf_warns), status="warn"))
+        return metrics
+    if schema.kind == "cp2k_geometry_optimization":
+        opt_step = _safe_int(live.get("opt_step") or live.get("current_step"))
+        if opt_step > 0:
+            metrics.append(_metric_payload("opt_step", "Optimization Step", str(opt_step)))
+        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        if energy_text:
+            metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+    if schema.kind == "cp2k_single_point":
+        scf_iter = _safe_int(live.get("scf_iteration"))
+        if scf_iter > 0:
+            metrics.append(_metric_payload("scf_iteration", "SCF Iteration", str(scf_iter)))
+        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        if energy_text:
+            metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
+    if schema.kind in {"cp2k_dos", "cp2k_band_structure"} and required_count > 0:
+        metrics.append(_metric_payload("artifact_readiness", "Artifacts Ready", f"{ready_count} / {required_count}"))
+    if schema.kind == "cp2k_dos":
+        fermi = _format_float_text(live.get("fermi_energy_ev"), digits=3)
+        if fermi:
+            metrics.append(_metric_payload("fermi_energy", "Fermi Energy", fermi, unit="eV"))
+    if schema.kind == "cp2k_band_structure":
+        gap = _format_float_text(live.get("band_gap_ev"), digits=3)
+        if gap:
+            metrics.append(_metric_payload("band_gap", "Band Gap", gap, unit="eV"))
+    updated = _format_timestamp_text(live.get("last_output_update_at"))
+    if updated:
+        metrics.append(_metric_payload("last_output_update_at", "Output Updated", updated))
+    scf_warns = _safe_int(live.get("scf_warning_count_recent"))
+    if scf_warns > 0 and schema.kind != "cp2k_aimd":
+        metrics.append(_metric_payload("scf_warning_count_recent", "SCF Warnings", str(scf_warns), status="warn"))
+    return metrics
+
+
+def _monitor_task_signals(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
+    signals = {
+        "monitor_kind": schema.kind,
+        "task_family": schema.task_family,
+        "phase": live.get("phase"),
+        "run_type": live.get("run_type"),
+        "monitor_profile": live.get("monitor_profile"),
+    }
+    if schema.kind == "cp2k_aimd":
+        signals.update(
+            {
+                "current_step": live.get("current_step"),
+                "target_steps": live.get("target_steps"),
+                "ensemble": live.get("ensemble"),
+                "temperature_target_k": live.get("temperature_target_k"),
+                "temperature_current_k": live.get("temperature_current_k"),
+                "energy_current_au": live.get("energy_current_au"),
+                "total_energy_drift_recent": live.get("total_energy_drift_recent"),
+                "scf_warning_count_recent": live.get("scf_warning_count_recent"),
+            }
+        )
+    ready_count, required_count = _artifact_ready_counts(artifacts)
+    if required_count > 0:
+        signals["artifact_ready_count"] = ready_count
+        signals["artifact_required_count"] = required_count
+    return {
+        key: value
+        for key, value in signals.items()
+        if value is not None and value != "" and value != []
+    }
+
+
+def _metric_payload(
+    key: str,
+    label: str,
+    value: str,
+    *,
+    unit: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"key": key, "label": label, "value": value}
+    if unit:
+        payload["unit"] = unit
+    if status:
+        payload["status"] = status
+    return payload
+
+
+def _format_float_text(value: Any, *, digits: int) -> str | None:
+    numeric = _safe_float(value)
+    if numeric is None:
         return None
-    return value * factor
+    return f"{numeric:.{digits}f}"
+
+
+def _format_simulated_time(current_fs: Any, target_fs: Any) -> str | None:
+    current_text = _format_fs_value(current_fs)
+    target_text = _format_fs_value(target_fs)
+    if not current_text and not target_text:
+        return None
+    return f"{current_text or '-'} / {target_text or '-'}"
+
+
+def _format_fs_value(value: Any) -> str | None:
+    numeric = _safe_float(value)
+    if numeric is None:
+        return None
+    if numeric >= 1000:
+        return f"{numeric / 1000.0:.2f} ps"
+    return f"{numeric:.1f} fs"
+
+
+def _format_temperature_pair(current_k: Any, target_k: Any) -> str | None:
+    current_text = _format_float_text(current_k, digits=1)
+    target_text = _format_float_text(target_k, digits=1)
+    if not current_text and not target_text:
+        return None
+    return f"{current_text or '-'} / {target_text or '-'}"
+
+
+def _format_timestamp_text(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    normalized = text.replace("T", " ").replace("Z", "")
+    return normalized[:19] or normalized
 
 
 def _default_cp2k_aimd_monitoring_rules() -> dict[str, Any]:

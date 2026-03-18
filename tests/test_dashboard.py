@@ -280,6 +280,9 @@ def test_dashboard_service_payload_contains_submission_context() -> None:
     assert payload["submission_context"]["fallback_when_full"]["queue"] == "cpu"
     assert payload["template_library"]["summary"]["hpc_targets"] == 1
     assert payload["template_library"]["current_target"]["missing_count"] == 2
+    assert payload["monitor_library"]["summary"]["registered_schemas"] >= 1
+    assert payload["monitor_library"]["current_target"]["missing_count"] == 1
+    assert any(item["kind"] == "cp2k_aimd" for item in payload["monitor_library"]["current_target"]["registered"])
     profiles = {item["name"]: item for item in payload["submission_context"]["task_profiles"]}
     assert profiles["cp2k"]["recommended_now"]["queue"] == "cpu"
     assert profiles["cp2k"]["recommended_ppn"] == 64
@@ -306,6 +309,9 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'data-mobile-run-view="list"' in html
     assert 'id="runListPane"' in html
     assert 'id="runDetailPane"' in html
+    assert 'id="monitorLibraryPanel"' in html
+    assert 'id="monitorCatalogGrid"' in html
+    assert 'id="monitorLibraryPreview"' in html
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html

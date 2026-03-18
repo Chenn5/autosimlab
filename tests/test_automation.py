@@ -12,6 +12,7 @@ if str(SRC) not in sys.path:
 
 from autosimlab import automation as automation_module
 from autosimlab.automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunRepository, RunSpec
+from autosimlab.monitoring import detect_cp2k_monitor_context
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
@@ -220,6 +221,84 @@ def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
     assert nve["ensemble"] == "nve"
     assert unknown["is_aimd"] is False
     assert unknown["ensemble"] == "unknown"
+
+
+def test_detect_cp2k_monitor_context_classifies_non_aimd_families() -> None:
+    geoopt = detect_cp2k_monitor_context(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  RUN_TYPE GEO_OPT",
+                "&END GLOBAL",
+            ]
+        )
+    )
+    single_point = detect_cp2k_monitor_context(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  RUN_TYPE ENERGY",
+                "&END GLOBAL",
+            ]
+        )
+    )
+    dos = detect_cp2k_monitor_context(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  RUN_TYPE ENERGY",
+                "&END GLOBAL",
+                "&PRINT",
+                "  &DOS",
+                "  &END DOS",
+                "&END PRINT",
+            ]
+        )
+    )
+    band = detect_cp2k_monitor_context(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  RUN_TYPE ENERGY",
+                "&END GLOBAL",
+                "&PRINT",
+                "  &BAND_STRUCTURE",
+                "  &END BAND_STRUCTURE",
+                "&END PRINT",
+            ]
+        )
+    )
+
+    assert geoopt["monitor_kind"] == "cp2k_geometry_optimization"
+    assert single_point["monitor_kind"] == "cp2k_single_point"
+    assert dos["monitor_kind"] == "cp2k_dos"
+    assert band["monitor_kind"] == "cp2k_band_structure"
+
+
+def test_create_run_populates_monitor_schema_contract_for_single_point(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = tmp_path / "cp2k-sp"
+    input_dir.mkdir()
+    (input_dir / "SiC.inp").write_text("&GLOBAL\n  RUN_TYPE ENERGY\n&END GLOBAL\n", encoding="utf-8")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+
+    assert run.live_monitor["monitor_kind"] == "cp2k_single_point"
+    assert run.live_monitor["task_family"] == "single_point"
+    assert run.live_monitor["phase"] == "awaiting_approval"
+    assert run.live_monitor["supports_live_curves"] is False
+    assert run.live_monitor["supports_step_metrics"] is False
+    assert any(item["kind"] == "main_output" for item in run.live_monitor["artifacts"])
+    assert any(item["label"] == "Run Type" for item in run.live_monitor["key_metrics"])
 
 
 def test_evaluate_cp2k_aimd_health_handles_fatal_and_no_output_grace() -> None:

@@ -542,12 +542,24 @@ def _print_run_detail(detail: dict[str, object]) -> None:
     live = detail.get("live_monitor") or {}
     if live:
         print("Live Monitor")
+        progress_current = live.get("progress_current")
+        progress_total = live.get("progress_total")
+        progress_current_text = "-" if progress_current in (None, "") else str(progress_current)
+        progress_total_text = "-" if progress_total in (None, "") else str(progress_total)
+        print(f"  monitor_kind: {live.get('monitor_kind') or '-'}")
+        print(f"  task_family: {live.get('task_family') or '-'}")
         print(f"  scheduler_state: {live.get('scheduler_state') or '-'}")
+        print(f"  phase: {live.get('phase_label') or live.get('phase') or '-'}")
         print(f"  health: {live.get('health_state') or '-'}")
         print(f"  health_message: {live.get('health_message') or '-'}")
+        print(f"  progress_kind: {live.get('progress_kind') or '-'}")
+        print(
+            f"  progress: {progress_current_text} / {progress_total_text} "
+            f"{live.get('progress_unit') or ''}".rstrip()
+        )
+        print(f"  progress_percent: {live.get('progress_percent') or '-'}")
         print(f"  ensemble: {live.get('ensemble') or '-'}")
         print(f"  current_step: {live.get('current_step') or '-'} / {live.get('target_steps') or '-'}")
-        print(f"  progress: {live.get('progress_percent') or '-'}")
         print(f"  last_step_time: {live.get('last_step_duration_seconds') or '-'}")
         print(f"  average_step_time: {live.get('average_step_duration_seconds') or '-'}")
         print(f"  last_progress_at: {live.get('last_progress_at') or '-'}")
@@ -556,6 +568,19 @@ def _print_run_detail(detail: dict[str, object]) -> None:
         print(f"  temperature_target_k: {live.get('temperature_target_k') or '-'}")
         print(f"  estimated_total_runtime_seconds: {live.get('estimated_total_runtime_seconds') or '-'}")
         print(f"  estimated_core_hours: {live.get('estimated_core_hours') or '-'}")
+        artifacts = live.get("artifacts") or []
+        if artifacts:
+            print("  artifacts:")
+            for item in artifacts:
+                status = "ready" if item.get("ready") else ("optional" if item.get("optional") else "waiting")
+                path = item.get("path") or "-"
+                print(f"    - {item.get('label') or item.get('kind')}: {status} ({path})")
+        key_metrics = live.get("key_metrics") or []
+        if key_metrics:
+            print("  key_metrics:")
+            for item in key_metrics:
+                suffix = f" {item.get('unit')}" if item.get("unit") else ""
+                print(f"    - {item.get('label') or item.get('key')}: {item.get('value') or '-'}{suffix}")
     print("Decision Summary")
     print(f"  recommendation: {live.get('recommendation') or '-'}")
     reasons = live.get("reasons") or []

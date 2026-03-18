@@ -68,11 +68,19 @@ class DummyAutomation:
             "approvals": [],
             "step_metrics": [{"step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
             "live_monitor": {
+                "monitor_kind": "cp2k_aimd",
+                "task_family": "aimd",
                 "scheduler_state": "running",
+                "phase": "sampling",
+                "phase_label": "Sampling trajectory",
                 "health_state": "warning",
                 "health_message": "inspect or stop · Temperature drift detected.",
                 "recommendation": "inspect_or_stop",
                 "reasons": ["Temperature drift detected."],
+                "progress_kind": "steps",
+                "progress_current": 3,
+                "progress_total": 10,
+                "progress_unit": "step",
                 "ensemble": "nvt",
                 "current_step": 3,
                 "target_steps": 10,
@@ -85,6 +93,8 @@ class DummyAutomation:
                 "temperature_target_k": 300.0,
                 "estimated_total_runtime_seconds": 550.0,
                 "estimated_core_hours": 9.8,
+                "artifacts": [{"kind": "main_output", "label": "Main Output", "ready": True, "path": "/remote/run-1/main.out"}],
+                "key_metrics": [{"key": "ensemble", "label": "Ensemble", "value": "NVT"}],
             },
         }
 
@@ -166,6 +176,8 @@ def test_main_run_show_prints_decision_summary(monkeypatch, capsys) -> None:
     assert main(["run", "show", "run-1"]) == 0
     captured = capsys.readouterr().out
     assert "Decision Summary" in captured
+    assert "monitor_kind: cp2k_aimd" in captured
+    assert "phase: Sampling trajectory" in captured
     assert "recommendation: inspect_or_stop" in captured
     assert "temperature_current_k: 355.0" in captured
     assert "Temperature drift detected." in captured
