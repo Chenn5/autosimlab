@@ -1,0 +1,120 @@
+&GLOBAL
+  PROJECT {{PROJECT}}
+  RUN_TYPE ENERGY_FORCE
+  PRINT_LEVEL MEDIUM
+  FLUSH_SHOULD_FLUSH {{FLUSH_SHOULD_FLUSH}}
+&END GLOBAL
+
+{{EXT_RESTART_BLOCK_OPTIONAL}}
+
+&FORCE_EVAL
+  METHOD Quickstep
+  STRESS_TENSOR ANALYTICAL
+
+  &DFT
+{{ BASIS_SET_FILE_LINES | indent(4, true) }}
+{{ POTENTIAL_FILE_LINES | indent(4, true) }}
+
+    ! ===== 必须人工确认 =====
+    CHARGE {{CHARGE}}
+    MULTIPLICITY {{MULTIPLICITY}}
+    UKS {{UKS}}
+    {{WFN_RESTART_LINE_OPTIONAL}}
+
+    &MGRID
+      NGRIDS 5
+      CUTOFF {{CUTOFF_RY}}
+      REL_CUTOFF {{REL_CUTOFF_RY}}
+    &END MGRID
+
+    &QS
+      METHOD GPW
+      EPS_DEFAULT {{EPS_DEFAULT}}
+      EXTRAPOLATION USE_GUESS
+    &END QS
+
+    &POISSON
+      PERIODIC XYZ
+      POISSON_SOLVER PERIODIC
+    &END POISSON
+
+    &SCF
+      SCF_GUESS {{SCF_GUESS}}
+      EPS_SCF {{EPS_SCF}}
+      MAX_SCF {{MAX_SCF}}
+      ADDED_MOS {{ADDED_MOS}}
+
+      &DIAGONALIZATION ON
+        ALGORITHM STANDARD
+      &END DIAGONALIZATION
+
+      &SMEAR ON
+        METHOD FERMI_DIRAC
+        ELECTRONIC_TEMPERATURE [K] {{ELEC_TEMP_K}}
+      &END SMEAR
+
+      &MIXING
+        METHOD BROYDEN_MIXING
+        ALPHA 0.20
+        BETA 1.50
+        NBROYDEN 8
+      &END MIXING
+
+      &OUTER_SCF
+        EPS_SCF {{OUTER_EPS_SCF}}
+        MAX_SCF {{OUTER_MAX_SCF}}
+      &END OUTER_SCF
+
+      &PRINT
+        &RESTART ON
+          FILENAME ={{PROJECT}}.wfn
+          BACKUP_COPIES 2
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+        &END RESTART
+
+        &RESTART_HISTORY ON
+          FILENAME {{PROJECT}}-wfn-history
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+        &END RESTART_HISTORY
+      &END PRINT
+    &END SCF
+
+    &KPOINTS
+      SCHEME MONKHORST-PACK {{KX}} {{KY}} {{KZ}}
+      SYMMETRY OFF
+      WAVEFUNCTIONS REAL
+      FULL_GRID .TRUE.
+      PARALLEL_GROUP_SIZE 0
+    &END KPOINTS
+
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+      {{VDW_BLOCK_OPTIONAL}}
+    &END XC
+  &END DFT
+
+  &PRINT
+    &FORCES ON
+      FILENAME ={{PROJECT}}-forces.dat
+      LOG_PRINT_KEY T
+      NDIGITS 10
+      ADD_LAST NUMERIC
+    &END FORCES
+  &END PRINT
+
+  &SUBSYS
+    &CELL
+      PERIODIC XYZ
+{{ CELL_BLOCK_FROM_CIF | indent(6, true) }}
+    &END CELL
+
+    &COORD
+{{ COORD_BLOCK_FROM_CIF | indent(6, true) }}
+    &END COORD
+
+{{ KIND_BLOCKS | indent(4, true) }}
+  &END SUBSYS
+&END FORCE_EVAL

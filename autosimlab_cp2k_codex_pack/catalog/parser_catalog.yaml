@@ -1,0 +1,203 @@
+schema_version: 1
+parsers:
+  file_exists:
+    kind: filesystem
+    description: 仅判断单个文件是否存在。
+    outputs:
+    - exists
+    - size_bytes
+    - mtime_epoch_s
+  file_glob_exists:
+    kind: filesystem
+    description: 判断 glob 模式至少匹配到一个文件，并返回匹配列表及最新文件时间。
+    outputs:
+    - matched_paths
+    - matched_count
+    - latest_mtime_epoch_s
+  file_freshness:
+    kind: filesystem
+    description: 基于文件 mtime 计算 age_s，用于活性/stall 判断。
+    outputs:
+    - exists
+    - age_s
+    - mtime_epoch_s
+    - size_bytes
+  cp2k_main_out:
+    kind: text_log
+    description: 解析 CP2K 主输出日志。
+    recommended_regex_hints:
+      success_markers:
+      - PROGRAM ENDED AT
+      fatal_markers:
+      - \bABORT\b
+      - SCF run NOT converged
+      - Cholesky.*failed
+      - \bNaN\b
+      - \bERROR\b
+      scf_converged_markers:
+      - SCF run converged
+      scf_failed_markers:
+      - SCF run NOT converged
+    outputs:
+    - success_found
+    - fatal_count
+    - fatal_messages
+    - last_scf_status
+    - near_max_scf_ratio
+    - geo_step_if_detectable
+    - cell_opt_step_if_detectable
+    - timing_summary_if_present
+    notes:
+    - 关键字和正则需用你们本地 CP2K 版本与编译选项的真实输出做一次校准。
+    - 只要接入器先用这些启发式跑通，就足以支撑 monitor v1。
+  cp2k_force_eval_forces_dat:
+    kind: text_table_or_block
+    description: 解析 FORCE_EVAL/PRINT/FORCES 生成的最终力文件。
+    outputs:
+    - atom_labels
+    - fx
+    - fy
+    - fz
+    - force_norm
+    - max_force
+    - rms_force
+    - mean_force
+  cp2k_xyz_forces:
+    kind: multiframe_xyz
+    description: 解析 MOTION/PRINT/FORCES 生成的多帧 XYZ 力文件。
+    outputs:
+    - step_count
+    - per_step_force_norms
+    - max_force_by_step
+    - rms_force_by_step
+    - latest_frame
+    notes:
+    - 每帧通常是 XYZ/XMOL 风格：atom_count + comment + 每个原子一行。
+    - 每帧的 comment 行建议原样保留到数据库，便于回溯步号。
+  extxyz_multiframe:
+    kind: multiframe_extxyz
+    description: 解析轨迹 EXTXYZ，多帧结构、晶胞与注释。
+    outputs:
+    - frame_count
+    - last_frame
+    - cell_by_frame
+    - comment_by_frame
+  cp2k_restart_text:
+    kind: text_restart
+    description: 仅做存在性、最近更新时间、可选的步号/时间戳抽取；不建议依赖完整语义解析。
+    outputs:
+    - exists
+    - age_s
+    - maybe_last_step
+    - size_bytes
+  cp2k_ener_table:
+    kind: whitespace_table
+    description: 解析 AIMD .ener 文件。
+    outputs:
+    - md_step
+    - time_fs
+    - temperature_K
+    - kinetic_energy
+    - potential_energy
+    - total_or_conserved_energy
+    - cpu_time_per_step
+    - rolling_stats
+    notes:
+    - 优先读取表头；若表头缺失，再按部署中验证过的默认列顺序回退。
+    - monitor 更依赖相对趋势而非单位绝对值。
+  cp2k_cell_table:
+    kind: text_table
+    description: 解析 CELL print 文件，抽取 a,b,c,alpha,beta,gamma,volume 或原始 cell matrix。
+    outputs:
+    - step
+    - a
+    - b
+    - c
+    - alpha
+    - beta
+    - gamma
+    - volume
+  cp2k_stress_table:
+    kind: text_table_or_block
+    description: 解析 STRESS print 文件，抽取应力张量或压力标量及其范数。
+    outputs:
+    - step
+    - stress_tensor
+    - stress_norm_or_pressure
+  cp2k_dos_text:
+    kind: text_spectrum
+    description: 解析 DOS 文件，输出能量网格与总 DOS。
+    outputs:
+    - energy
+    - dos
+    - fermi_if_present
+  cp2k_pdos_text:
+    kind: text_spectrum_multi
+    description: 解析 PDOS 文件；按 kind / l / m 或 spin 拆分。
+    outputs:
+    - series_label
+    - energy
+    - pdos
+    - fermi_if_present
+  cp2k_bandstructure_text:
+    kind: band_text
+    description: 解析带结构文件，抽取 kpath distance、band energies 与高对称点标签。
+    outputs:
+    - kpath_distance
+    - band_index
+    - energy
+    - labels
+    - fermi_if_present
+    notes:
+    - 不同 CP2K 版本的 .bs 细节可能略有差别；建议 parser 先按块读取，再做版本兼容。
+  cp2k_molden_vib:
+    kind: molden_text
+    description: 解析振动 Molden 文件，主要用于可视化和模式数检查。
+    outputs:
+    - mode_count
+    - coordinates
+    - mode_vectors_if_parsed
+  cp2k_cartesian_eigs:
+    kind: text_or_binary_like
+    description: 解析 Cartesian eigs 文件，抽取频率和本征矢。
+    outputs:
+    - mode_index
+    - frequency_cm-1
+    - eigenvector
+    notes:
+    - 优先实现频率列表提取；本征矢可在 v2 再补更强健的解析。
+  cp2k_main_out_status:
+    kind: text_log
+    description: cp2k_main_out 的监控别名；专供 monitoring.metrics 使用。
+    recommended_regex_hints:
+      success_markers:
+      - PROGRAM ENDED AT
+      fatal_markers:
+      - \bABORT\b
+      - SCF run NOT converged
+      - Cholesky.*failed
+      - \bNaN\b
+      - \bERROR\b
+      scf_converged_markers:
+      - SCF run converged
+      scf_failed_markers:
+      - SCF run NOT converged
+    outputs:
+    - success_found
+    - fatal_count
+    - fatal_messages
+    - last_scf_status
+    - near_max_scf_ratio
+    - geo_step_if_detectable
+    - cell_opt_step_if_detectable
+    - timing_summary_if_present
+    notes:
+    - 关键字和正则需用你们本地 CP2K 版本与编译选项的真实输出做一次校准。
+    - 只要接入器先用这些启发式跑通，就足以支撑 monitor v1。
+  file_group_exists:
+    kind: filesystem
+    description: 对 source_files 列表执行 all/any 存在性判断。
+    outputs:
+    - exists_all
+    - exists_any
+    - missing_files

@@ -1,0 +1,244 @@
+schema_version: 1
+task_id: cell_opt_crystal_kpoints
+display_name: 晶胞 + 原子联合优化（k 点）
+summary: 3D 周期晶体的 cell_opt，产出晶格常数、体积、应力和原子结构演化。
+template: templates/cell_opt_crystal_kpoints.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: false
+  metal_ok: false
+  charged_periodic_ok: false
+  default_spin_assumption: 中性、闭壳层或已确认自旋
+  not_suitable_for:
+  - 2D/slab/带真空层模型
+  - 分子/团簇
+  - 明显金属/半金属（应改 smearing 金属版）
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- ADDED_MOS
+- KX
+- KY
+- KZ
+- MAX_CELL_ITER
+- MAX_FORCE
+- RMS_FORCE
+- MAX_DR
+- RMS_DR
+- EXTERNAL_PRESSURE_BAR
+- PRESSURE_TOLERANCE_BAR
+- KEEP_ANGLES
+- KEEP_SYMMETRY
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+  - path: '{{PROJECT}}-cellopt.extxyz'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/TRAJECTORY
+    parser: extxyz_multiframe
+    purpose: 原子轨迹
+  - path: '{{PROJECT}}-forces.xyz'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/FORCES
+    parser: cp2k_xyz_forces
+    purpose: 每步力向量
+  - path: '{{PROJECT}}-cell.dat'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/CELL
+    parser: cp2k_cell_table
+    purpose: 晶胞参数与体积轨迹
+  - path: '{{PROJECT}}-stress.dat'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/STRESS
+    parser: cp2k_stress_table
+    purpose: 应力张量轨迹
+  - path: '{{PROJECT}}.restart'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/RESTART
+    parser: cp2k_restart_text
+    purpose: 精确续跑
+  - path: '{{PROJECT}}-restart-history*'
+    required: false
+    glob: true
+    produced_by: MOTION/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}-cell.dat'
+  - '{{PROJECT}}.restart'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: cellopt_step_progress
+    what: cell_opt 步数
+    source_files:
+    - '{{PROJECT}}-cell.dat'
+    parser: cp2k_cell_table
+    continue_if:
+      step_count_gte: 1
+    warn_if:
+      step_fraction_gt: 0.8
+  - id: force_convergence
+    what: 力收敛
+    source_files:
+    - '{{PROJECT}}-forces.xyz'
+    parser: cp2k_xyz_forces
+    continue_if:
+      max_force_ratio_to_target_lte: 5.0
+    warn_if:
+      max_force_ratio_to_target_gt: 5.0
+    stop_if:
+      step_fraction_gt: 0.95
+      max_force_ratio_to_target_gt: 2.0
+  - id: pressure_or_stress_stagnation
+    what: 应力/压力松弛是否停滞
+    source_files:
+    - '{{PROJECT}}-stress.dat'
+    parser: cp2k_stress_table
+    warn_if:
+      window_steps: 6
+      relative_improvement_lt: 0.05
+    stop_if:
+      window_steps: 10
+      relative_improvement_lt: 0.01
+    notes: 部署时可选择解析压力标量、应力张量范数或其目标残差。
+  - id: restart_freshness
+    what: restart 刷新
+    source_files:
+    - '{{PROJECT}}.restart'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 1800
+    warn_if:
+      age_gt_s: 1800
+  continue_decision:
+  - 力和应力至少有一者明显下降，且主输出持续刷新时继续。
+  cost_acceptability:
+    online_rules:
+    - 当 step_fraction > 0.8 且力、应力都几乎不再下降时，判为成本不划算。
+    - 若晶胞体积在长窗口内大幅振荡而不收敛，应停下检查初始相、压力设定和 smearing。
+restart:
+  resume_level: exact_resume
+  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；对 MD/NPT 将同时恢复坐标、速度、热浴/压浴等可重启状态。
+  primary_files:
+  - '{{PROJECT}}.restart'
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-restart-history*'
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: true
+    top_level_restart_file_name: '{{PROJECT}}.restart'
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+  notes:
+  - 优先恢复 {{PROJECT}}.restart；对于 BFGS 型 cell_opt，必要时也可额外接入优化器 Hessian restart，但本包默认先不强绑。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}-cell.dat'
+  - '{{PROJECT}}-stress.dat'
+  - '{{PROJECT}}-forces.xyz'
+  - '{{PROJECT}}-cellopt.extxyz'
+  derived_tables:
+  - energy_vs_step_if_out_parser_available
+  - volume_vs_step
+  - a_b_c_alpha_beta_gamma_vs_step
+  - stress_or_pressure_vs_step
+  - max_force_vs_step
+  plots:
+  - id: volume_vs_step
+    title: 晶胞体积随步数变化
+    kind: line
+    sources:
+    - '{{PROJECT}}-cell.dat'
+    x: step
+    y: volume
+    output_png: '{{PROJECT}}-volume-vs-step.png'
+  - id: lattice_vs_step
+    title: 晶格参数随步数变化
+    kind: line
+    sources:
+    - '{{PROJECT}}-cell.dat'
+    x: step
+    y:
+    - a
+    - b
+    - c
+    output_png: '{{PROJECT}}-lattice-vs-step.png'
+  - id: stress_vs_step
+    title: 应力/压力随步数变化
+    kind: line
+    sources:
+    - '{{PROJECT}}-stress.dat'
+    x: step
+    y: stress_norm_or_pressure
+    output_png: '{{PROJECT}}-stress-vs-step.png'
+  - id: force_vs_step
+    title: 最大/均方根力随步数变化
+    kind: line
+    sources:
+    - '{{PROJECT}}-forces.xyz'
+    x: step
+    y:
+    - max_force
+    - rms_force
+    output_png: '{{PROJECT}}-force-vs-step.png'
+  analysis_notes:
+  - 用于论文图或数据库沉淀时，建议同时存最终结构和最终晶胞矩阵。
+input_file_settings_that_enable_outputs:
+- MOTION/PRINT/TRAJECTORY
+- MOTION/PRINT/FORCES
+- MOTION/PRINT/CELL
+- MOTION/PRINT/STRESS
+- MOTION/PRINT/RESTART
+- MOTION/PRINT/RESTART_HISTORY
+- MOTION/PRINT/MEMORY_INFO
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

@@ -1,0 +1,270 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AutoSimLab CP2K task spec",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "task_id",
+    "display_name",
+    "summary",
+    "template",
+    "applicability",
+    "required_human_confirmation",
+    "outputs",
+    "monitoring",
+    "restart",
+    "post_analysis",
+    "input_file_settings_that_enable_outputs"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer"
+    },
+    "task_id": {
+      "type": "string"
+    },
+    "display_name": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "template": {
+      "type": "string"
+    },
+    "applicability": {
+      "type": "object",
+      "required": [
+        "periodicity",
+        "gamma_only",
+        "metal_ok",
+        "charged_periodic_ok",
+        "default_spin_assumption",
+        "not_suitable_for"
+      ],
+      "properties": {
+        "periodicity": {
+          "type": "string"
+        },
+        "gamma_only": {
+          "type": "boolean"
+        },
+        "metal_ok": {
+          "type": "boolean"
+        },
+        "charged_periodic_ok": {
+          "type": "boolean"
+        },
+        "default_spin_assumption": {
+          "type": "string"
+        },
+        "not_suitable_for": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "required_human_confirmation": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "outputs": {
+      "type": "object",
+      "required": [
+        "launcher_stdout",
+        "files"
+      ],
+      "properties": {
+        "launcher_stdout": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "required",
+              "glob",
+              "produced_by",
+              "parser"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "glob": {
+                "type": "boolean"
+              },
+              "produced_by": {
+                "type": "string"
+              },
+              "parser": {
+                "type": "string"
+              },
+              "purpose": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "monitoring": {
+      "type": "object",
+      "required": [
+        "poll_interval_seconds",
+        "sentinel_files",
+        "metrics",
+        "continue_decision",
+        "cost_acceptability"
+      ],
+      "properties": {
+        "poll_interval_seconds": {
+          "type": "integer"
+        },
+        "sentinel_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "what",
+              "source_files",
+              "parser"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "what": {
+                "type": "string"
+              },
+              "source_files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "parser": {
+                "type": "string"
+              },
+              "continue_if": {
+                "type": "object"
+              },
+              "warn_if": {
+                "type": "object"
+              },
+              "stop_if": {
+                "type": "object"
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "continue_decision": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cost_acceptability": {
+          "type": "object"
+        }
+      }
+    },
+    "restart": {
+      "type": "object"
+    },
+    "post_analysis": {
+      "type": "object",
+      "required": [
+        "files_used",
+        "derived_tables",
+        "plots",
+        "analysis_notes"
+      ],
+      "properties": {
+        "files_used": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "derived_tables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "plots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "title",
+              "kind",
+              "sources",
+              "x",
+              "y",
+              "output_png"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "x": {},
+              "y": {},
+              "output_png": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "analysis_notes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "input_file_settings_that_enable_outputs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

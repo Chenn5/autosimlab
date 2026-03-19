@@ -51,6 +51,9 @@ Useful commands:
   - main CLI entry module
 - `src/autosimlab/network_cli.py`
   - network helper CLI entry module
+- `autosimlab_cp2k_codex_pack/`
+  - in-repo CP2K task contract pack
+  - catalog, task specs, templates, parser contracts, and developer docs live here
 - `src/netbroker/`
   - compatibility import layer only; keep it thin
 - `config/net/`
@@ -98,6 +101,72 @@ Useful commands:
 - If you touch naming or paths:
   - `autosimlab` is the canonical slug
   - `netbroker` references should only remain in compatibility or legacy migration paths
+- If you touch CP2K pack discovery or docs:
+  - prefer the in-repo `autosimlab_cp2k_codex_pack/` copy
+  - sibling-directory discovery is legacy compatibility only
+
+## CP2K Task Checklist
+
+When the user says "按 checklist 增加某任务" for a CP2K workflow, treat the task as a request to extend the full CP2K chain, not just to add a template file.
+
+Minimum implementation checklist:
+
+- Task definition:
+  - add or update the task entry in `autosimlab_cp2k_codex_pack/catalog/task_catalog.yaml`
+  - add or update the task spec in `autosimlab_cp2k_codex_pack/task_specs/<task_id>.yaml`
+  - add or update the Jinja template in `autosimlab_cp2k_codex_pack/templates/<task_id>.inp.j2`
+- Required human confirmation:
+  - explicitly list all physically sensitive parameters in `required_human_confirmation`
+  - do not silently hard-code those values as if they were universally correct
+- Structure / rendering contract:
+  - confirm what structural blocks are needed: `CELL`, `COORD`, `KIND`, k-path, supercell, slab vacuum, molecule box, restart lines
+  - keep the main output naming contract stable as `{PROJECT}.out`
+- Submission / dashboard:
+  - ensure the task can be selected or auto-selected from the dashboard CP2K flow
+  - update task-intent / material-profile / task-advice heuristics if the new task changes routing expectations
+  - if new parameters should be editable in the parameter override UI, add them there deliberately
+- Monitoring:
+  - define outputs, sentinel files, metrics, continue/warn/stop rules in the task spec
+  - add parser work only when an existing parser cannot support the new task
+- Restart:
+  - decide whether the task is `exact_resume`, `warm_restart_only`, or `rerun_only`
+  - make sure the rendered restart behavior matches the task spec, not just a template guess
+- Analysis:
+  - define whether the task needs tables, plots, summary fields, or no post-analysis
+  - wire analysis only as far as the task spec requires
+- Tests:
+  - add or update at least one golden render test
+  - add dashboard / preparation tests if the task affects auto-selection, task intent, material profiling, or preview behavior
+  - add automation / monitoring / restart / analysis tests when the task extends those layers
+- Documentation:
+  - if the task introduces a new routing or operator assumption, update `README.md` or `docs/CP2K_DEVELOPER_GUIDE.md` as needed
+
+## CP2K Task Intake
+
+When the user asks to add a new CP2K task and does not provide full details, follow this interaction rule:
+
+- First, inspect the existing CP2K pack, nearby tasks, templates, parsers, and tests to infer as much as possible.
+- Do not ask broad open-ended questions if the answer can be inferred from:
+  - nearby task specs
+  - nearby templates
+  - the task family already established in the pack
+  - sample input/output files already in the repo or provided by the user
+- Ask follow-up questions only for blocked scientific choices that cannot be recovered locally.
+
+If follow-up is required, ask only for the missing items, preferably as a short list:
+
+- the intended task goal
+  - example: relax / cell_opt / static / band / dos / aimd / vibration
+- one sample input or output file if parser / monitor behavior is unclear
+- any must-have output artifacts or plots
+- any special restart expectation
+- any special physics constraint
+  - example: metallic smearing, slab vacuum, f-element treatment, DFT+U, spin handling
+
+Default expectation for this repo:
+
+- If the request is clear enough, proceed without asking and implement the chain end-to-end.
+- If a specific physics choice would materially change the task design, pause and ask only for that choice.
 
 ## Testing Expectations
 

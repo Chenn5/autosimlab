@@ -409,15 +409,14 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'data-mobile-run-view="list"' in html
     assert 'id="runListPane"' in html
     assert 'id="runDetailPane"' in html
-    assert 'id="monitorLibraryPanel"' in html
-    assert 'id="monitorCatalogGrid"' in html
-    assert 'id="monitorLibraryPreview"' in html
-    assert 'id="monitorSchemaHealthRules"' in html
-    assert 'id="monitorSchemaPreviewButton"' in html
-    assert 'id="monitorSchemaPreviewResult"' in html
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
     assert 'id="cp2kCifInput"' in html
+    assert 'id="cp2kTaskIntentSelect"' in html
+    assert 'id="cp2kMaterialProfileSelect"' in html
+    assert 'id="cp2kParameterOverrideGrid"' in html
+    assert 'id="cp2kSyncParamsButton"' in html
+    assert 'id="cp2kParameterValidation"' in html
     assert 'id="cp2kPreviewButton"' in html
     assert 'id="cp2kInputTextarea"' in html
     assert 'id="cp2kScriptPreview"' in html
@@ -1608,6 +1607,77 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert "PROJECT sic-preview" in payload["rendered_input"]
     assert payload["structure_summary"]["formula"]
     assert payload["context_text"]
+    assert payload["material_profile"]["profile"]
+    assert payload["precision_policy"]["label"]
+    assert payload["task_advice"]["fit"]
+
+
+def test_dashboard_service_preview_cp2k_spec_task_auto_selects_task(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id=None,
+        queue=None,
+        job_name="sic-auto",
+        ppn=None,
+        walltime=None,
+        project_name="sic-auto",
+    )
+
+    assert payload["task_selection"]["mode"] == "auto"
+    assert payload["task_id"] in {"geo_opt_crystal_kpoints", "geo_opt_periodic_gamma_ot"}
+
+
+def test_dashboard_service_preview_cp2k_spec_task_auto_selects_band_from_intent(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id=None,
+        task_intent="band",
+        queue=None,
+        job_name="sic-band",
+        ppn=None,
+        walltime=None,
+        project_name="sic-band",
+    )
+
+    assert payload["task_selection"]["mode"] == "auto"
+    assert payload["task_selection"]["intent"] == "band"
+    assert payload["task_id"] == "band_structure_kpath"
+
+
+def test_dashboard_service_preview_cp2k_spec_task_applies_parameter_overrides(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="sp_periodic_kpoints_smearing",
+        task_intent=None,
+        parameter_overrides={"KX": "7", "KY": "5", "KZ": "3", "CUTOFF_RY": "900"},
+        queue=None,
+        job_name="sic-static",
+        ppn=None,
+        walltime=None,
+        project_name="sic-static",
+    )
+
+    assert payload["parameter_values"]["KX"] == 7
+    assert payload["parameter_values"]["CUTOFF_RY"] == 900
+    assert "SCHEME MONKHORST-PACK 7 5 3" in payload["rendered_input"]
 
 
 def test_dashboard_service_submit_cp2k_spec_task_uses_confirmed_input_override(tmp_path: Path) -> None:

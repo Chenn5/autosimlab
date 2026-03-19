@@ -1,0 +1,141 @@
+schema_version: 1
+task_id: band_structure_kpath
+display_name: k 路径能带
+summary: 面向周期晶体的带结构任务；k 路径必须由上游工具提供，模板不静默猜路径。
+template: templates/band_structure_kpath.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: false
+  metal_ok: true
+  charged_periodic_ok: false
+  default_spin_assumption: 需人工确认自旋、smearing 与 added bands
+  not_suitable_for:
+  - 没有明确高对称 k-path 的非晶/液体
+  - 未经人工确认的磁性、过渡金属、镧系、带电体系
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- ADDED_MOS
+- BAND_ADDED_MOS
+- KX
+- KY
+- KZ
+- BAND_PATH_BLOCK
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+  - path: '{{PROJECT}}.bs'
+    required: true
+    glob: false
+    produced_by: DFT/PRINT/BAND_STRUCTURE
+    parser: cp2k_bandstructure_text
+    purpose: 带结构数据
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: scf_convergence
+    what: 前置 SCF 收敛
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      last_scf_status_in:
+      - running
+      - converged
+    warn_if:
+      near_max_scf_ratio_gt: 0.8
+    stop_if:
+      last_scf_status_eq: not_converged
+  - id: band_file_written
+    what: 能带文件是否生成
+    source_files:
+    - '{{PROJECT}}.bs'
+    parser: file_exists
+    warn_if:
+      exists: false
+    notes: 通常在任务后段生成。
+  continue_decision:
+  - 前置 SCF 正常时继续；若 .bs 已生成且主输出出现正常结束标志，则完成。
+  cost_acceptability:
+    pre_run_rules:
+    - 能带成本近似随 k-path 点数和 BAND_ADDED_MOS 增长。
+    - 若路径很长，建议拆成预收敛 SCF + 单独 band job；本模板先给一体化版本。
+restart:
+  resume_level: warm_restart_only
+  description: 没有可靠的任务级精确续跑；可用 {{PROJECT}}.wfn 作为初猜重新提交同一任务或后续任务。
+  primary_files:
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: false
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+  notes:
+  - 中断后通常从相同输入重跑，前置 SCF 可以用 wfn 暖启动。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.bs'
+  - '{{PROJECT}}.out'
+  derived_tables:
+  - bands_by_kpath_distance
+  - high_symmetry_labels
+  - vbm_cbm_and_gap_if_semiconducting
+  plots:
+  - id: band_structure
+    title: 能带图
+    kind: line
+    sources:
+    - '{{PROJECT}}.bs'
+    x: kpath_distance
+    y: band_energies_minus_fermi
+    output_png: '{{PROJECT}}-band.png'
+  analysis_notes:
+  - 推荐统一做 Fermi 对齐；半导体可标 VBM/CBM，金属则只画穿越 E_F 的带。
+input_file_settings_that_enable_outputs:
+- DFT/PRINT/BAND_STRUCTURE
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

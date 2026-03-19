@@ -14,7 +14,7 @@ from ase.io import write as ase_write
 from autosimlab.cp2k import Cp2kTaskPreparationService, Cp2kTaskRepository
 
 
-PACK_ROOT = ROOT.parent / "autosimlab_cp2k_codex_pack"
+PACK_ROOT = ROOT / "autosimlab_cp2k_codex_pack"
 
 
 def _write_periodic_cif(path: Path) -> Path:
@@ -60,6 +60,28 @@ def _write_uo2_cif(path: Path) -> Path:
         "UO2",
         positions=[(0.0, 0.0, 0.0), (1.35, 1.35, 0.0), (1.35, 0.0, 1.35)],
         cell=[5.47, 5.47, 5.47],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_large_cell_sic_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "SiC",
+        positions=[(0.0, 0.0, 0.0), (2.225, 2.225, 2.225)],
+        cell=[8.9, 8.9, 8.9],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_feo_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "FeO",
+        positions=[(0.0, 0.0, 0.0), (1.1, 1.1, 1.1)],
+        cell=[4.3, 4.3, 4.3],
         pbc=True,
     )
     ase_write(path, atoms, format="cif")
@@ -165,3 +187,198 @@ def test_preview_from_cif_adds_actinide_basis_and_potential_files(tmp_path: Path
 
     assert "BASIS_SET_FILE_NAME BASIS_MOLOPT_AcPP1" in preview.rendered_input
     assert "POTENTIAL_FILE_NAME AcPP1_POTENTIALS" in preview.rendered_input
+
+
+def test_preview_from_cif_uses_task_tiered_kmesh_recommendations(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "sic_8p9.cif")
+
+    relax_preview = service.preview_from_cif(
+        "geo_opt_crystal_kpoints",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+    smearing_preview = service.preview_from_cif(
+        "sp_periodic_kpoints_smearing",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+    band_preview = service.preview_from_cif(
+        "band_structure_kpath",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert relax_preview.structure_summary["suggested_k_mesh"] == "4 x 4 x 4"
+    assert smearing_preview.structure_summary["suggested_k_mesh"] == "5 x 5 x 5"
+    assert band_preview.structure_summary["suggested_k_mesh"] == "6 x 6 x 6"
+
+
+def test_preview_from_cif_infers_metallic_risk_profile(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_feo_cif(tmp_path / "feo.cif")
+
+    preview = service.preview_from_cif(
+        "sp_periodic_kpoints_smearing",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.material_profile["profile"] == "metallic_risk"
+    assert preview.precision_policy["cutoff_ry"] == 750
+    assert preview.precision_policy["added_mos"] == 24
+
+
+def test_preview_from_cif_respects_manual_material_profile_override(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "sic_override.cif")
+
+    auto_preview = service.preview_from_cif(
+        "sp_periodic_kpoints_smearing",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+    manual_preview = service.preview_from_cif(
+        "sp_periodic_kpoints_smearing",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        material_profile_override="metallic_risk",
+    )
+
+    assert auto_preview.material_profile["auto_selected"] is True
+    assert manual_preview.material_profile["auto_selected"] is False
+    assert manual_preview.material_profile["profile"] == "metallic_risk"
+    assert manual_preview.structure_summary["suggested_k_mesh"] != auto_preview.structure_summary["suggested_k_mesh"]
+
+
+def test_preview_from_cif_reports_task_advice_for_small_cell_gamma_task(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "sic_small_gamma.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.task_advice["fit"] == "risky"
+    assert any(item["task_id"] == "geo_opt_crystal_kpoints" for item in preview.task_advice["alternatives"])
+
+
+def test_preview_from_cif_reports_task_mismatch_for_slab_with_bulk_task(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    slab_path = tmp_path / "slab.cif"
+    atoms = Atoms(
+        "Si2",
+        positions=[(0.0, 0.0, 0.0), (1.5, 1.5, 10.0)],
+        cell=[3.8, 3.8, 20.0],
+        pbc=True,
+    )
+    ase_write(slab_path, atoms, format="cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_crystal_kpoints",
+        cif_path=slab_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.task_advice["fit"] == "mismatch"
+    assert any(item["task_id"] == "geo_opt_slab_xy" for item in preview.task_advice["alternatives"])
+
+
+def test_preview_from_cif_auto_selects_default_task(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "sic_auto.cif")
+
+    preview = service.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.task_selection["mode"] == "auto"
+    assert preview.task_id == "geo_opt_periodic_gamma_ot"
+
+
+def test_preview_from_cif_auto_select_respects_band_intent(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "sic_band_intent.cif")
+
+    preview = service.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        task_intent_override="band",
+    )
+
+    assert preview.task_selection["mode"] == "auto"
+    assert preview.task_selection["intent"] == "band"
+    assert preview.task_id == "band_structure_kpath"
+
+
+def test_preview_from_cif_applies_parameter_overrides(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "sic_override_params.cif")
+
+    preview = service.preview_from_cif(
+        "sp_periodic_kpoints_smearing",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        parameter_overrides={
+            "KX": "7",
+            "KY": "5",
+            "KZ": "3",
+            "CUTOFF_RY": "900",
+            "UKS": "T",
+        },
+    )
+
+    assert preview.parameter_values["KX"] == 7
+    assert preview.parameter_values["KY"] == 5
+    assert preview.parameter_values["KZ"] == 3
+    assert preview.parameter_values["CUTOFF_RY"] == 900
+    assert preview.parameter_values["UKS"] == "T"
+    assert "SCHEME MONKHORST-PACK 7 5 3" in preview.rendered_input
+    assert "CUTOFF 900" in preview.rendered_input
+    assert "UKS T" in preview.rendered_input

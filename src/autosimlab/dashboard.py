@@ -645,11 +645,14 @@ class DashboardService:
         uploads: list[dict[str, Any]],
         *,
         task_id: str | None,
+        task_intent: str | None = None,
+        parameter_overrides: dict[str, Any] | None = None,
         queue: str | None,
         job_name: str | None,
         ppn: str | None,
         walltime: str | None,
         project_name: str | None,
+        material_profile: str | None = None,
     ) -> dict[str, Any]:
         target = self._submission_target(target_name)
         if "cp2k" not in supported_templates(target_name):
@@ -658,12 +661,6 @@ class DashboardService:
                 status=HTTPStatus.BAD_REQUEST,
             )
         selected_task_id = (task_id or "").strip()
-        if not selected_task_id:
-            raise DashboardRequestError("task_id is required", status=HTTPStatus.BAD_REQUEST)
-        try:
-            task_spec = self._cp2k_repo.get_task_spec(selected_task_id)
-        except RuntimeError as exc:
-            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
         snapshot = self.broker.scheduler_snapshot(target_name)
         task_profiles = target.resolved_task_profiles()
@@ -709,12 +706,20 @@ class DashboardService:
                     walltime=selected_walltime,
                     project_name=project_name,
                     job_name=job_name,
+                    material_profile_override=material_profile,
+                    task_intent_override=task_intent,
+                    parameter_overrides=parameter_overrides,
                 )
             except RuntimeError as exc:
                 raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        try:
+            task_spec = self._cp2k_repo.get_task_spec(preview.task_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
         return {
             "task_id": preview.task_id,
+            "task_selection": preview.task_selection,
             "display_name": task_spec.display_name,
             "summary": task_spec.summary,
             "project": preview.project,
@@ -726,8 +731,12 @@ class DashboardService:
             "rendered_input": preview.rendered_input,
             "script_name": preview.script_name,
             "script_content": preview.script_content,
+            "parameter_values": preview.parameter_values,
             "warnings": preview.warnings,
             "structure_summary": preview.structure_summary,
+            "material_profile": preview.material_profile,
+            "precision_policy": preview.precision_policy,
+            "task_advice": preview.task_advice,
             "required_confirmation": preview.required_confirmation,
             "applicability": preview.applicability,
             "parameter_references": preview.parameter_references,
@@ -1652,6 +1661,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         target_name,
                         uploads,
                         task_id=_first_field(fields, "task_id"),
+                        task_intent=_first_field(fields, "task_intent"),
+                        parameter_overrides=_collect_cp2k_parameter_overrides(fields),
+                        material_profile=_first_field(fields, "material_profile"),
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
                         ppn=_first_field(fields, "ppn"),
@@ -2353,6 +2365,21 @@ def _normalize_cp2k_input_override(*, project: str, input_text: str | None) -> s
             status=HTTPStatus.BAD_REQUEST,
         )
     return raw if raw.endswith("\n") else raw + "\n"
+
+
+def _collect_cp2k_parameter_overrides(fields: dict[str, list[str]]) -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    for name, values in fields.items():
+        if not str(name).startswith("param_"):
+            continue
+        key = str(name)[len("param_") :].strip().upper()
+        if not key:
+            continue
+        value = _first_field(fields, name)
+        if value is None or not str(value).strip():
+            continue
+        overrides[key] = str(value).strip()
+    return overrides
 
 
 def _should_exclude_upload(relative_path: Path) -> bool:

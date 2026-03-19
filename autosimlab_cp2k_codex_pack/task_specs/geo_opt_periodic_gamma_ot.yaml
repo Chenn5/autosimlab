@@ -1,0 +1,214 @@
+schema_version: 1
+task_id: geo_opt_periodic_gamma_ot
+display_name: 周期大胞 Γ 点几何优化
+summary: 固定晶胞几何优化，适合绝缘体大超胞、MOF、分子晶体和缺陷超胞。
+template: templates/geo_opt_periodic_gamma_ot.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: true
+  metal_ok: false
+  charged_periodic_ok: false
+  default_spin_assumption: 中性、闭壳层或已确认自旋
+  not_suitable_for:
+  - 金属或近金属体系
+  - 需要显式 k 点的小晶胞
+  - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- MAX_GEO_ITER
+- MAX_FORCE
+- RMS_FORCE
+- MAX_DR
+- RMS_DR
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+    purpose: 优化主日志、收敛与失败判断
+  - path: '{{PROJECT}}-geo.extxyz'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/TRAJECTORY
+    parser: extxyz_multiframe
+    purpose: 优化结构轨迹
+  - path: '{{PROJECT}}-forces.xyz'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/FORCES
+    parser: cp2k_xyz_forces
+    purpose: 每步力向量
+  - path: '{{PROJECT}}.restart'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/RESTART
+    parser: cp2k_restart_text
+    purpose: 精确续跑主状态
+  - path: '{{PROJECT}}-restart-history*'
+    required: false
+    glob: true
+    produced_by: MOTION/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+    purpose: 历史 restart
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+    purpose: 波函数暖启动
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+    purpose: 历史 wfn
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}-geo.extxyz'
+  - '{{PROJECT}}.restart'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: opt_step_progress
+    what: 优化步数
+    source_files:
+    - '{{PROJECT}}-geo.extxyz'
+    parser: extxyz_multiframe
+    continue_if:
+      frame_count_gte: 1
+    warn_if:
+      step_fraction_gt: 0.8
+    notes: frame_count 近似等于优化步数。
+  - id: force_convergence
+    what: 最新一步 max/rms force
+    source_files:
+    - '{{PROJECT}}-forces.xyz'
+    parser: cp2k_xyz_forces
+    continue_if:
+      max_force_ratio_to_target_lte: 5.0
+    warn_if:
+      max_force_ratio_to_target_gt: 5.0
+    stop_if:
+      step_fraction_gt: 0.95
+      max_force_ratio_to_target_gt: 2.0
+    notes: stop_if 用于识别即将打满 MAX_GEO_ITER 且仍远未收敛的昂贵任务。
+  - id: force_stagnation
+    what: 过去若干步 max force 是否明显下降
+    source_files:
+    - '{{PROJECT}}-forces.xyz'
+    parser: cp2k_xyz_forces
+    continue_if:
+      window_steps: 6
+      relative_improvement_gte: 0.05
+    warn_if:
+      window_steps: 8
+      relative_improvement_lt: 0.05
+    stop_if:
+      window_steps: 12
+      relative_improvement_lt: 0.01
+    notes: 若长期平台化，通常需要改初始结构、自旋、smearing 或优化器。
+  - id: restart_freshness
+    what: 主 restart 是否持续更新
+    source_files:
+    - '{{PROJECT}}.restart'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 1800
+    warn_if:
+      age_gt_s: 1800
+  continue_decision:
+  - 没有 fatal 标志，轨迹帧数在增加，且 max force 呈下降趋势时继续。
+  cost_acceptability:
+    online_rules:
+    - 若 step_fraction > 0.8 且 max_force_ratio_to_target > 5，则标记成本偏高。
+    - 若 step_fraction > 0.95 且 max_force_ratio_to_target > 2，则建议停止并人工排查，而不是盲目继续。
+restart:
+  resume_level: exact_resume
+  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；对 MD/NPT 将同时恢复坐标、速度、热浴/压浴等可重启状态。
+  primary_files:
+  - '{{PROJECT}}.restart'
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-restart-history*'
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: true
+    top_level_restart_file_name: '{{PROJECT}}.restart'
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+    fallback_if_latest_missing:
+    - 选择最新的 {{PROJECT}}-restart-history*
+    - 若无 restart，但轨迹已存在，则从最后一帧几何重新渲染输入，并用 wfn 暖启动
+  notes:
+  - 优化任务优先靠主 restart 精确续跑。
+  - 若只剩 wfn，则只能做暖启动重投。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}-geo.extxyz'
+  - '{{PROJECT}}-forces.xyz'
+  derived_tables:
+  - final_structure
+  - max_force_vs_step
+  - rms_force_vs_step
+  - energy_vs_step_if_out_parser_available
+  plots:
+  - id: force_vs_step
+    title: 最大/均方根力随优化步变化
+    kind: line
+    sources:
+    - '{{PROJECT}}-forces.xyz'
+    x: step
+    y:
+    - max_force
+    - rms_force
+    output_png: '{{PROJECT}}-force-vs-step.png'
+  - id: energy_vs_step
+    title: 总能随优化步变化
+    kind: line
+    sources:
+    - '{{PROJECT}}.out'
+    x: geo_step
+    y: total_energy_ha
+    output_png: '{{PROJECT}}-energy-vs-step.png'
+    notes: 依赖主输出解析；若部署中发现格式差异，可降级为只出 force 图。
+  analysis_notes:
+  - 最后一帧结构可直接转 CIF/XYZ 供后续单点、DOS、AIMD 使用。
+input_file_settings_that_enable_outputs:
+- MOTION/PRINT/TRAJECTORY
+- MOTION/PRINT/FORCES
+- MOTION/PRINT/RESTART
+- MOTION/PRINT/RESTART_HISTORY
+- MOTION/PRINT/MEMORY_INFO
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

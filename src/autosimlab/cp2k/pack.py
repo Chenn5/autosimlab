@@ -33,9 +33,14 @@ def discover_cp2k_pack_root() -> Path:
     if env_value:
         candidates.append(Path(env_value).expanduser())
     repo_root = Path(__file__).resolve().parents[3]
+    # Preferred layout: the CP2K pack lives inside this repository so a fresh clone
+    # already contains the task contracts needed by the dashboard and worker.
     candidates.extend(
         [
             repo_root / "autosimlab_cp2k_codex_pack",
+            # Legacy fallback for older local checkouts that still keep the pack
+            # as a sibling directory. Keep this for compatibility, but treat it
+            # as second priority behind the in-repo copy.
             repo_root.parent / "autosimlab_cp2k_codex_pack",
         ]
     )

@@ -1,0 +1,156 @@
+schema_version: 1
+task_id: pdos_gamma_supercell
+display_name: Γ 点超胞 DOS/PDOS
+summary: 面向超胞/Γ 点近似的 DOS + PDOS 工作流，输出总 DOS 和按 kind / 角动量分辨的 PDOS 文件。
+template: templates/pdos_gamma_supercell.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: true
+  metal_ok: true
+  charged_periodic_ok: false
+  default_spin_assumption: 需人工确认自旋和 smearing
+  not_suitable_for:
+  - 直接把 primitive cell 当成 Γ 点 DOS 的情形
+  - 未经人工确认的磁性、过渡金属、镧系、带电体系
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- ADDED_MOS
+- ELEC_TEMP_K
+- NLUMO_FOR_DOS
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+  - path: '{{PROJECT}}-DOS*'
+    required: true
+    glob: true
+    produced_by: DFT/PRINT/DOS
+    parser: cp2k_dos_text
+    purpose: 总 DOS 数据
+  - path: '{{PROJECT}}-PDOS*'
+    required: true
+    glob: true
+    produced_by: DFT/PRINT/PDOS
+    parser: cp2k_pdos_text
+    purpose: kind/角动量分辨的 PDOS 数据
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: scf_convergence
+    what: SCF 收敛
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      last_scf_status_in:
+      - running
+      - converged
+    warn_if:
+      near_max_scf_ratio_gt: 0.8
+    stop_if:
+      last_scf_status_eq: not_converged
+  - id: pdos_files_written
+    what: DOS/PDOS 文件是否已生成
+    source_files:
+    - '{{PROJECT}}-DOS*'
+    - '{{PROJECT}}-PDOS*'
+    parser: file_glob_exists
+    warn_if:
+      glob_missing_any: true
+    notes: 这些文件通常只在任务结束阶段出现。
+  continue_decision:
+  - SCF 正常推进且未出现 fatal markers 时继续。
+  cost_acceptability:
+    pre_run_rules:
+    - ADDED_MOS 和 NLUMO_FOR_DOS 明显过大时，后处理成本会抬升；建议按目标能窗保守设置。
+restart:
+  resume_level: warm_restart_only
+  description: 没有可靠的任务级精确续跑；可用 {{PROJECT}}.wfn 作为初猜重新提交同一任务或后续任务。
+  primary_files:
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: false
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+  notes:
+  - PDOS 任务本质仍是单次 SCF + 末端打印；中断后一般重跑，并复用 wfn。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}-DOS*'
+  - '{{PROJECT}}-PDOS*'
+  - '{{PROJECT}}.out'
+  derived_tables:
+  - total_dos
+  - pdos_by_kind_and_l
+  - fermi_aligned_energy_grid
+  - band_gap_estimate_or_metal_flag
+  plots:
+  - id: total_dos
+    title: 总 DOS
+    kind: line
+    sources:
+    - '{{PROJECT}}-DOS*'
+    x: energy_minus_fermi
+    y: dos
+    output_png: '{{PROJECT}}-dos.png'
+  - id: pdos_overlay
+    title: 元素/kind 分辨 PDOS
+    kind: line
+    sources:
+    - '{{PROJECT}}-PDOS*'
+    x: energy_minus_fermi
+    y: pdos
+    output_png: '{{PROJECT}}-pdos.png'
+  analysis_notes:
+  - 建议统一做 Fermi 对齐，能量零点设为 E_F。
+  - 对自旋极化体系，部署中应支持 spin-up/down 分图或镜像图。
+input_file_settings_that_enable_outputs:
+- DFT/PRINT/DOS
+- DFT/PRINT/PDOS
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

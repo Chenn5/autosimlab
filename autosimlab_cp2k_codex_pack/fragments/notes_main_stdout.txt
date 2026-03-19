@@ -1,0 +1,3 @@
+主输出 {{PROJECT}}.out 不能仅靠 CP2K 输入文件完全保证；提交/启动器应使用：
+  cp2k.popt -i {{INPUT_FILE}} -o {{PROJECT}}.out
+CP2K 的 GLOBAL/OUTPUT_FILE_NAME 只在某些自动启动/ farming 场景下可靠，因此本包不把它当作常规主输出约束。

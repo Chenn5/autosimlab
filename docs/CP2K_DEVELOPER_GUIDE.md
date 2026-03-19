@@ -17,14 +17,14 @@
 - `src/autosimlab/dashboard.py`
 - `src/autosimlab/dashboard_ui.py`
 
-任务契约来自外部 task pack：
+任务契约来自仓库内的 CP2K task pack：
 
-- `../autosimlab_cp2k_codex_pack/catalog/task_catalog.yaml`
-- `../autosimlab_cp2k_codex_pack/catalog/parser_catalog.yaml`
-- `../autosimlab_cp2k_codex_pack/catalog/decision_rules.yaml`
-- `../autosimlab_cp2k_codex_pack/schemas/task_spec.schema.json`
-- `../autosimlab_cp2k_codex_pack/task_specs/*.yaml`
-- `../autosimlab_cp2k_codex_pack/templates/*.inp.j2`
+- `autosimlab_cp2k_codex_pack/catalog/task_catalog.yaml`
+- `autosimlab_cp2k_codex_pack/catalog/parser_catalog.yaml`
+- `autosimlab_cp2k_codex_pack/catalog/decision_rules.yaml`
+- `autosimlab_cp2k_codex_pack/schemas/task_spec.schema.json`
+- `autosimlab_cp2k_codex_pack/task_specs/*.yaml`
+- `autosimlab_cp2k_codex_pack/templates/*.inp.j2`
 
 ## 1. 任务加载与 Schema 校验
 

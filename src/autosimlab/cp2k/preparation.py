@@ -18,6 +18,7 @@ from .repository import Cp2kTaskRepository
 @dataclass(frozen=True)
 class Cp2kTaskPreview:
     task_id: str
+    task_selection: dict[str, Any]
     project: str
     job_name: str
     queue: str
@@ -27,8 +28,12 @@ class Cp2kTaskPreview:
     rendered_input: str
     script_name: str
     script_content: str
+    parameter_values: dict[str, Any]
     warnings: list[str]
     structure_summary: dict[str, Any]
+    material_profile: dict[str, Any]
+    precision_policy: dict[str, Any]
+    task_advice: dict[str, Any]
     required_confirmation: list[str]
     applicability: dict[str, Any]
     parameter_references: list[dict[str, str]]
@@ -41,7 +46,7 @@ class Cp2kTaskPreparationService:
 
     def preview_from_cif(
         self,
-        task_id: str,
+        task_id: str | None,
         *,
         cif_path: str | Path,
         target_name: str,
@@ -50,22 +55,58 @@ class Cp2kTaskPreparationService:
         walltime: str | None,
         project_name: str | None = None,
         job_name: str | None = None,
+        material_profile_override: str | None = None,
+        task_intent_override: str | None = None,
+        parameter_overrides: dict[str, Any] | None = None,
     ) -> Cp2kTaskPreview:
-        task_spec = self.repository.get_task_spec(task_id)
-        project = _sanitize_project_name(project_name or Path(cif_path).stem or task_id, default=task_id)
+        raw_task_id = str(task_id or "").strip()
         upload = _load_uploaded_structure(cif_path)
-        prepared, structure_summary, warnings = _prepare_structure_for_task(task_id, upload)
+        material_profile = _resolve_material_profile(
+            upload,
+            task_id="",
+            override=material_profile_override,
+            structure_summary={},
+        )
+        task_selection = _resolve_task_selection(
+            self.repository,
+            upload,
+            requested_task_id=raw_task_id,
+            material_profile=material_profile["profile"],
+            task_intent=task_intent_override,
+        )
+        selected_task_id = str(task_selection["task_id"])
+        task_spec = self.repository.get_task_spec(selected_task_id)
+        project = _sanitize_project_name(project_name or Path(cif_path).stem or selected_task_id, default=selected_task_id)
+        prepared, structure_summary, warnings = _prepare_structure_for_task(selected_task_id, upload)
+        material_profile = _resolve_material_profile(
+            upload,
+            task_id=selected_task_id,
+            override=material_profile_override,
+            structure_summary=structure_summary,
+        )
+        precision_policy = _build_precision_policy(material_profile["profile"], task_id=selected_task_id)
+        task_advice = _build_task_advice(
+            self.repository,
+            upload,
+            task_id=selected_task_id,
+            material_profile=material_profile["profile"],
+        )
+        structure_summary["material_profile"] = material_profile["profile"]
+        structure_summary["precision_label"] = precision_policy["label"]
         parameters = _recommended_parameters_for_task(
-            task_id,
+            selected_task_id,
             project=project,
             upload=upload,
+            material_profile=material_profile,
+            precision_policy=precision_policy,
             structure_summary=structure_summary,
             warnings=warnings,
         )
+        parameters = _apply_parameter_overrides(parameters, parameter_overrides)
         context_payload = _preview_context_payload(prepared, parameters)
         context_text = _dump_preview_context(context_payload)
         context = build_render_context(task_spec, prepared, parameters)
-        rendered_input = self.renderer.render(task_id, context)
+        rendered_input = self.renderer.render(selected_task_id, context)
         resolved_job_name = _sanitize_project_name(job_name or project, default=project)
         script_name, script_content = render_generated_script(
             target_name,
@@ -86,7 +127,8 @@ class Cp2kTaskPreparationService:
             "not_suitable_for": list(task_spec.applicability.not_suitable_for),
         }
         return Cp2kTaskPreview(
-            task_id=task_id,
+            task_id=selected_task_id,
+            task_selection=task_selection,
             project=project,
             job_name=resolved_job_name,
             queue=queue,
@@ -96,8 +138,12 @@ class Cp2kTaskPreparationService:
             rendered_input=rendered_input,
             script_name=script_name,
             script_content=script_content,
+            parameter_values=_extract_parameter_values(parameters),
             warnings=warnings,
             structure_summary=structure_summary,
+            material_profile=material_profile,
+            precision_policy=precision_policy,
+            task_advice=task_advice,
             required_confirmation=list(task_spec.required_human_confirmation),
             applicability=applicability,
             parameter_references=list(_PARAMETER_REFERENCE_NOTES),
@@ -117,6 +163,66 @@ class _UploadedStructure:
     cell_lengths: list[float]
     reciprocal_lengths: list[float]
     pymatgen_structure: Any | None
+
+
+_MATERIAL_PROFILE_LABELS: dict[str, str] = {
+    "molecule_isolated": "Molecule / Cluster",
+    "slab_2d": "Slab / 2D",
+    "bulk_small_cell_crystal": "Bulk Small Cell",
+    "bulk_large_cell_supercell": "Bulk Large Cell / Supercell",
+    "metallic_risk": "Metallic Risk",
+    "f_element_correlated": "f-Element Correlated",
+}
+
+_MATERIAL_PROFILE_CHOICES: tuple[str, ...] = tuple(_MATERIAL_PROFILE_LABELS)
+
+_TASK_INTENT_LABELS: dict[str, str] = {
+    "auto": "Auto",
+    "relax": "Geometry Optimization",
+    "cell_opt": "Cell Optimization",
+    "static": "Single Point / Static",
+    "band": "Band Structure",
+    "dos_pdos": "DOS / PDOS",
+    "aimd": "AIMD",
+    "vibration": "Vibration",
+}
+
+_TASK_INTENT_CHOICES: tuple[str, ...] = tuple(_TASK_INTENT_LABELS)
+
+_EDITABLE_PARAMETER_KINDS: dict[str, str] = {
+    "CHARGE": "int",
+    "MULTIPLICITY": "int",
+    "UKS": "bool",
+    "CUTOFF_RY": "int",
+    "REL_CUTOFF_RY": "int",
+    "EPS_SCF": "float",
+    "MAX_SCF": "int",
+    "KX": "int",
+    "KY": "int",
+    "KZ": "int",
+    "ADDED_MOS": "int",
+    "BAND_ADDED_MOS": "int",
+    "ELEC_TEMP_K": "int",
+    "MD_STEPS": "int",
+    "TIMESTEP_FS": "float",
+    "TEMPERATURE_K": "float",
+    "THERMO_TIMECON_FS": "float",
+    "BARO_TIMECON_FS": "float",
+    "PRESSURE_BAR": "float",
+    "MAX_GEO_ITER": "int",
+    "MAX_CELL_ITER": "int",
+}
+
+_F_ELEMENT_SET = {
+    "La", "Ce", "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu",
+    "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr",
+}
+
+_TRANSITION_METAL_SET = {
+    "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
+    "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd",
+    "Hf", "Ta", "W", "Re", "Os", "Ir", "Pt", "Au", "Hg",
+}
 
 
 _PARAMETER_REFERENCE_NOTES: tuple[dict[str, str], ...] = (
@@ -419,6 +525,8 @@ def _recommended_parameters_for_task(
     *,
     project: str,
     upload: _UploadedStructure,
+    material_profile: dict[str, Any],
+    precision_policy: dict[str, Any],
     structure_summary: dict[str, Any],
     warnings: list[str],
 ) -> dict[str, Any]:
@@ -430,18 +538,29 @@ def _recommended_parameters_for_task(
         "BASIS_SET_FILE_LINES": _basis_file_lines(structure_summary.get("basis_files")),
         "POTENTIAL_FILE_LINES": _potential_file_lines(structure_summary.get("potential_files")),
         "VDW_BLOCK_OPTIONAL": "",
-        "EPS_DEFAULT": "1.0E-10",
+        "EPS_DEFAULT": precision_policy["eps_default"],
     }
-
-    if task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot"}:
-        params.update(_scf_defaults(cutoff=600, rel_cutoff=60, eps_scf="1.0E-6", max_scf=100))
-    elif task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
-        params.update(_scf_defaults(cutoff=500, rel_cutoff=50, eps_scf="1.0E-6", max_scf=80))
-    else:
-        params.update(_scf_defaults(cutoff=700, rel_cutoff=70, eps_scf="1.0E-6", max_scf=120))
+    params.update(
+        _scf_defaults(
+            cutoff=precision_policy["cutoff_ry"],
+            rel_cutoff=precision_policy["rel_cutoff_ry"],
+            eps_scf=precision_policy["eps_scf"],
+            max_scf=precision_policy["max_scf"],
+        )
+    )
+    structure_summary["target_k_spacing_ang_inv"] = (
+        f"{precision_policy['kpoint_spacing_ang_inv']:.2f}"
+        if precision_policy["kpoint_spacing_ang_inv"] is not None
+        else "Gamma only"
+    )
+    structure_summary["precision_notes"] = list(precision_policy["notes"])
+    warnings.extend(_material_profile_warnings(material_profile, task_id=task_id))
 
     if task_id == "sp_periodic_gamma_ot":
-        suggested = _suggested_kmesh(upload)
+        suggested = _suggested_kmesh(
+            upload,
+            target_spacing_ang_inv=_kpoint_spacing_for_task("sp_periodic_kpoints_smearing", material_profile["profile"]),
+        )
         structure_summary["suggested_k_mesh"] = f"{suggested[0]} x {suggested[1]} x {suggested[2]}"
         if max(suggested) > 1:
             warnings.append(
@@ -450,7 +569,10 @@ def _recommended_parameters_for_task(
 
     if task_id == "geo_opt_periodic_gamma_ot":
         params.update(_geometry_defaults(prefix="GEO", max_iter=80))
-        suggested = _suggested_kmesh(upload)
+        suggested = _suggested_kmesh(
+            upload,
+            target_spacing_ang_inv=_kpoint_spacing_for_task("geo_opt_crystal_kpoints", material_profile["profile"]),
+        )
         structure_summary["suggested_k_mesh"] = f"{suggested[0]} x {suggested[1]} x {suggested[2]}"
         if max(suggested) > 1:
             warnings.append(
@@ -458,14 +580,14 @@ def _recommended_parameters_for_task(
             )
     elif task_id == "geo_opt_crystal_kpoints":
         params.update(_geometry_defaults(prefix="GEO", max_iter=80))
-        params.update({"ADDED_MOS": 12, **_kmesh_parameters(upload)})
+        params.update({"ADDED_MOS": precision_policy["added_mos"], **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"])})
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "cell_opt_crystal_kpoints":
         params.update(_geometry_defaults(prefix="CELL", max_iter=100))
         params.update(
             {
-                "ADDED_MOS": 12,
-                **_kmesh_parameters(upload),
+                "ADDED_MOS": precision_policy["added_mos"],
+                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
                 "MAX_CELL_ITER": 100,
                 "EXTERNAL_PRESSURE_BAR": 0.0,
                 "PRESSURE_TOLERANCE_BAR": 100.0,
@@ -476,17 +598,39 @@ def _recommended_parameters_for_task(
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "geo_opt_slab_xy":
         params.update(_geometry_defaults(prefix="GEO", max_iter=100))
-        kx, ky, _ = _suggested_kmesh(upload, periodic_axes=(0, 1))
-        params.update({"ADDED_MOS": 12, "ELEC_TEMP_K": 300, "KX": kx, "KY": ky})
+        kx, ky, _ = _suggested_kmesh(
+            upload,
+            target_spacing_ang_inv=_kpoint_spacing_for_task(task_id, material_profile["profile"]),
+            periodic_axes=(0, 1),
+        )
+        params.update({"ADDED_MOS": precision_policy["added_mos"], "ELEC_TEMP_K": precision_policy["electronic_temperature_k"], "KX": kx, "KY": ky})
         structure_summary["suggested_k_mesh"] = f"{kx} x {ky} x 1"
     elif task_id == "sp_periodic_kpoints_smearing":
-        params.update({"ADDED_MOS": 12, "ELEC_TEMP_K": 300, **_kmesh_parameters(upload)})
+        params.update(
+            {
+                "ADDED_MOS": precision_policy["added_mos"],
+                "ELEC_TEMP_K": precision_policy["electronic_temperature_k"],
+                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
+            }
+        )
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "band_structure_kpath":
-        params.update({"ADDED_MOS": 12, "BAND_ADDED_MOS": 12, **_kmesh_parameters(upload)})
+        params.update(
+            {
+                "ADDED_MOS": precision_policy["added_mos"],
+                "BAND_ADDED_MOS": max(precision_policy["added_mos"], 16),
+                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
+            }
+        )
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "pdos_gamma_supercell":
-        params.update({"ADDED_MOS": 16, "ELEC_TEMP_K": 300, "NLUMO_FOR_DOS": 80})
+        params.update(
+            {
+                "ADDED_MOS": max(precision_policy["added_mos"], 16),
+                "ELEC_TEMP_K": precision_policy["electronic_temperature_k"],
+                "NLUMO_FOR_DOS": 80,
+            }
+        )
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_nvt_gamma":
         params.update(_aimd_defaults())
@@ -503,6 +647,8 @@ def _recommended_parameters_for_task(
             structure_summary.get("box_c"),
         )
         params.update({"BOX_A": box[0], "BOX_B": box[1], "BOX_C": box[2]})
+    if material_profile["profile"] == "f_element_correlated":
+        warnings.append("f-element profile detected. The generated input is only a starting point; confirm spin state, DFT+U / +f treatment, smearing, and basis/potential choice manually before submit.")
 
     return params
 
@@ -604,22 +750,557 @@ def _aimd_defaults() -> dict[str, Any]:
     }
 
 
-def _kmesh_parameters(upload: _UploadedStructure) -> dict[str, int]:
-    kx, ky, kz = _suggested_kmesh(upload)
+def _resolve_material_profile(
+    upload: _UploadedStructure,
+    *,
+    task_id: str,
+    override: str | None,
+    structure_summary: dict[str, Any],
+) -> dict[str, Any]:
+    requested = str(override or "").strip()
+    if requested and requested != "auto":
+        if requested not in _MATERIAL_PROFILE_CHOICES:
+            raise RuntimeError(f"Unsupported material profile override: {requested}")
+        profile = requested
+        reasons = [f"Manually overridden to {_MATERIAL_PROFILE_LABELS[profile]}."]
+        auto_selected = False
+    else:
+        profile, reasons = _infer_material_profile(upload, task_id=task_id)
+        auto_selected = True
+    payload = {
+        "profile": profile,
+        "label": _MATERIAL_PROFILE_LABELS[profile],
+        "auto_selected": auto_selected,
+        "reasons": reasons,
+    }
+    structure_summary["material_reasons"] = list(reasons)
+    return payload
+
+
+def _resolve_task_selection(
+    repository: Cp2kTaskRepository,
+    upload: _UploadedStructure,
+    *,
+    requested_task_id: str,
+    material_profile: str,
+    task_intent: str | None,
+) -> dict[str, Any]:
+    normalized = requested_task_id.strip()
+    requested_intent = _normalize_task_intent(task_intent)
+    if normalized and normalized not in {"auto", "__auto__"}:
+        spec = repository.get_task_spec(normalized)
+        reasons = ["Task chosen manually by the user."]
+        if requested_intent != "auto":
+            reasons.append(f"Task intent {_TASK_INTENT_LABELS[requested_intent]!r} is recorded for context but does not override a manually chosen task.")
+        return {
+            "mode": "manual",
+            "task_id": spec.task_id,
+            "display_name": spec.display_name,
+            "confidence": "user",
+            "intent": requested_intent,
+            "intent_label": _TASK_INTENT_LABELS[requested_intent],
+            "reasons": reasons,
+            "alternatives": [],
+        }
+
+    if requested_intent != "auto":
+        selected = _select_task_for_intent(upload, material_profile=material_profile, task_intent=requested_intent)
+        spec = repository.get_task_spec(selected["task_id"])
+        return {
+            "mode": "auto",
+            "task_id": spec.task_id,
+            "display_name": spec.display_name,
+            "confidence": selected["confidence"],
+            "intent": requested_intent,
+            "intent_label": _TASK_INTENT_LABELS[requested_intent],
+            "reasons": selected["reasons"],
+            "alternatives": selected["alternatives"],
+        }
+
+    slab_like = upload.periodic and _looks_like_slab(upload.cell_lengths)
+    if not upload.periodic:
+        recommended = "vibrational_analysis_molecule"
+        reasons = ["Detected a non-periodic structure. The current CP2K pack only exposes a molecular vibration workflow for isolated species."]
+        confidence = "low"
+        alternatives: list[dict[str, str]] = []
+    elif slab_like:
+        recommended = "geo_opt_slab_xy"
+        reasons = ["Detected a slab-like cell with a clear non-periodic direction, so the dedicated XY-periodic slab geometry optimization is the safest default."]
+        confidence = "high"
+        alternatives = [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Use this if you only want a single-point metallic/slab electronic check instead of a relaxation."}]
+    elif material_profile == "f_element_correlated":
+        recommended = "sp_periodic_kpoints_smearing"
+        reasons = ["Detected f-block chemistry. A smearing-enabled static workflow is the most conservative automatic starting point before manually choosing spin / DFT+U / correlation settings."]
+        confidence = "medium"
+        alternatives = [
+            {"task_id": "geo_opt_crystal_kpoints", "reason": "Use this only if you explicitly want a geometry optimization and have confirmed the electronic treatment."},
+            {"task_id": "geo_opt_periodic_gamma_ot", "reason": "Only use Gamma/OT if the cell is large and you know the system is not metallic."},
+        ]
+    elif material_profile == "metallic_risk":
+        recommended = "sp_periodic_kpoints_smearing"
+        reasons = ["Detected metallic-risk chemistry, so a smearing-enabled explicit-k static workflow is a safer automatic first task than a Gamma/OT relaxation."]
+        confidence = "medium"
+        alternatives = [
+            {"task_id": "geo_opt_crystal_kpoints", "reason": "Choose this if you still want a geometry optimization on a compact bulk cell."},
+            {"task_id": "geo_opt_slab_xy", "reason": "Choose this for slab / 2D systems that also need smearing."},
+        ]
+    elif material_profile == "bulk_large_cell_supercell":
+        recommended = "geo_opt_periodic_gamma_ot"
+        reasons = ["The structure looks like a relatively large periodic supercell, so Gamma-only OT geometry optimization is the most natural automatic starter task."]
+        confidence = "high"
+        alternatives = [
+            {"task_id": "sp_periodic_gamma_ot", "reason": "Use this if you only want a static electronic/force evaluation before any relaxation."},
+            {"task_id": "pdos_gamma_supercell", "reason": "Use this if the uploaded structure is already the supercell intended for Gamma-point DOS/PDOS."},
+        ]
+    else:
+        recommended = "geo_opt_crystal_kpoints"
+        reasons = ["The structure looks like a compact bulk crystal cell, so a k-point geometry optimization is the default automatic starter task."]
+        confidence = "high"
+        alternatives = [
+            {"task_id": "sp_periodic_kpoints_smearing", "reason": "Use this if you only want a static single-point electronic check."},
+            {"task_id": "band_structure_kpath", "reason": "Use this after a converged ground-state workflow when you explicitly want band structure."},
+        ]
+
+    spec = repository.get_task_spec(recommended)
+    return {
+        "mode": "auto",
+        "task_id": spec.task_id,
+        "display_name": spec.display_name,
+        "confidence": confidence,
+        "intent": requested_intent,
+        "intent_label": _TASK_INTENT_LABELS[requested_intent],
+        "reasons": reasons,
+        "alternatives": alternatives,
+    }
+
+
+def _normalize_task_intent(value: str | None) -> str:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return "auto"
+    if raw not in _TASK_INTENT_CHOICES:
+        raise RuntimeError(f"Unsupported task intent: {value}")
+    return raw
+
+
+def _select_task_for_intent(
+    upload: _UploadedStructure,
+    *,
+    material_profile: str,
+    task_intent: str,
+) -> dict[str, Any]:
+    slab_like = upload.periodic and _looks_like_slab(upload.cell_lengths)
+    if task_intent == "vibration":
+        return {
+            "task_id": "vibrational_analysis_molecule",
+            "confidence": "high" if (not upload.periodic) else "low",
+            "reasons": [
+                "Vibration intent explicitly requested.",
+                "The current CP2K pack only exposes a molecular vibrational-analysis workflow."
+                if not upload.periodic
+                else "The current pack does not expose a periodic phonon workflow, so the molecular vibration template is only a placeholder and likely not appropriate for periodic crystals.",
+            ],
+            "alternatives": [],
+        }
+    if task_intent == "aimd":
+        return {
+            "task_id": "aimd_nvt_gamma",
+            "confidence": "medium",
+            "reasons": [
+                "AIMD intent explicitly requested.",
+                "NVT is used as the default MD starter workflow; switch to AIMD NPT_I manually if you specifically need isotropic barostat coupling.",
+            ],
+            "alternatives": [{"task_id": "aimd_npt_i_gamma", "reason": "Use NPT_I for bulk systems when isotropic pressure control is desired."}],
+        }
+    if task_intent == "band":
+        return {
+            "task_id": "band_structure_kpath",
+            "confidence": "high" if (upload.periodic and not slab_like) else "low",
+            "reasons": [
+                "Band-structure intent explicitly requested.",
+                "This workflow assumes a crystalline periodic phase with a meaningful high-symmetry path."
+                if upload.periodic and not slab_like
+                else "Band structure on a slab / non-periodic system may need a custom reciprocal-space path and extra manual care.",
+            ],
+            "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Run a static k-point calculation first if you only need a converged ground-state electronic step."}],
+        }
+    if task_intent == "dos_pdos":
+        return {
+            "task_id": "pdos_gamma_supercell",
+            "confidence": "high" if material_profile in {"bulk_large_cell_supercell", "f_element_correlated"} else "medium",
+            "reasons": [
+                "DOS / PDOS intent explicitly requested.",
+                "The current pack provides a Gamma-supercell PDOS workflow, so the uploaded structure should already be a sufficiently large supercell for this to be publication-quality.",
+            ],
+            "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Use a static k-point workflow first if the uploaded structure is still a primitive small cell."}],
+        }
+    if task_intent == "cell_opt":
+        if not upload.periodic:
+            return {
+                "task_id": "vibrational_analysis_molecule",
+                "confidence": "low",
+                "reasons": ["Cell optimization was requested, but the uploaded structure is non-periodic and the current CP2K pack has no molecular cell-optimization workflow."],
+                "alternatives": [],
+            }
+        if slab_like:
+            return {
+                "task_id": "geo_opt_slab_xy",
+                "confidence": "low",
+                "reasons": ["Cell optimization was requested, but the structure looks slab-like and the pack does not expose a slab cell-optimization workflow. Falling back to slab geometry optimization."],
+                "alternatives": [{"task_id": "cell_opt_crystal_kpoints", "reason": "Only use this if the system is truly 3D bulk and not a slab with vacuum."}],
+            }
+        return {
+            "task_id": "cell_opt_crystal_kpoints",
+            "confidence": "high" if material_profile == "bulk_small_cell_crystal" else "medium",
+            "reasons": ["Cell-optimization intent explicitly requested."],
+            "alternatives": [{"task_id": "geo_opt_periodic_gamma_ot" if material_profile == "bulk_large_cell_supercell" else "geo_opt_crystal_kpoints", "reason": "Use a fixed-cell relaxation first if you want a cheaper pre-relax before cell optimization."}],
+        }
+    if task_intent == "static":
+        if not upload.periodic:
+            return {
+                "task_id": "vibrational_analysis_molecule",
+                "confidence": "low",
+                "reasons": ["Static intent was requested, but the current pack does not expose a dedicated non-periodic single-point molecular workflow."],
+                "alternatives": [],
+            }
+        if slab_like:
+            return {
+                "task_id": "sp_periodic_kpoints_smearing",
+                "confidence": "medium",
+                "reasons": ["Static intent on a slab-like structure maps best to the explicit-k smearing workflow."],
+                "alternatives": [{"task_id": "geo_opt_slab_xy", "reason": "Use this if you actually want a structural relaxation instead of a static electronic step."}],
+            }
+        if material_profile == "bulk_large_cell_supercell":
+            return {
+                "task_id": "sp_periodic_gamma_ot",
+                "confidence": "high",
+                "reasons": ["Static intent on a large supercell maps naturally to the Gamma-only OT single-point workflow."],
+                "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Choose this if the system turns out to be metallic or if explicit k-point sampling is still needed."}],
+            }
+        return {
+            "task_id": "sp_periodic_kpoints_smearing",
+            "confidence": "high" if material_profile in {"metallic_risk", "f_element_correlated"} else "medium",
+            "reasons": ["Static intent on a compact or electronically nontrivial bulk structure maps to the explicit-k single-point workflow."],
+            "alternatives": [{"task_id": "sp_periodic_gamma_ot", "reason": "Use this only for large insulating cells and supercells."}],
+        }
+    if task_intent == "relax":
+        if not upload.periodic:
+            return {
+                "task_id": "vibrational_analysis_molecule",
+                "confidence": "low",
+                "reasons": ["Relax intent was requested, but the current pack does not expose a non-periodic molecular geometry optimization workflow."],
+                "alternatives": [],
+            }
+        if slab_like:
+            return {
+                "task_id": "geo_opt_slab_xy",
+                "confidence": "high",
+                "reasons": ["Relax intent on a slab-like structure maps to the dedicated slab geometry-optimization workflow."],
+                "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Use this if you only want a static electronic step on the slab."}],
+            }
+        if material_profile == "bulk_large_cell_supercell":
+            return {
+                "task_id": "geo_opt_periodic_gamma_ot",
+                "confidence": "high",
+                "reasons": ["Relax intent on a large supercell maps to the Gamma-only OT geometry optimization."],
+                "alternatives": [{"task_id": "geo_opt_crystal_kpoints", "reason": "Use explicit k-points instead if the cell is not actually large or if the system is electronically tricky."}],
+            }
+        return {
+            "task_id": "geo_opt_crystal_kpoints",
+            "confidence": "high" if material_profile == "bulk_small_cell_crystal" else "medium",
+            "reasons": ["Relax intent on a compact periodic crystal maps to the explicit-k geometry optimization workflow."],
+            "alternatives": [{"task_id": "geo_opt_periodic_gamma_ot", "reason": "Choose Gamma/OT only when the cell is large and the system is clearly insulating."}],
+        }
+    raise RuntimeError(f"Unsupported task intent: {task_intent}")
+
+
+def _infer_material_profile(upload: _UploadedStructure, *, task_id: str) -> tuple[str, list[str]]:
+    reasons: list[str] = []
+    symbols = set(upload.unique_symbols)
+    natoms = len(upload.positions)
+    min_len = min((value for value in upload.cell_lengths if value > 0), default=0.0)
+    if task_id == "vibrational_analysis_molecule" or not upload.periodic:
+        return "molecule_isolated", ["Non-periodic molecule/cluster workflow."]
+    if symbols & _F_ELEMENT_SET:
+        f_text = ", ".join(sorted(symbols & _F_ELEMENT_SET))
+        return "f_element_correlated", [f"Detected f-block element(s): {f_text}."]
+    if task_id == "geo_opt_slab_xy" or _looks_like_slab(upload.cell_lengths):
+        reasons.append("Detected slab-like cell geometry or slab-specific task selection.")
+        if symbols & _TRANSITION_METAL_SET:
+            reasons.append("Contains transition-metal species, so smearing/denser k-mesh may still be needed.")
+        return "slab_2d", reasons
+    if symbols & _TRANSITION_METAL_SET:
+        tm_text = ", ".join(sorted(symbols & _TRANSITION_METAL_SET))
+        return "metallic_risk", [f"Contains transition-metal species ({tm_text}); treat as metallic-risk until proven otherwise."]
+    if natoms >= 24 or min_len >= 8.5:
+        return "bulk_large_cell_supercell", [f"Periodic bulk cell is relatively large (natoms={natoms}, min cell length={min_len:.2f} A)."]
+    return "bulk_small_cell_crystal", [f"Periodic crystalline cell is compact (natoms={natoms}, min cell length={min_len:.2f} A)."]
+
+
+def _build_precision_policy(material_profile: str, *, task_id: str) -> dict[str, Any]:
+    family = _task_precision_family(task_id)
+    profile_table = {
+        "molecule_isolated": {
+            "label": "Molecule baseline",
+            "kspacing": None,
+            "cutoff": 700,
+            "rel_cutoff": 70,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 120,
+            "added_mos": 8,
+            "elec_temp": 300,
+            "notes": ["No periodic k-mesh is used for isolated molecular workflows."],
+        },
+        "slab_2d": {
+            "label": "2D/slab balanced",
+            "kspacing": {"relax": 0.16, "cell_opt": 0.16, "static": 0.14, "electronic": 0.12, "aimd": 0.16},
+            "cutoff": 700,
+            "rel_cutoff": 70,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 120,
+            "added_mos": 16,
+            "elec_temp": 300,
+            "notes": ["Use denser in-plane sampling while keeping kz=1 for slab tasks."],
+        },
+        "bulk_small_cell_crystal": {
+            "label": "Bulk small-cell balanced",
+            "kspacing": {"relax": 0.18, "cell_opt": 0.16, "static": 0.14, "electronic": 0.12, "aimd": 0.18},
+            "cutoff": 700,
+            "rel_cutoff": 70,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 120,
+            "added_mos": 12,
+            "elec_temp": 300,
+            "notes": ["Compact bulk cells get denser reciprocal-space sampling by default."],
+        },
+        "bulk_large_cell_supercell": {
+            "label": "Bulk large-cell / supercell",
+            "kspacing": {"relax": 0.20, "cell_opt": 0.18, "static": 0.16, "electronic": 0.14, "aimd": 0.20},
+            "cutoff": 650,
+            "rel_cutoff": 70,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 110,
+            "added_mos": 12,
+            "elec_temp": 300,
+            "notes": ["Large supercells can usually relax with slightly looser k-spacing than primitive small cells."],
+        },
+        "metallic_risk": {
+            "label": "Metallic-risk conservative",
+            "kspacing": {"relax": 0.15, "cell_opt": 0.14, "static": 0.12, "electronic": 0.10, "aimd": 0.15},
+            "cutoff": 750,
+            "rel_cutoff": 80,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 160,
+            "added_mos": 24,
+            "elec_temp": 400,
+            "notes": ["Metallic-risk defaults tighten k-spacing and leave extra empty states plus smearing headroom."],
+        },
+        "f_element_correlated": {
+            "label": "f-element cautious",
+            "kspacing": {"relax": 0.16, "cell_opt": 0.15, "static": 0.12, "electronic": 0.10, "aimd": 0.16},
+            "cutoff": 800,
+            "rel_cutoff": 80,
+            "eps_scf": "1.0E-6",
+            "eps_default": "1.0E-10",
+            "max_scf": 180,
+            "added_mos": 28,
+            "elec_temp": 500,
+            "notes": ["f-element systems often need tighter grids and extra SCF headroom before any DFT+U tuning."],
+        },
+    }
+    data = profile_table[material_profile]
+    spacing = data["kspacing"]
+    if isinstance(spacing, dict):
+        resolved_spacing = float(spacing.get(family, spacing.get("static", 0.16)))
+    else:
+        resolved_spacing = spacing
+    return {
+        "material_profile": material_profile,
+        "task_family": family,
+        "label": data["label"],
+        "kpoint_spacing_ang_inv": resolved_spacing,
+        "cutoff_ry": int(data["cutoff"]),
+        "rel_cutoff_ry": int(data["rel_cutoff"]),
+        "eps_scf": str(data["eps_scf"]),
+        "eps_default": str(data["eps_default"]),
+        "max_scf": int(data["max_scf"]),
+        "added_mos": int(data["added_mos"]),
+        "electronic_temperature_k": int(data["elec_temp"]),
+        "notes": list(data["notes"]),
+    }
+
+
+def _material_profile_warnings(material_profile: dict[str, Any], *, task_id: str) -> list[str]:
+    warnings: list[str] = []
+    profile = material_profile["profile"]
+    if profile == "metallic_risk" and task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot", "aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+        warnings.append("Material profile suggests metallic risk, but the selected task is Gamma/OT-oriented. Consider a smearing-enabled workflow if the system is actually metallic or very small-gap.")
+    if profile == "slab_2d" and task_id not in {"geo_opt_slab_xy", "band_structure_kpath", "sp_periodic_kpoints_smearing"}:
+        warnings.append("Material profile looks slab-like. For surface relaxations, the dedicated slab template is usually safer than 3D bulk templates.")
+    return warnings
+
+
+def _apply_parameter_overrides(parameters: dict[str, Any], overrides: dict[str, Any] | None) -> dict[str, Any]:
+    if not overrides:
+        return parameters
+    updated = dict(parameters)
+    for key, raw_value in overrides.items():
+        name = str(key or "").strip().upper()
+        if not name or name not in _EDITABLE_PARAMETER_KINDS:
+            continue
+        text = str(raw_value or "").strip()
+        if not text:
+            continue
+        updated[name] = _coerce_parameter_override(name, text)
+    return updated
+
+
+def _coerce_parameter_override(name: str, raw_value: str) -> Any:
+    kind = _EDITABLE_PARAMETER_KINDS[name]
+    if kind == "bool":
+        normalized = raw_value.strip().lower()
+        if normalized in {"t", "true", "1", "yes", "on"}:
+            return "T"
+        if normalized in {"f", "false", "0", "no", "off"}:
+            return "F"
+        raise RuntimeError(f"Invalid boolean override for {name}: {raw_value}")
+    if kind == "int":
+        return int(float(raw_value))
+    if kind == "float":
+        return float(raw_value)
+    return raw_value
+
+
+def _extract_parameter_values(parameters: dict[str, Any]) -> dict[str, Any]:
+    values: dict[str, Any] = {}
+    for key in _EDITABLE_PARAMETER_KINDS:
+        if key in parameters:
+            values[key] = parameters[key]
+    return values
+
+
+def _build_task_advice(
+    repository: Cp2kTaskRepository,
+    upload: _UploadedStructure,
+    *,
+    task_id: str,
+    material_profile: str,
+) -> dict[str, Any]:
+    reasons: list[str] = []
+    alternatives: list[dict[str, str]] = []
+    fit = "good"
+    spec = repository.get_task_spec(task_id)
+    periodicity = spec.applicability.periodicity
+    if material_profile == "slab_2d":
+        if periodicity != "XY":
+            fit = "mismatch"
+            reasons.append("The uploaded structure looks slab-like, but the selected task is not the dedicated XY-periodic slab workflow.")
+            alternatives.append({"task_id": "geo_opt_slab_xy", "reason": "Use the slab-specific template with PERIODIC XY and MT Poisson solver."})
+        else:
+            reasons.append("The slab-like structure matches the dedicated XY-periodic task.")
+    elif material_profile == "molecule_isolated":
+        if periodicity != "NONE":
+            fit = "mismatch"
+            reasons.append("The selected task expects a periodic structure, but the inferred material profile is molecular / non-periodic.")
+            alternatives.append({"task_id": "vibrational_analysis_molecule", "reason": "Use the molecular template for isolated species or vibrational analysis."})
+        else:
+            reasons.append("The isolated molecular profile is consistent with the selected non-periodic task.")
+    else:
+        if periodicity == "NONE":
+            fit = "mismatch"
+            reasons.append("The selected task is non-periodic, but the uploaded structure is periodic.")
+    if material_profile in {"metallic_risk", "f_element_correlated"}:
+        if spec.applicability.gamma_only and not spec.applicability.metal_ok:
+            fit = "risky" if fit == "good" else fit
+            reasons.append("The selected task is Gamma/OT-oriented and not marked metal-friendly, while the material profile suggests metallic or strongly correlated behavior.")
+            if task_id.startswith("sp_"):
+                alternatives.append({"task_id": "sp_periodic_kpoints_smearing", "reason": "Smearing-enabled static workflow is safer for metallic-risk systems."})
+            elif task_id.startswith("geo_opt_") or task_id == "cell_opt_crystal_kpoints":
+                alternatives.append({"task_id": "geo_opt_slab_xy" if material_profile == "slab_2d" else "sp_periodic_kpoints_smearing", "reason": "Consider a smearing-enabled workflow or a more conservative pre-relax for metallic-risk systems."})
+            elif task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+                reasons.append("Current AIMD templates are still Gamma-oriented; verify that Gamma-only BOMD is physically acceptable for this system.")
+    if material_profile == "bulk_large_cell_supercell" and task_id in {"sp_periodic_kpoints_smearing", "geo_opt_crystal_kpoints", "cell_opt_crystal_kpoints"}:
+        fit = "risky" if fit == "good" else fit
+        reasons.append("The structure looks like a large supercell. Explicit k-point sampling may be overkill; Gamma-only large-cell workflows can be cheaper if the system is insulating.")
+        if task_id.startswith("sp_"):
+            alternatives.append({"task_id": "sp_periodic_gamma_ot", "reason": "Large insulating supercells often use Gamma-only OT static calculations."})
+        if task_id.startswith("geo_opt_"):
+            alternatives.append({"task_id": "geo_opt_periodic_gamma_ot", "reason": "Large insulating supercells often relax with Gamma-only OT geometry optimization."})
+    if material_profile == "bulk_small_cell_crystal" and task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot"}:
+        fit = "risky" if fit == "good" else fit
+        reasons.append("The cell looks compact for a Gamma-only bulk workflow. Explicit Monkhorst-Pack sampling is usually safer for small primitive cells.")
+        if task_id.startswith("sp_"):
+            alternatives.append({"task_id": "sp_periodic_kpoints_smearing", "reason": "Use explicit k-points for small-cell static calculations."})
+        if task_id.startswith("geo_opt_"):
+            alternatives.append({"task_id": "geo_opt_crystal_kpoints", "reason": "Use explicit k-points for small-cell bulk relaxations."})
+    if task_id == "band_structure_kpath":
+        reasons.append("Band structure generation is only meaningful if the CIF represents a crystalline periodic phase with a sensible symmetry path.")
+    if task_id == "pdos_gamma_supercell":
+        reasons.append("PDOS gamma-supercell is most appropriate when the uploaded CIF is already a sufficiently large supercell.")
+
+    deduped: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in alternatives:
+        task_key = item["task_id"]
+        if task_key == task_id or task_key in seen:
+            continue
+        seen.add(task_key)
+        deduped.append(item)
+
+    if not reasons:
+        reasons.append("The selected task is broadly compatible with the inferred structure and material profile.")
+
+    return {
+        "fit": fit,
+        "fit_label": {"good": "Good Fit", "risky": "Use With Care", "mismatch": "Likely Mismatch"}[fit],
+        "reasons": reasons,
+        "alternatives": deduped,
+    }
+
+
+def _task_precision_family(task_id: str) -> str:
+    if task_id in {"geo_opt_periodic_gamma_ot", "geo_opt_crystal_kpoints", "geo_opt_slab_xy"}:
+        return "relax"
+    if task_id == "cell_opt_crystal_kpoints":
+        return "cell_opt"
+    if task_id in {"sp_periodic_gamma_ot", "sp_periodic_kpoints_smearing"}:
+        return "static"
+    if task_id in {"band_structure_kpath", "pdos_gamma_supercell"}:
+        return "electronic"
+    if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+        return "aimd"
+    return "static"
+
+
+def _kmesh_parameters(upload: _UploadedStructure, *, task_id: str, material_profile: str) -> dict[str, int]:
+    kx, ky, kz = _suggested_kmesh(
+        upload,
+        target_spacing_ang_inv=_kpoint_spacing_for_task(task_id, material_profile),
+    )
     return {"KX": kx, "KY": ky, "KZ": kz}
 
 
 def _suggested_kmesh(
     upload: _UploadedStructure,
     *,
+    target_spacing_ang_inv: float,
     periodic_axes: tuple[int, ...] = (0, 1, 2),
 ) -> tuple[int, int, int]:
     counts = [1, 1, 1]
     for index in periodic_axes:
         reciprocal_length = float(upload.reciprocal_lengths[index] or 0.0)
-        suggested = int(round(reciprocal_length / 0.35))
+        suggested = int(math.ceil((reciprocal_length / target_spacing_ang_inv) - 1.0e-9))
         counts[index] = max(1, min(12, suggested if suggested > 0 else 1))
     return counts[0], counts[1], counts[2]
+
+
+def _kpoint_spacing_for_task(task_id: str, material_profile: str) -> float:
+    return float(_build_precision_policy(material_profile, task_id=task_id)["kpoint_spacing_ang_inv"] or 0.20)
 
 
 def _build_band_path_block(upload: _UploadedStructure) -> tuple[str, int]:

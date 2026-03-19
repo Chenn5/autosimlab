@@ -19,7 +19,7 @@ from autosimlab.monitoring import detect_cp2k_monitor_context
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
-PACK_ROOT = ROOT.parent / "autosimlab_cp2k_codex_pack"
+PACK_ROOT = ROOT / "autosimlab_cp2k_codex_pack"
 FIXTURES = ROOT / "tests" / "fixtures" / "cp2k"
 
 

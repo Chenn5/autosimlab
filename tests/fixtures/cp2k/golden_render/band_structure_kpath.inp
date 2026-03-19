@@ -92,10 +92,10 @@
         FILE_NAME band_structure_kpath.bs
         ADDED_MOS 12
         &KPOINTS
-  SCHEME LINEAR 10
-  FULL_GRID .TRUE.
-  PROGRAM_GEO
-&END KPOINTS
+          SCHEME LINEAR 10
+          FULL_GRID .TRUE.
+          PROGRAM_GEO
+        &END KPOINTS
 
       &END BAND_STRUCTURE
     &END PRINT
@@ -110,14 +110,14 @@
 
     &COORD
       Si 0.0 0.0 0.0
-Si 1.25 1.25 1.25
+      Si 1.25 1.25 1.25
 
     &END COORD
 
     &KIND Si
-  BASIS_SET DZVP-MOLOPT-SR-GTH
-  POTENTIAL GTH-PBE-q4
-&END KIND
+      BASIS_SET DZVP-MOLOPT-SR-GTH
+      POTENTIAL GTH-PBE-q4
+    &END KIND
 
   &END SUBSYS
 &END FORCE_EVAL

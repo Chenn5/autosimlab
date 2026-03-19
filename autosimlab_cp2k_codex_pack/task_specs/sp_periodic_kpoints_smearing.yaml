@@ -1,0 +1,162 @@
+schema_version: 1
+task_id: sp_periodic_kpoints_smearing
+display_name: 周期小晶胞金属/小带隙单点（k 点 + smearing）
+summary: 面向金属、半金属、小带隙或必须显式 k 点积分的小晶胞晶体单点/取力任务。
+template: templates/sp_periodic_kpoints_smearing.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: false
+  metal_ok: true
+  charged_periodic_ok: false
+  default_spin_assumption: 需人工确认是否自旋极化
+  not_suitable_for:
+  - 超大 Γ 点绝缘体超胞（通常比 OT 更贵）
+  - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- ADDED_MOS
+- ELEC_TEMP_K
+- KX
+- KY
+- KZ
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+    purpose: 主日志、成功/失败判断、SCF 状态
+  - path: '{{PROJECT}}-forces.dat'
+    required: true
+    glob: false
+    produced_by: FORCE_EVAL/PRINT/FORCES
+    parser: cp2k_force_eval_forces_dat
+    purpose: 最终力向量
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+    purpose: 波函数暖启动
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+    purpose: 历史波函数快照
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  metrics:
+  - id: out_freshness
+    what: 主输出最近一次写入时间
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+    notes: 适用于 live monitor 的基本活性检查；FLUSH_SHOULD_FLUSH=T 时更可靠。
+  - id: fatal_markers
+    what: 主输出中的致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+    notes: 建议检查 ABORT / SCF run NOT converged / NaN / Cholesky 失败等标志。
+  - id: scf_convergence
+    what: SCF 是否已经收敛
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      last_scf_status_in:
+      - running
+      - converged
+    warn_if:
+      near_max_scf_ratio_gt: 0.8
+    stop_if:
+      last_scf_status_eq: not_converged
+    notes: 若接近 MAX_SCF 仍未收敛，应触发人工检查 cutoff、smearing、自旋和初猜。
+  - id: final_wfn_written
+    what: wfn 文件是否已写出
+    source_files:
+    - '{{PROJECT}}.wfn'
+    parser: file_exists
+    continue_if:
+      exists: true
+    warn_if:
+      exists: false
+    notes: 单点任务完成前该指标可能为 false；完成后应为 true。
+  - id: kmesh_and_smearing_cost
+    what: k 点和 smearing 相关的成本风险
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    warn_if:
+      heuristic_cost_score_gt: 1.0
+    notes: 建议预估成本 ~ KX*KY*KZ*(1+ADDED_MOS_factor)。该指标更适合预运行或提交前检查。
+  continue_decision:
+  - 主输出持续刷新，且未出现 fatal markers，且 SCF 尚未明确失败。
+  cost_acceptability:
+    online_rules:
+    - 如果主输出在长时间内只显示 SCF 迭代但迟迟不收敛，且 near_max_scf_ratio > 0.8，则判为成本偏高。
+    - 若外部提交器提供 walltime_budget_hours，则当 elapsed_hours > 0.9 * budget 且仍未收敛时，建议停止并调参后重投。
+    needs_external_context:
+    - walltime_budget_hours (optional)
+restart:
+  resume_level: warm_restart_only
+  description: 没有可靠的任务级精确续跑；可用 {{PROJECT}}.wfn 作为初猜重新提交同一任务或后续任务。
+  primary_files:
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: false
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+    fallback_if_latest_missing: 选择最新的 {{PROJECT}}-wfn-history*
+  notes:
+  - 单点任务通常不做“精确续跑”，而是用 wfn 暖启动重新提交。
+  - 若结构不变，该策略对后续 GEO_OPT、DOS、BAND 也适用。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}-forces.dat'
+  derived_tables:
+  - final_total_energy
+  - force_norm_statistics(max/rms/mean)
+  - scf_converged_flag
+  - fermi_level_if_available
+  plots:
+  - id: force_norm_histogram
+    title: 最终力模长分布
+    kind: histogram
+    sources:
+    - '{{PROJECT}}-forces.dat'
+    x: force_norm
+    y: count
+    output_png: '{{PROJECT}}-force-hist.png'
+    notes: 当该单点任务用作预筛选或几何优化前体时很有用。
+  analysis_notes:
+  - 若要做 SCF 收敛曲线图，建议在真实部署中为调试模式增加更详细的 SCF iteration print；默认模板不强制开启。
+input_file_settings_that_enable_outputs:
+- FORCE_EVAL/PRINT/FORCES
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

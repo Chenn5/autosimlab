@@ -79,6 +79,7 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 ## 目录结构
 
 ```text
+autosimlab_cp2k_codex_pack/   # in-repo CP2K task contracts, templates, and specs
 config/net/                 # sample config only
 docs/                       # developer docs
 scripts/
@@ -100,6 +101,10 @@ AutoSimLab Remote Access.app/
 当前 CP2K spec-driven 实现的开发者说明见：
 
 - `docs/CP2K_DEVELOPER_GUIDE.md`
+
+CP2K 相关 task pack 已随仓库一并维护在：
+
+- `autosimlab_cp2k_codex_pack/`
 
 这份文档覆盖：
 

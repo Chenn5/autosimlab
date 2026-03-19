@@ -1,0 +1,16 @@
+schema_version: 1
+status_priority:
+- FAILED
+- STALLED_HARD
+- STOP_RECOMMENDED
+- RUNNING_WARN
+- RUNNING_HEALTHY
+- FINISHED_OK
+aggregation_logic:
+- 如果 cp2k_main_out.success_found=true 且没有 fatal markers，则状态为 FINISHED_OK。
+- 如果任一 stop_if 命中，则状态为 STOP_RECOMMENDED；若同时存在 stale>hard，则升级为 STALLED_HARD。
+- 如果只命中 warn_if，则状态为 RUNNING_WARN。
+- 否则只要 sentinel files 仍在刷新，就视为 RUNNING_HEALTHY。
+implementation_notes:
+- 优先使用结构化输出文件（.ener / extxyz / forces.xyz / cell.dat），再用 .out 补齐失败与结束标志。
+- 不要把单个 warn 就直接杀任务；只有 fatal 或明确 stop_if 才建议停止。

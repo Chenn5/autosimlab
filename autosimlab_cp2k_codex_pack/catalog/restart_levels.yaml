@@ -1,0 +1,18 @@
+schema_version: 1
+levels:
+  exact_resume:
+    meaning: 用主 restart 文件恢复任务状态；适合 GEO_OPT/CELL_OPT/MD。
+    required_inputs:
+    - EXT_RESTART/RESTART_FILE_NAME
+    - SCF_GUESS RESTART
+    - WFN_RESTART_FILE_NAME
+  warm_restart_only:
+    meaning: 无法恢复到中断前的精确任务状态，只能用 wfn 暖启动重跑。
+    required_inputs:
+    - SCF_GUESS RESTART
+    - WFN_RESTART_FILE_NAME
+  rerun_only:
+    meaning: 默认按整任务重跑处理；仅复用 wfn 以降低重新开始的 SCF 成本。
+    required_inputs:
+    - SCF_GUESS RESTART
+    - WFN_RESTART_FILE_NAME

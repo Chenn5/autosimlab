@@ -1,0 +1,241 @@
+schema_version: 1
+task_id: aimd_nvt_gamma
+display_name: AIMD NVT（Γ 点大胞）
+summary: 带标准 .out + .ener + trajectory + restart + wfn 的 NVT AIMD 模板。
+template: templates/aimd_nvt_gamma.inp.j2
+applicability:
+  periodicity: XYZ
+  gamma_only: true
+  metal_ok: false
+  charged_periodic_ok: false
+  default_spin_assumption: 中性、闭壳层或已确认自旋
+  not_suitable_for:
+  - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
+  - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- MD_STEPS
+- TIMESTEP_FS
+- TEMPERATURE_K
+- THERMO_TIMECON_FS
+- ENERGY_EVERY
+- TRAJ_EVERY
+- CELL_EVERY
+- RESTART_EVERY
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+    purpose: 主日志、SCF 异常、完成标志
+  - path: '{{PROJECT}}.ener'
+    required: true
+    glob: false
+    produced_by: MOTION/MD/PRINT/ENERGY
+    parser: cp2k_ener_table
+    purpose: 时间、温度、能量、cpu_time_per_step
+  - path: '{{PROJECT}}-pos.extxyz'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/TRAJECTORY
+    parser: extxyz_multiframe
+    purpose: AIMD 轨迹
+  - path: '{{PROJECT}}-cell.dat'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/CELL
+    parser: cp2k_cell_table
+    purpose: 晶胞轨迹（NVT 也保留，便于统一接口）
+  - path: '{{PROJECT}}.restart'
+    required: true
+    glob: false
+    produced_by: MOTION/PRINT/RESTART
+    parser: cp2k_restart_text
+    purpose: 精确续跑状态
+  - path: '{{PROJECT}}-restart-history*'
+    required: false
+    glob: true
+    produced_by: MOTION/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+    purpose: 波函数续跑/暖启动
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+monitoring:
+  poll_interval_seconds: 30
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  - '{{PROJECT}}.ener'
+  - '{{PROJECT}}.restart'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 600
+    warn_if:
+      age_gt_s: 600
+    stop_if:
+      age_gt_s: 1800
+  - id: ener_freshness
+    what: .ener 刷新
+    source_files:
+    - '{{PROJECT}}.ener'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 600
+    warn_if:
+      age_gt_s: 600
+    stop_if:
+      age_gt_s: 1800
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: md_step_progress
+    what: MD 步数推进
+    source_files:
+    - '{{PROJECT}}.ener'
+    parser: cp2k_ener_table
+    continue_if:
+      step_count_gte: 1
+    warn_if:
+      step_fraction_gt: 0.9
+  - id: temperature_control
+    what: 目标温度控制
+    source_files:
+    - '{{PROJECT}}.ener'
+    parser: cp2k_ener_table
+    continue_if:
+      rolling_rel_dev_lte: 0.2
+      ignore_first_steps: 20
+    warn_if:
+      rolling_rel_dev_gt: 0.2
+      ignore_first_steps: 20
+    stop_if:
+      rolling_rel_dev_gt: 0.5
+      ignore_first_steps: 50
+    notes: NVT 不要求总能严格守恒；温度偏离才是首要健康指标。
+  - id: cpu_time_per_step_growth
+    what: 每步 CPU 时间增长
+    source_files:
+    - '{{PROJECT}}.ener'
+    parser: cp2k_ener_table
+    continue_if:
+      rolling_median_growth_lte: 3.0
+      reference_window_steps: 20
+    warn_if:
+      rolling_median_growth_gt: 3.0
+      reference_window_steps: 20
+    stop_if:
+      rolling_median_growth_gt: 5.0
+      reference_window_steps: 20
+    notes: 用于识别 SCF 逐步恶化、邻居列表退化或节点异常。
+  - id: restart_freshness
+    what: restart 刷新
+    source_files:
+    - '{{PROJECT}}.restart'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 1800
+    warn_if:
+      age_gt_s: 1800
+  continue_decision:
+  - 步数稳定推进、温度控制正常、cpu_time_per_step 没有异常飙升时继续。
+  cost_acceptability:
+    online_rules:
+    - 若提供 walltime_budget_hours，则用 recent_median_cpu_time_per_step × remaining_steps
+      做剩余成本估计；超过预算时预警。
+    - 即使没有预算，也要在 cpu_time_per_step 超过前 20 步中位数 3 倍时预警，5 倍时建议停下排查。
+    needs_external_context:
+    - walltime_budget_hours (optional)
+restart:
+  resume_level: exact_resume
+  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；对 MD/NPT 将同时恢复坐标、速度、热浴/压浴等可重启状态。
+  primary_files:
+  - '{{PROJECT}}.restart'
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-restart-history*'
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: true
+    top_level_restart_file_name: '{{PROJECT}}.restart'
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+    notes: MD 模板已开启 FORCE_LAST + ADD_LAST；遇到 walltime 或 EXIT 时更容易拿到最后一帧输出。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.ener'
+  - '{{PROJECT}}-pos.extxyz'
+  - '{{PROJECT}}-cell.dat'
+  - '{{PROJECT}}.out'
+  derived_tables:
+  - temperature_vs_time
+  - kinetic_potential_total_energy_vs_time
+  - cpu_time_per_step_vs_step
+  - final_snapshot
+  plots:
+  - id: temperature_vs_time
+    title: 温度-时间曲线
+    kind: line
+    sources:
+    - '{{PROJECT}}.ener'
+    x: time_fs
+    y: temperature_K
+    output_png: '{{PROJECT}}-temperature-vs-time.png'
+  - id: energies_vs_time
+    title: 动能/势能/总能-时间曲线
+    kind: line
+    sources:
+    - '{{PROJECT}}.ener'
+    x: time_fs
+    y:
+    - kinetic_energy
+    - potential_energy
+    - total_or_conserved_energy
+    output_png: '{{PROJECT}}-energies-vs-time.png'
+  - id: cpu_time_vs_step
+    title: 每步 CPU 时间
+    kind: line
+    sources:
+    - '{{PROJECT}}.ener'
+    x: md_step
+    y: cpu_time_per_step
+    output_png: '{{PROJECT}}-cpu-per-step.png'
+  analysis_notes:
+  - RDF/MSD 只在已知体系为液体/扩散问题且提供元素分组时再做，故不作为强制通用产物。
+input_file_settings_that_enable_outputs:
+- MOTION/MD/PRINT/FORCE_LAST
+- MOTION/MD/PRINT/ENERGY
+- MOTION/PRINT/TRAJECTORY
+- MOTION/PRINT/CELL
+- MOTION/PRINT/RESTART
+- MOTION/PRINT/RESTART_HISTORY
+- MOTION/PRINT/MEMORY_INFO
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

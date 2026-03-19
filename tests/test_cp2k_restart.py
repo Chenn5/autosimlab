@@ -10,7 +10,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-PACK_ROOT = ROOT.parent / "autosimlab_cp2k_codex_pack"
+PACK_ROOT = ROOT / "autosimlab_cp2k_codex_pack"
 FIXTURES = ROOT / "tests" / "fixtures" / "cp2k"
 
 from autosimlab.cp2k import Cp2kRestartService, Cp2kTaskRepository, PreparedStructure

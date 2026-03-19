@@ -1,0 +1,160 @@
+schema_version: 1
+task_id: vibrational_analysis_molecule
+display_name: 分子/团簇振动分析
+summary: 有限差分频率任务，输出主输出 + Cartesian eigs + Molden + Hessian。
+template: templates/vibrational_analysis_molecule.inp.j2
+applicability:
+  periodicity: NONE
+  gamma_only: true
+  metal_ok: false
+  charged_periodic_ok: true
+  default_spin_assumption: 允许分子带电，但需人工确认电荷/多重度
+  not_suitable_for:
+  - 未充分优化到驻点的结构
+  - 默认模板不面向完整周期晶体声子任务
+required_human_confirmation:
+- CHARGE
+- MULTIPLICITY
+- UKS
+- CUTOFF_RY
+- REL_CUTOFF_RY
+- EPS_SCF
+- MAX_SCF
+- DX_ANG
+- NPROC_REP
+- BOX_A
+- BOX_B
+- BOX_C
+outputs:
+  launcher_stdout: '{{PROJECT}}.out'
+  files:
+  - path: '{{PROJECT}}.out'
+    required: true
+    glob: false
+    produced_by: launcher -o
+    parser: cp2k_main_out
+  - path: '{{PROJECT}}.molden'
+    required: true
+    glob: false
+    produced_by: VIBRATIONAL_ANALYSIS/PRINT/MOLDEN_VIB
+    parser: cp2k_molden_vib
+    purpose: 振动模式可视化
+  - path: '{{PROJECT}}.eig'
+    required: true
+    glob: false
+    produced_by: VIBRATIONAL_ANALYSIS/PRINT/CARTESIAN_EIGS
+    parser: cp2k_cartesian_eigs
+    purpose: 频率和本征矢
+  - path: '{{PROJECT}}.Hessian'
+    required: true
+    glob: false
+    produced_by: VIBRATIONAL_ANALYSIS/PRINT/HESSIAN
+    parser: file_exists
+    purpose: Hessian 二进制
+  - path: '{{PROJECT}}.wfn'
+    required: true
+    glob: false
+    produced_by: DFT/SCF/PRINT/RESTART
+    parser: file_exists
+    purpose: 暖启动
+  - path: '{{PROJECT}}-wfn-history*'
+    required: false
+    glob: true
+    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
+    parser: file_glob_exists
+monitoring:
+  poll_interval_seconds: 60
+  sentinel_files:
+  - '{{PROJECT}}.out'
+  metrics:
+  - id: out_freshness
+    what: 主输出刷新
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: file_freshness
+    continue_if:
+      max_age_s: 900
+    warn_if:
+      age_gt_s: 900
+    stop_if:
+      age_gt_s: 3600
+  - id: fatal_markers
+    what: 致命关键字
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      fatal_count_eq: 0
+    stop_if:
+      fatal_count_gt: 0
+  - id: scf_convergence
+    what: 位移子任务中的 SCF 收敛
+    source_files:
+    - '{{PROJECT}}.out'
+    parser: cp2k_main_out_status
+    continue_if:
+      last_scf_status_in:
+      - running
+      - converged
+    stop_if:
+      last_scf_status_eq: not_converged
+    notes: 频率任务对 EPS_SCF 很敏感，任何 SCF 不收敛都应立即中止。
+  - id: final_artifacts_written
+    what: eig/molden/Hessian 是否最终写出
+    source_files:
+    - '{{PROJECT}}.eig'
+    - '{{PROJECT}}.molden'
+    - '{{PROJECT}}.Hessian'
+    parser: file_group_exists
+    warn_if:
+      exists_all: false
+    notes: 这些文件通常在任务尾部一次性生成。
+  continue_decision:
+  - 主输出持续刷新且没有任何 SCF 失败时继续。
+  cost_acceptability:
+    pre_run_rules:
+    - 频率任务会调用大量力计算，成本通常远高于单点；若体系较大，应优先在几何优化阶段就收紧收敛并缩小模型。
+    - 若部署中能解析已完成位移数，则可用 completed_displacements / elapsed_time 做线性外推；否则仅做 file freshness
+      监控。
+restart:
+  resume_level: rerun_only
+  description: 本模板不依赖可恢复的完整任务状态；若中断，通常从同一几何重新跑整套有限差分任务，只把 {{PROJECT}}.wfn 作为暖启动。
+  primary_files:
+  - '{{PROJECT}}.wfn'
+  fallback_files:
+  - '{{PROJECT}}-wfn-history*'
+  how_to_render:
+    set_top_level_ext_restart: false
+    set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
+    set_scf_guess: RESTART
+  notes:
+  - CP2K 文档对 MODE_SELECTIVE 提供了专门的 RESTART_FILE_NAME，但本完整有限差分模板不把“任务级精确续跑”当成默认能力。
+  - 因此中断后推荐从相同几何整任务重跑，仅复用 wfn 以降低每个位移点 SCF 成本。
+post_analysis:
+  files_used:
+  - '{{PROJECT}}.eig'
+  - '{{PROJECT}}.molden'
+  - '{{PROJECT}}.out'
+  derived_tables:
+  - frequency_list_cm-1
+  - imaginary_mode_count
+  - mode_vectors
+  plots:
+  - id: frequency_sticks
+    title: 频率 stick spectrum
+    kind: stem
+    sources:
+    - '{{PROJECT}}.eig'
+    x: mode_index
+    y: frequency_cm-1
+    output_png: '{{PROJECT}}-frequencies.png'
+  analysis_notes:
+  - 虚频计数是健康判断和结构质量判断的核心指标。
+  - Molden 文件可直接交给可视化器做模式动画。
+input_file_settings_that_enable_outputs:
+- VIBRATIONAL_ANALYSIS/PRINT/MOLDEN_VIB
+- VIBRATIONAL_ANALYSIS/PRINT/CARTESIAN_EIGS
+- VIBRATIONAL_ANALYSIS/PRINT/HESSIAN
+- DFT/SCF/PRINT/RESTART
+- DFT/SCF/PRINT/RESTART_HISTORY
+- GLOBAL/FLUSH_SHOULD_FLUSH

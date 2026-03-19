@@ -1,0 +1,171 @@
+&GLOBAL
+  PROJECT {{PROJECT}}
+  RUN_TYPE MD
+  PRINT_LEVEL MEDIUM
+  FLUSH_SHOULD_FLUSH {{FLUSH_SHOULD_FLUSH}}
+&END GLOBAL
+
+{{EXT_RESTART_BLOCK_OPTIONAL}}
+
+&FORCE_EVAL
+  METHOD Quickstep
+
+  &DFT
+{{ BASIS_SET_FILE_LINES | indent(4, true) }}
+{{ POTENTIAL_FILE_LINES | indent(4, true) }}
+
+    CHARGE {{CHARGE}}
+    MULTIPLICITY {{MULTIPLICITY}}
+    UKS {{UKS}}
+    {{WFN_RESTART_LINE_OPTIONAL}}
+
+    &MGRID
+      NGRIDS 5
+      CUTOFF {{CUTOFF_RY}}
+      REL_CUTOFF {{REL_CUTOFF_RY}}
+    &END MGRID
+
+    &QS
+      METHOD GPW
+      EPS_DEFAULT {{EPS_DEFAULT}}
+      EXTRAPOLATION PS
+      EXTRAPOLATION_ORDER 3
+    &END QS
+
+    &POISSON
+      PERIODIC XYZ
+      POISSON_SOLVER PERIODIC
+    &END POISSON
+
+    &SCF
+      SCF_GUESS {{SCF_GUESS}}
+      EPS_SCF {{EPS_SCF}}
+      MAX_SCF {{MAX_SCF}}
+
+      &OT T
+        PRECONDITIONER FULL_ALL
+        MINIMIZER DIIS
+        ENERGY_GAP 0.001
+      &END OT
+
+      &OUTER_SCF
+        EPS_SCF {{OUTER_EPS_SCF}}
+        MAX_SCF {{OUTER_MAX_SCF}}
+      &END OUTER_SCF
+
+      &PRINT
+        &RESTART ON
+          FILENAME ={{PROJECT}}.wfn
+          BACKUP_COPIES 2
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+          &EACH
+            MD {{WFN_RESTART_EVERY_MD}}
+          &END EACH
+        &END RESTART
+
+        &RESTART_HISTORY ON
+          FILENAME {{PROJECT}}-wfn-history
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+          &EACH
+            MD {{WFN_HISTORY_EVERY_MD}}
+          &END EACH
+        &END RESTART_HISTORY
+      &END PRINT
+    &END SCF
+
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+      {{VDW_BLOCK_OPTIONAL}}
+    &END XC
+  &END DFT
+
+  &SUBSYS
+    &CELL
+      PERIODIC XYZ
+{{ CELL_BLOCK_FROM_CIF | indent(6, true) }}
+    &END CELL
+
+    &COORD
+{{ COORD_BLOCK_FROM_CIF | indent(6, true) }}
+    &END COORD
+
+{{ KIND_BLOCKS | indent(4, true) }}
+  &END SUBSYS
+&END FORCE_EVAL
+
+&MOTION
+  &MD
+    ENSEMBLE NVT
+    STEPS {{MD_STEPS}}
+    TIMESTEP [fs] {{TIMESTEP_FS}}
+    TEMPERATURE [K] {{TEMPERATURE_K}}
+
+    &THERMOSTAT
+      TYPE CSVR
+      REGION GLOBAL
+      &CSVR
+        TIMECON [fs] {{THERMO_TIMECON_FS}}
+      &END CSVR
+    &END THERMOSTAT
+
+    &PRINT
+      FORCE_LAST T
+
+      &ENERGY ON
+        FILENAME ={{PROJECT}}.ener
+        ADD_LAST NUMERIC
+        LOG_PRINT_KEY T
+        &EACH
+          MD {{ENERGY_EVERY}}
+        &END EACH
+      &END ENERGY
+    &END PRINT
+  &END MD
+
+  &PRINT
+    MEMORY_INFO T
+
+    &TRAJECTORY ON
+      FORMAT EXTXYZ
+      FILENAME ={{PROJECT}}-pos.extxyz
+      PRINT_ATOM_KIND T
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        MD {{TRAJ_EVERY}}
+      &END EACH
+    &END TRAJECTORY
+
+    &CELL ON
+      FILENAME ={{PROJECT}}-cell.dat
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      UNIT angstrom
+      &EACH
+        MD {{CELL_EVERY}}
+      &END EACH
+    &END CELL
+
+    &RESTART ON
+      FILENAME ={{PROJECT}}.restart
+      BACKUP_COPIES 3
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        MD {{RESTART_EVERY}}
+      &END EACH
+    &END RESTART
+
+    &RESTART_HISTORY ON
+      FILENAME {{PROJECT}}-restart-history
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        MD {{RESTART_HISTORY_EVERY}}
+      &END EACH
+    &END RESTART_HISTORY
+  &END PRINT
+&END MOTION

@@ -1152,6 +1152,33 @@ DASHBOARD_HTML = """<!doctype html>
                       <select id="cp2kTaskSelect" class="input-control"></select>
                     </div>
                     <div class="form-group">
+                      <span class="form-label">任务意图</span>
+                      <select id="cp2kTaskIntentSelect" class="input-control">
+                        <option value="auto">Auto (Use Structure Default)</option>
+                        <option value="relax">Geometry Optimization</option>
+                        <option value="cell_opt">Cell Optimization</option>
+                        <option value="static">Single Point / Static</option>
+                        <option value="band">Band Structure</option>
+                        <option value="dos_pdos">DOS / PDOS</option>
+                        <option value="aimd">AIMD</option>
+                        <option value="vibration">Vibration</option>
+                      </select>
+                      <div class="muted upload-hint">当 `CP2K 任务` 选 `Auto` 时，这个意图会强烈影响系统推荐的具体 `task_id`。</div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">材料画像</span>
+                      <select id="cp2kMaterialProfileSelect" class="input-control">
+                        <option value="auto">Auto (Recommended)</option>
+                        <option value="molecule_isolated">Molecule / Cluster</option>
+                        <option value="slab_2d">Slab / 2D</option>
+                        <option value="bulk_small_cell_crystal">Bulk Small Cell</option>
+                        <option value="bulk_large_cell_supercell">Bulk Large Cell / Supercell</option>
+                        <option value="metallic_risk">Metallic Risk</option>
+                        <option value="f_element_correlated">f-Element Correlated</option>
+                      </select>
+                      <div class="muted upload-hint">默认按 `cif` 自动判断；如果你知道体系是金属、小带隙、f 电子强关联等，可以手动改档后重新生成预览。</div>
+                    </div>
+                    <div class="form-group">
                       <span class="form-label">结构文件 (.cif)</span>
                       <input id="cp2kCifInput" class="input-control" type="file" accept=".cif,.CIF">
                       <div class="muted upload-hint">上传一个 `cif` 后，AutoSimLab 会按你手选的 task 生成 `render_context`、`input.inp` 和对应集群提交脚本。</div>
@@ -1182,6 +1209,15 @@ DASHBOARD_HTML = """<!doctype html>
                       <span class="form-label">render_context (YAML / JSON)</span>
                       <textarea id="cp2kContextTextarea" class="input-control" rows="18" spellcheck="false"></textarea>
                     </div>
+                    <div class="form-group">
+                      <span class="form-label">参数覆盖</span>
+                      <div class="muted">先生成一次 preview，系统会把常用可调参数填进下面的表单。改完后请重新生成 preview，再提交。</div>
+                      <div id="cp2kParameterOverrideGrid" class="run-import-grid"></div>
+                      <div class="submit-actions">
+                        <button id="cp2kSyncParamsButton" class="button small" type="button">从 input 同步参数</button>
+                        <div id="cp2kParameterValidation" class="muted" style="font-size: 13px;"></div>
+                      </div>
+                    </div>
                     <div class="submit-actions">
                       <button id="cp2kPreviewButton" class="button" type="button">从 CIF 生成 inp 预览</button>
                       <button id="cp2kSpecSubmitButton" class="button primary">准备并提交 CP2K 任务</button>
@@ -1206,179 +1242,6 @@ DASHBOARD_HTML = """<!doctype html>
               </div>
             </div>
             <datalist id="projectNameSuggestions"></datalist>
-          </div>
-        </section>
-
-        <!-- Template Library -->
-        <section id="monitorLibraryPanel" class="glass-panel panel collapsed" data-mobile-focus="info">
-          <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
-            <div class="panel-title-area">
-              <div class="panel-kicker">Task Definitions</div>
-              <h2>Detect, Extract & Display</h2>
-            </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
-          </div>
-          <div class="panel-body">
-            <div class="summary-grid" id="monitorLibrarySummary"></div>
-            <div class="data-card" style="margin-top: 16px;">
-              <div class="form-grid-inner">
-                <div class="form-group">
-                  <span class="form-label">Coverage by Target</span>
-                  <div class="muted">快速查看每个 HPC target 的 task profiles 已经覆盖了多少任务定义、还缺哪些软件族入口。</div>
-                </div>
-                <div class="template-grid" id="monitorCoverageGrid"></div>
-              </div>
-            </div>
-            <div class="submit-grid" style="margin-top: 16px;">
-              <div class="data-card">
-                <div class="form-grid-inner">
-                  <div class="form-group">
-                    <span class="form-label">Registered Definitions</span>
-                    <div class="muted">当前 target 已可用于 runs 详情页的任务定义。点击卡片可预览 detection / extraction / display 结构。</div>
-                  </div>
-                  <div class="template-grid" id="monitorCatalogGrid"></div>
-                </div>
-                <div class="form-grid-inner" style="margin-top: 20px;">
-                  <div class="form-group">
-                    <span class="form-label">Gap Candidates</span>
-                    <div class="muted">当前 target 的 task profiles 中还没有对应任务定义的软件，适合优先补定义。</div>
-                  </div>
-                  <div class="template-grid" id="monitorGapGrid"></div>
-                </div>
-              </div>
-              <div class="data-card">
-                <div class="form-grid-inner">
-                  <div class="form-group">
-                    <span class="form-label">Definition Preview</span>
-                    <div id="monitorLibraryPreviewMeta" class="template-preview-meta muted"></div>
-                  </div>
-                  <div id="monitorLibraryPreview" class="submit-result template-preview"></div>
-                </div>
-                <div class="form-grid-inner" style="margin-top: 20px;">
-                  <div class="submit-actions">
-                    <button id="monitorSchemaNewButton" class="button primary" type="button">New Definition</button>
-                    <span id="monitorSchemaFormStatus" class="status-pill">选择 definition 或新建</span>
-                  </div>
-                  <div id="monitorSchemaForm" class="form-grid-inner">
-                    <div class="run-import-grid">
-                      <div class="form-group">
-                        <span class="form-label">Kind</span>
-                        <input id="monitorSchemaKind" class="input-control" type="text" placeholder="e.g. cp2k_geoopt_custom">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Title</span>
-                        <input id="monitorSchemaTitle" class="input-control" type="text" placeholder="e.g. CP2K Geometry Optimization">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Software</span>
-                        <input id="monitorSchemaSoftware" class="input-control" type="text" placeholder="e.g. cp2k">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Task Family</span>
-                        <input id="monitorSchemaTaskFamily" class="input-control" type="text" placeholder="e.g. geometry_optimization">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Progress Kind</span>
-                        <input id="monitorSchemaProgressKind" class="input-control" type="text" placeholder="steps / iterations / artifacts / none">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Progress Label</span>
-                        <input id="monitorSchemaProgressLabel" class="input-control" type="text" placeholder="e.g. Optimization Progress">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Progress Unit</span>
-                        <input id="monitorSchemaProgressUnit" class="input-control" type="text" placeholder="e.g. step">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Running Phase</span>
-                        <input id="monitorSchemaRunningPhase" class="input-control" type="text" placeholder="e.g. optimization">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Running Phase Label</span>
-                        <input id="monitorSchemaRunningPhaseLabel" class="input-control" type="text" placeholder="e.g. Optimizing structure">
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Live Curves</span>
-                        <select id="monitorSchemaSupportsCurves" class="input-control">
-                          <option value="false">No</option>
-                          <option value="true">Yes</option>
-                        </select>
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Step Metrics</span>
-                        <select id="monitorSchemaSupportsSteps" class="input-control">
-                          <option value="false">No</option>
-                          <option value="true">Yes</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Input Matchers (JSON)</span>
-                      <div class="muted">例如 `{"run_types":["GEO_OPT"],"required_sections":["DOS"]}`，用于按输入文件识别任务。</div>
-                      <textarea id="monitorSchemaInputMatchers" class="input-control" rows="6" placeholder='{"run_types":["ENERGY"],"forbidden_sections":["DOS","BAND_STRUCTURE"]}'></textarea>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Extraction Rules (JSON)</span>
-                      <div class="muted">声明如何从输出抓 artifacts / metrics / progress。复杂任务后面还可以接脚本 hook。</div>
-                      <textarea id="monitorSchemaExtraction" class="input-control" rows="10" placeholder='{"artifacts":[{"kind":"main_output","path_patterns":["*.out"]}],"metrics":[{"key":"energy_current_au","label":"Energy","source":"main_output","mode":"regex_last","pattern":"ENERGY\\\\|.*?([+-]?\\\\d+(?:\\\\.\\\\d+)?)"}]}'></textarea>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Health Rules (JSON)</span>
-                      <div class="muted">定义 condition -> health_state / recommendation / reason。未命中时走 default。</div>
-                      <textarea id="monitorSchemaHealthRules" class="input-control" rows="8" placeholder='{"rules":[{"when":{"metric":"scf_warning_count_recent","op":">","value":0},"health_state":"watch","recommendation":"continue_watch","reason":"SCF warnings present."}],"default":{"health_state":"healthy","recommendation":"continue","reason":"Outputs look normal."}}'></textarea>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Key Metrics</span>
-                      <div class="muted">One per line: `key|label|unit`</div>
-                      <textarea id="monitorSchemaMetrics" class="input-control" rows="6" placeholder="ensemble|Ensemble|\ntemperature|Temperature|K"></textarea>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Artifacts</span>
-                      <div class="muted">One per line: `kind|label|optional|previewable`</div>
-                      <textarea id="monitorSchemaArtifacts" class="input-control" rows="6" placeholder="main_output|Main Output|false|false\nband_plot|Band Plot|true|true"></textarea>
-                    </div>
-                    <div class="submit-actions">
-                      <button id="monitorSchemaSaveButton" class="button primary" type="button">Save Definition</button>
-                      <button id="monitorSchemaPreviewButton" class="button" type="button">Preview Definition</button>
-                      <button id="monitorSchemaDeleteButton" class="button danger" type="button">Delete / Reset</button>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Preview Input Text</span>
-                      <textarea id="monitorSchemaSampleInput" class="input-control" rows="8" placeholder="Paste sample input file content here."></textarea>
-                    </div>
-                    <div class="run-import-grid">
-                      <div class="form-group">
-                        <span class="form-label">Preview Main Output</span>
-                        <textarea id="monitorSchemaSampleMainOutput" class="input-control" rows="10" placeholder="Paste sample main output here."></textarea>
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Preview Stdout</span>
-                        <textarea id="monitorSchemaSampleStdout" class="input-control" rows="10" placeholder="Paste sample stdout / scheduler output here."></textarea>
-                      </div>
-                    </div>
-                    <div class="run-import-grid">
-                      <div class="form-group">
-                        <span class="form-label">Preview Artifact Names</span>
-                        <textarea id="monitorSchemaSampleArtifacts" class="input-control" rows="6" placeholder="One artifact path/name per line."></textarea>
-                      </div>
-                      <div class="form-group">
-                        <span class="form-label">Preview Run Status</span>
-                        <select id="monitorSchemaPreviewRunStatus" class="input-control">
-                          <option value="running">running</option>
-                          <option value="queued">queued</option>
-                          <option value="completed">completed</option>
-                          <option value="failed">failed</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Preview Result</span>
-                      <div id="monitorSchemaPreviewResult" class="submit-result template-preview"></div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
           </div>
         </section>
 
@@ -1516,6 +1379,10 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kContextDirty: false,
       cp2kInputDirty: false,
       cp2kPreviewPayload: null,
+      cp2kParameterValues: {},
+      cp2kOverridesDirty: false,
+      cp2kParsedInputParameters: {},
+      cp2kParameterMismatchKeys: [],
       runs: [],
       runGroups: [],
       projectNameSuggestions: [],
@@ -1553,45 +1420,11 @@ DASHBOARD_HTML = """<!doctype html>
       overviewPanel: document.getElementById("overviewPanel"),
       runsPanel: document.getElementById("runsPanel"),
       submitPanel: document.getElementById("submitPanel"),
-      monitorLibraryPanel: document.getElementById("monitorLibraryPanel"),
       templateLibraryPanel: document.getElementById("templateLibraryPanel"),
       plannerPanel: document.getElementById("plannerPanel"),
       overviewTitle: document.getElementById("overviewTitle"),
       overviewMeta: document.getElementById("overviewMeta"),
       summaryGrid: document.getElementById("summaryGrid"),
-      monitorLibrarySummary: document.getElementById("monitorLibrarySummary"),
-      monitorCoverageGrid: document.getElementById("monitorCoverageGrid"),
-      monitorCatalogGrid: document.getElementById("monitorCatalogGrid"),
-      monitorGapGrid: document.getElementById("monitorGapGrid"),
-      monitorLibraryPreviewMeta: document.getElementById("monitorLibraryPreviewMeta"),
-      monitorLibraryPreview: document.getElementById("monitorLibraryPreview"),
-      monitorSchemaNewButton: document.getElementById("monitorSchemaNewButton"),
-      monitorSchemaFormStatus: document.getElementById("monitorSchemaFormStatus"),
-      monitorSchemaKind: document.getElementById("monitorSchemaKind"),
-      monitorSchemaTitle: document.getElementById("monitorSchemaTitle"),
-      monitorSchemaSoftware: document.getElementById("monitorSchemaSoftware"),
-      monitorSchemaTaskFamily: document.getElementById("monitorSchemaTaskFamily"),
-      monitorSchemaProgressKind: document.getElementById("monitorSchemaProgressKind"),
-      monitorSchemaProgressLabel: document.getElementById("monitorSchemaProgressLabel"),
-      monitorSchemaProgressUnit: document.getElementById("monitorSchemaProgressUnit"),
-      monitorSchemaRunningPhase: document.getElementById("monitorSchemaRunningPhase"),
-      monitorSchemaRunningPhaseLabel: document.getElementById("monitorSchemaRunningPhaseLabel"),
-      monitorSchemaSupportsCurves: document.getElementById("monitorSchemaSupportsCurves"),
-      monitorSchemaSupportsSteps: document.getElementById("monitorSchemaSupportsSteps"),
-      monitorSchemaInputMatchers: document.getElementById("monitorSchemaInputMatchers"),
-      monitorSchemaExtraction: document.getElementById("monitorSchemaExtraction"),
-      monitorSchemaHealthRules: document.getElementById("monitorSchemaHealthRules"),
-      monitorSchemaMetrics: document.getElementById("monitorSchemaMetrics"),
-      monitorSchemaArtifacts: document.getElementById("monitorSchemaArtifacts"),
-      monitorSchemaSaveButton: document.getElementById("monitorSchemaSaveButton"),
-      monitorSchemaPreviewButton: document.getElementById("monitorSchemaPreviewButton"),
-      monitorSchemaDeleteButton: document.getElementById("monitorSchemaDeleteButton"),
-      monitorSchemaSampleInput: document.getElementById("monitorSchemaSampleInput"),
-      monitorSchemaSampleMainOutput: document.getElementById("monitorSchemaSampleMainOutput"),
-      monitorSchemaSampleStdout: document.getElementById("monitorSchemaSampleStdout"),
-      monitorSchemaSampleArtifacts: document.getElementById("monitorSchemaSampleArtifacts"),
-      monitorSchemaPreviewRunStatus: document.getElementById("monitorSchemaPreviewRunStatus"),
-      monitorSchemaPreviewResult: document.getElementById("monitorSchemaPreviewResult"),
       templateLibrarySummary: document.getElementById("templateLibrarySummary"),
       templateCoverageGrid: document.getElementById("templateCoverageGrid"),
       templateCatalogGrid: document.getElementById("templateCatalogGrid"),
@@ -1659,6 +1492,8 @@ DASHBOARD_HTML = """<!doctype html>
       tSubResult: document.getElementById("templateSubmitResult"),
 
       cp2kTaskSelect: document.getElementById("cp2kTaskSelect"),
+      cp2kTaskIntentSelect: document.getElementById("cp2kTaskIntentSelect"),
+      cp2kMaterialProfileSelect: document.getElementById("cp2kMaterialProfileSelect"),
       cp2kCifInput: document.getElementById("cp2kCifInput"),
       cp2kProjectNameInput: document.getElementById("cp2kProjectNameInput"),
       cp2kJobNameInput: document.getElementById("cp2kJobNameInput"),
@@ -1666,6 +1501,9 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kPpnInput: document.getElementById("cp2kPpnInput"),
       cp2kWalltimeInput: document.getElementById("cp2kWalltimeInput"),
       cp2kContextTextarea: document.getElementById("cp2kContextTextarea"),
+      cp2kParameterOverrideGrid: document.getElementById("cp2kParameterOverrideGrid"),
+      cp2kSyncParamsButton: document.getElementById("cp2kSyncParamsButton"),
+      cp2kParameterValidation: document.getElementById("cp2kParameterValidation"),
       cp2kInputTextarea: document.getElementById("cp2kInputTextarea"),
       cp2kScriptPreview: document.getElementById("cp2kScriptPreview"),
       cp2kPreviewButton: document.getElementById("cp2kPreviewButton"),
@@ -1677,6 +1515,54 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
+    const cp2kParameterMeta = {
+      CHARGE: {label: "Charge", type: "number", step: "1"},
+      MULTIPLICITY: {label: "Multiplicity", type: "number", step: "1"},
+      UKS: {label: "UKS", type: "select", options: [{value: "F", label: "F"}, {value: "T", label: "T"}]},
+      CUTOFF_RY: {label: "Cutoff (Ry)", type: "number", step: "1"},
+      REL_CUTOFF_RY: {label: "Rel Cutoff (Ry)", type: "number", step: "1"},
+      EPS_SCF: {label: "EPS_SCF", type: "number", step: "0.000001"},
+      MAX_SCF: {label: "MAX_SCF", type: "number", step: "1"},
+      KX: {label: "KX", type: "number", step: "1"},
+      KY: {label: "KY", type: "number", step: "1"},
+      KZ: {label: "KZ", type: "number", step: "1"},
+      ADDED_MOS: {label: "ADDED_MOS", type: "number", step: "1"},
+      BAND_ADDED_MOS: {label: "BAND_ADDED_MOS", type: "number", step: "1"},
+      ELEC_TEMP_K: {label: "Elec Temp (K)", type: "number", step: "1"},
+      MD_STEPS: {label: "MD_STEPS", type: "number", step: "1"},
+      TIMESTEP_FS: {label: "Timestep (fs)", type: "number", step: "0.1"},
+      TEMPERATURE_K: {label: "Temperature (K)", type: "number", step: "1"},
+      THERMO_TIMECON_FS: {label: "Thermo Tau (fs)", type: "number", step: "1"},
+      BARO_TIMECON_FS: {label: "Baro Tau (fs)", type: "number", step: "1"},
+      PRESSURE_BAR: {label: "Pressure (bar)", type: "number", step: "1"},
+      MAX_GEO_ITER: {label: "MAX_GEO_ITER", type: "number", step: "1"},
+      MAX_CELL_ITER: {label: "MAX_CELL_ITER", type: "number", step: "1"},
+    };
+    const cp2kParameterOrder = [
+      "CHARGE", "MULTIPLICITY", "UKS",
+      "CUTOFF_RY", "REL_CUTOFF_RY", "EPS_SCF", "MAX_SCF",
+      "KX", "KY", "KZ", "ADDED_MOS", "BAND_ADDED_MOS", "ELEC_TEMP_K",
+      "MD_STEPS", "TIMESTEP_FS", "TEMPERATURE_K", "THERMO_TIMECON_FS", "PRESSURE_BAR", "BARO_TIMECON_FS",
+      "MAX_GEO_ITER", "MAX_CELL_ITER",
+    ];
+    const cp2kInputParameterPatterns = {
+      CHARGE: /^\\s*CHARGE\\s+(.+?)\\s*$/im,
+      MULTIPLICITY: /^\\s*MULTIPLICITY\\s+(.+?)\\s*$/im,
+      UKS: /^\\s*UKS\\s+(.+?)\\s*$/im,
+      CUTOFF_RY: /^\\s*CUTOFF\\s+(.+?)\\s*$/im,
+      REL_CUTOFF_RY: /^\\s*REL_CUTOFF\\s+(.+?)\\s*$/im,
+      EPS_SCF: /^\\s*EPS_SCF\\s+(.+?)\\s*$/im,
+      MAX_SCF: /^\\s*MAX_SCF\\s+(.+?)\\s*$/im,
+      ADDED_MOS: /^\\s*ADDED_MOS\\s+(.+?)\\s*$/im,
+      BAND_ADDED_MOS: /&BAND_STRUCTURE[\\s\\S]*?^\\s*ADDED_MOS\\s+(.+?)\\s*$/im,
+      ELEC_TEMP_K: /^\\s*ELECTRONIC_TEMPERATURE\\s+\\[K\\]\\s+(.+?)\\s*$/im,
+      MD_STEPS: /^\\s*STEPS\\s+(.+?)\\s*$/im,
+      TIMESTEP_FS: /^\\s*TIMESTEP\\s+\\[fs\\]\\s+(.+?)\\s*$/im,
+      TEMPERATURE_K: /^\\s*TEMPERATURE\\s+\\[K\\]\\s+(.+?)\\s*$/im,
+      PRESSURE_BAR: /^\\s*PRESSURE\\s+\\[bar\\]\\s+(.+?)\\s*$/im,
+      MAX_GEO_ITER: /&GEO_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
+      MAX_CELL_ITER: /&CELL_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
+    };
     const mobileRunViews = new Set(["list", "detail"]);
     const normalizeMobileFocus = (value) => {
       const focus = String(value || "").trim().toLowerCase();
@@ -1801,7 +1687,6 @@ DASHBOARD_HTML = """<!doctype html>
       }
       if ((payload?.generated_templates || []).length) {
         return [
-          {label: "自动判断 (推荐)", value: "auto"},
           ...modes,
           {label: "强制生成脚本", value: "generated"},
         ];
@@ -2178,7 +2063,6 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.recommendGrid, "");
         updateElementHTML(els.queueTable, "");
         renderSubmissionModule(payload);
-        renderMonitorLibraryModule(payload);
         renderTemplateLibraryModule(payload);
         setStatus("VPN Unreachable", "danger");
         return;
@@ -2227,7 +2111,6 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.queueTable, tbHtml);
       
       renderSubmissionModule(payload);
-      renderMonitorLibraryModule(payload);
       renderTemplateLibraryModule(payload);
       if (snapshotMeta.cached && snapshotMeta.refreshing) {
         setStatus("Cached Snapshot · Refreshing", "");
@@ -2243,12 +2126,15 @@ DASHBOARD_HTML = """<!doctype html>
       if (!modes.some(item => item.value === state.submissionMode)) {
         state.submissionMode = modes[0]?.value || "direct";
       }
+      if (state.submissionMode === "auto") {
+        state.submissionMode = (payload?.cp2k_task_catalog || []).length ? "cp2k-spec" : "direct";
+      }
       syncSelectOptions(els.submissionModeSelect, modes, state.submissionMode);
       if (els.submissionModeSelect.value !== state.submissionMode) {
         els.submissionModeSelect.value = state.submissionMode;
       }
       const directActive = state.submissionMode === "direct";
-      const generatedActive = state.submissionMode === "auto" || state.submissionMode === "generated";
+      const generatedActive = state.submissionMode === "generated";
       const cp2kSpecActive = state.submissionMode === "cp2k-spec";
       if (els.directSubmitPane) els.directSubmitPane.classList.toggle("hidden", !directActive);
       if (els.generatedSubmitPane) els.generatedSubmitPane.classList.toggle("hidden", !generatedActive);
@@ -2257,8 +2143,6 @@ DASHBOARD_HTML = """<!doctype html>
       let modeHelp = "当前目标只开放现成脚本目录直提。";
       if (state.submissionMode === "cp2k-spec") {
         modeHelp = "先手动选 CP2K task，再上传 CIF 自动生成 render_context / input.inp / 提交脚本；你确认或微调后，再走现有 automation/worker 流提交。";
-      } else if (state.submissionMode === "auto") {
-        modeHelp = "优先检查目录根部是否已有 *.pbs / *.slurm 提交脚本；如果有就直接提交，否则按下面的软件模板自动生成脚本后提交。";
       } else if (state.submissionMode === "generated") {
         modeHelp = "忽略已有脚本，按下面的软件模板自动生成脚本后提交。";
       } else if (modes.length > 1) {
@@ -3568,7 +3452,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.tSubStatus.textContent = state.mobileMode ? "等待目录 / ZIP" : "等待目录选择";
         els.tSubStatus.className = "status-pill";
       }
-      updateElementText(els.tSubBtn, state.submissionMode === "auto" ? "自动判断并提交" : "生成脚本并提交");
+      updateElementText(els.tSubBtn, "生成脚本并提交");
 
       // Sync PPN / Walltime ONLY IF they are empty (don't overwrite user typings aggressively)
       if (selectedTpl) {
@@ -3609,11 +3493,14 @@ DASHBOARD_HTML = """<!doctype html>
     function renderCp2kSpecPanel(payload) {
       const { ensure, target, resources, submission_context: sub, cp2k_task_catalog: tasks } = payload;
       const disabled = !ensure.ok || !resources || !target.submit_root || !(tasks || []).length;
-      syncSelectOptions(els.cp2kTaskSelect, (tasks || []).map(item => ({label: `${item.task_id} · ${item.display_name}`, value: item.task_id})));
-      const selectedTask = (tasks || []).find(item => item.task_id === els.cp2kTaskSelect.value) || (tasks || [])[0] || null;
-      const preview = state.cp2kPreviewPayload && state.cp2kPreviewPayload.task_id === (selectedTask?.task_id || "")
+      const taskOptions = [{label: "Auto (Recommended)", value: "__auto__"}, ...(tasks || []).map(item => ({label: `${item.task_id} · ${item.display_name}`, value: item.task_id}))];
+      syncSelectOptions(els.cp2kTaskSelect, taskOptions, "__auto__");
+      const selectedTaskValue = els.cp2kTaskSelect.value || "__auto__";
+      const preview = state.cp2kPreviewPayload && (selectedTaskValue === "__auto__" || state.cp2kPreviewPayload.task_id === selectedTaskValue)
         ? state.cp2kPreviewPayload
         : null;
+      const resolvedTaskId = selectedTaskValue === "__auto__" ? (preview?.task_id || "") : selectedTaskValue;
+      const selectedTask = (tasks || []).find(item => item.task_id === resolvedTaskId) || null;
       const qOpts = resources ? resources.queues.map(q => q.name) : [];
       syncSelectOptions(els.cp2kQueueSelect, qOpts);
       const cp2kProfile = findTaskProfile(sub, "cp2k");
@@ -3621,7 +3508,7 @@ DASHBOARD_HTML = """<!doctype html>
       if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
         els.cp2kQueueSelect.value = fallbackQueue;
       }
-      [els.cp2kTaskSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kSpecSubmitButton].forEach(el => {
+      [els.cp2kTaskSelect, els.cp2kTaskIntentSelect, els.cp2kMaterialProfileSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kSpecSubmitButton].forEach(el => {
         if (el && el.disabled !== disabled) el.disabled = disabled;
       });
       if (disabled) {
@@ -3648,25 +3535,139 @@ DASHBOARD_HTML = """<!doctype html>
       if (selectedTask?.required_human_confirmation?.length) notes.push(`Required confirmation: ${selectedTask.required_human_confirmation.join(", ")}`);
       if (selectedTask?.applicability?.default_spin_assumption) notes.push(`Spin assumption: ${selectedTask.applicability.default_spin_assumption}`);
       if (cp2kProfile?.recommended_now?.queue) notes.push(`CP2K profile defaults to ${cp2kProfile.recommended_now.queue}.`);
+      if (preview?.material_profile?.label) notes.push(`Material profile: ${preview.material_profile.label}${preview.material_profile.auto_selected ? " (auto)" : " (manual override)"}.`);
+      if (preview?.task_selection?.intent_label) notes.push(`Task intent: ${preview.task_selection.intent_label}.`);
+      if (preview?.task_selection?.mode === "auto") notes.push(`Auto-selected task: ${preview.task_selection.display_name} (${preview.task_selection.confidence}).`);
+      if (preview?.task_advice?.fit_label) notes.push(`Task fit: ${preview.task_advice.fit_label}.`);
+      if (state.cp2kOverridesDirty) notes.push("Parameter overrides changed; regenerate preview before submit.");
       if (preview?.warnings?.length) notes.push(`Preview warnings: ${preview.warnings.join(" ")}`);
       updateElementText(els.cp2kSpecNotes, notes.join(" "));
       if (!preview && !els.cp2kInputTextarea.value.trim()) {
         els.cp2kInputTextarea.value = "";
       }
+      renderCp2kParameterOverrides(preview);
+      renderCp2kParameterValidation();
       updateElementText(els.cp2kScriptPreview, preview?.script_content || "No generated submit script preview yet.");
       const previewHtml = selectedTask ? `
         <div class="form-group"><span class="form-label">Task ID</span><div style="font-weight:600">${escapeHtml(selectedTask.task_id)}</div></div>
         <div class="form-group"><span class="form-label">Display Name</span><div>${escapeHtml(selectedTask.display_name || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Task Selection</span><div>${escapeHtml(preview?.task_selection ? `${preview.task_selection.mode} · ${preview.task_selection.confidence}` : (selectedTaskValue === "__auto__" ? "Auto will choose after preview." : "manual"))}</div></div>
+        <div class="form-group"><span class="form-label">Task Intent</span><div>${escapeHtml(preview?.task_selection?.intent_label || (els.cp2kTaskIntentSelect.value || "auto"))}</div></div>
         <div class="form-group"><span class="form-label">Summary</span><div>${escapeHtml(selectedTask.summary || "-")}</div></div>
         <div class="form-group"><span class="form-label">Recommended Queue</span><div>${escapeHtml(cp2kProfile?.recommended_now?.queue || "-")}</div></div>
         <div class="form-group"><span class="form-label">Required Fields</span><div>${escapeHtml((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div></div>
         <div class="form-group"><span class="form-label">Applicability</span><div>${escapeHtml(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div></div>
         <div class="form-group"><span class="form-label">Structure</span><div>${escapeHtml(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div></div>
+        <div class="form-group"><span class="form-label">Material Profile</span><div>${escapeHtml(preview?.material_profile ? `${preview.material_profile.label} (${preview.material_profile.auto_selected ? "auto" : "manual"})` : "-")}</div></div>
+        <div class="form-group"><span class="form-label">Material Reasons</span><div>${escapeHtml((preview?.material_profile?.reasons || []).join(" ") || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Task Fit</span><div>${escapeHtml(preview?.task_advice ? `${preview.task_advice.fit_label} (${preview.task_advice.fit})` : "-")}</div></div>
+        <div class="form-group"><span class="form-label">Task Advice</span><div>${escapeHtml((preview?.task_advice?.reasons || []).join(" ") || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Alternative Tasks</span><div>${escapeHtml((preview?.task_advice?.alternatives || []).map(item => `${item.task_id}: ${item.reason}`).join(" | ") || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Precision Tier</span><div>${escapeHtml(preview?.precision_policy?.label || "-")}</div></div>
         <div class="form-group"><span class="form-label">Suggested K-Mesh</span><div>${escapeHtml(preview?.structure_summary?.suggested_k_mesh || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Target K Spacing</span><div>${escapeHtml(preview?.structure_summary?.target_k_spacing_ang_inv || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Default Accuracy</span><div>${escapeHtml(preview?.precision_policy ? `CUTOFF ${preview.precision_policy.cutoff_ry} Ry · REL_CUTOFF ${preview.precision_policy.rel_cutoff_ry} Ry · MAX_SCF ${preview.precision_policy.max_scf}` : "-")}</div></div>
         <div class="form-group"><span class="form-label">Preview Queue</span><div>${escapeHtml(preview?.queue || els.cp2kQueueSelect.value || "-")}</div></div>
         <div class="form-group"><span class="form-label">Preview Walltime</span><div>${escapeHtml(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div></div>
       ` : `<div class="muted">Select a CP2K task to see its requirements.</div>`;
       updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
+    }
+
+    function renderCp2kParameterOverrides(preview) {
+      const values = Object.keys(state.cp2kParameterValues || {}).length ? state.cp2kParameterValues : (preview?.parameter_values || {});
+      const keys = cp2kParameterOrder.filter(key => Object.prototype.hasOwnProperty.call(values, key));
+      if (!keys.length) {
+        updateElementHTML(els.cp2kParameterOverrideGrid, `<div class="muted">Generate a preview first to edit common CP2K parameters here.</div>`);
+        if (els.cp2kSyncParamsButton) els.cp2kSyncParamsButton.disabled = true;
+        return;
+      }
+      if (els.cp2kSyncParamsButton) els.cp2kSyncParamsButton.disabled = state.cp2kParameterMismatchKeys.length === 0;
+      const html = keys.map((key) => {
+        const meta = cp2kParameterMeta[key];
+        if (!meta) return "";
+        const value = values[key] ?? "";
+        let control = "";
+        if (meta.type === "select") {
+          control = `<select class="input-control" data-cp2k-param="${escapeHtml(key)}">${meta.options.map(item => `<option value="${escapeHtml(item.value)}"${String(value) === item.value ? " selected" : ""}>${escapeHtml(item.label)}</option>`).join("")}</select>`;
+        } else {
+          control = `<input class="input-control" data-cp2k-param="${escapeHtml(key)}" type="${meta.type}" step="${escapeHtml(meta.step || "any")}" value="${escapeHtml(String(value))}">`;
+        }
+        return `
+          <div class="form-group">
+            <span class="form-label">${escapeHtml(meta.label)}</span>
+            ${control}
+          </div>
+        `;
+      }).join("");
+      updateElementHTML(els.cp2kParameterOverrideGrid, html);
+    }
+
+    function parseCp2kParametersFromInput(text) {
+      const parsed = {};
+      if (!text || !String(text).trim()) return parsed;
+      Object.entries(cp2kInputParameterPatterns).forEach(([key, pattern]) => {
+        const match = String(text).match(pattern);
+        if (match && match[1] !== undefined) {
+          parsed[key] = String(match[1]).trim();
+        }
+      });
+      const kMatch = String(text).match(/^\\s*SCHEME\\s+MONKHORST-PACK\\s+(\\S+)\\s+(\\S+)\\s+(\\S+)\\s*$/im);
+      if (kMatch) {
+        parsed.KX = kMatch[1];
+        parsed.KY = kMatch[2];
+        parsed.KZ = kMatch[3];
+      }
+      return parsed;
+    }
+
+    function compareCp2kParameterValues(formValues, parsedValues) {
+      const mismatches = [];
+      cp2kParameterOrder.forEach((key) => {
+        if (!Object.prototype.hasOwnProperty.call(formValues || {}, key)) return;
+        if (!Object.prototype.hasOwnProperty.call(parsedValues || {}, key)) return;
+        const left = String(formValues[key]).trim().toUpperCase();
+        const right = String(parsedValues[key]).trim().toUpperCase();
+        if (left !== right) mismatches.push(key);
+      });
+      return mismatches;
+    }
+
+    function refreshCp2kInputParameterState() {
+      state.cp2kParsedInputParameters = parseCp2kParametersFromInput(els.cp2kInputTextarea.value || "");
+      state.cp2kParameterMismatchKeys = compareCp2kParameterValues(state.cp2kParameterValues || {}, state.cp2kParsedInputParameters || {});
+      renderCp2kParameterValidation();
+    }
+
+    function renderCp2kParameterValidation() {
+      if (!els.cp2kParameterValidation) return;
+      if (state.cp2kOverridesDirty) {
+        updateElementText(els.cp2kParameterValidation, "Parameter form changed after the last preview. Regenerate preview to refresh input.inp.");
+      } else if ((state.cp2kParameterMismatchKeys || []).length) {
+        updateElementText(els.cp2kParameterValidation, `input.inp currently differs from the parameter form for: ${state.cp2kParameterMismatchKeys.join(", ")}. Sync from input or regenerate preview.`);
+      } else if (Object.keys(state.cp2kParameterValues || {}).length) {
+        updateElementText(els.cp2kParameterValidation, "Parameter form and input.inp are consistent.");
+      } else {
+        updateElementText(els.cp2kParameterValidation, "Generate a preview first to activate parameter validation.");
+      }
+      if (els.cp2kSyncParamsButton) {
+        els.cp2kSyncParamsButton.disabled = (state.cp2kParameterMismatchKeys || []).length === 0;
+      }
+    }
+
+    function syncCp2kParametersFromInput() {
+      refreshCp2kInputParameterState();
+      if (!(state.cp2kParameterMismatchKeys || []).length) {
+        return;
+      }
+      state.cp2kParameterMismatchKeys.forEach((key) => {
+        if (Object.prototype.hasOwnProperty.call(state.cp2kParsedInputParameters || {}, key)) {
+          state.cp2kParameterValues[key] = state.cp2kParsedInputParameters[key];
+        }
+      });
+      state.cp2kParameterMismatchKeys = [];
+      state.cp2kOverridesDirty = false;
+      renderCp2kParameterOverrides(state.cp2kPreviewPayload);
+      renderCp2kParameterValidation();
     }
 
     function syncTemplateInputFiles(selectedTpl, files) {
@@ -3773,11 +3774,11 @@ DASHBOARD_HTML = """<!doctype html>
         ? "Submitting batch..."
         : (uploadSelection.source === "zip"
           ? "Uploading ZIP..."
-          : (state.submissionMode === "auto" ? "Detecting..." : "Generating..."));
+          : "Generating...");
       els.tSubResult.className = "submit-result hidden";
 
       const fd = new FormData();
-      fd.append("mode", state.submissionMode === "auto" ? "auto" : "generated");
+      fd.append("mode", "generated");
       files.forEach(f => fd.append("files", f, f.webkitRelativePath||f.name));
       if(batchSelection.enabled) fd.append("batch_mode", "subdirectories");
       if(els.tSoftSelect.value) fd.append("software", els.tSoftSelect.value);
@@ -3814,10 +3815,10 @@ DASHBOARD_HTML = """<!doctype html>
 
     async function previewCp2kSpecTask() {
       if (!state.currentPayload) return;
-      const taskId = els.cp2kTaskSelect.value || "";
+      const taskId = els.cp2kTaskSelect.value === "__auto__" ? "" : (els.cp2kTaskSelect.value || "");
       const cifFile = Array.from(els.cp2kCifInput.files || [])[0] || null;
-      if (!taskId || !cifFile) {
-        els.cp2kSpecSubmitStatus.textContent = !taskId ? "缺少 task" : "缺少 CIF";
+      if (!cifFile) {
+        els.cp2kSpecSubmitStatus.textContent = "缺少 CIF";
         return;
       }
       els.cp2kPreviewButton.disabled = true;
@@ -3825,8 +3826,19 @@ DASHBOARD_HTML = """<!doctype html>
       els.cp2kSpecSubmitResult.className = "submit-result hidden";
       try {
         const fd = new FormData();
-        fd.append("task_id", taskId);
+        if (taskId) fd.append("task_id", taskId);
         fd.append("files", cifFile, cifFile.name);
+        if (els.cp2kTaskIntentSelect.value && els.cp2kTaskIntentSelect.value !== "auto") {
+          fd.append("task_intent", els.cp2kTaskIntentSelect.value);
+        }
+        Object.entries(state.cp2kParameterValues || {}).forEach(([key, value]) => {
+          if (value !== null && value !== undefined && String(value).trim() !== "") {
+            fd.append(`param_${key}`, String(value).trim());
+          }
+        });
+        if (els.cp2kMaterialProfileSelect.value && els.cp2kMaterialProfileSelect.value !== "auto") {
+          fd.append("material_profile", els.cp2kMaterialProfileSelect.value);
+        }
         if (els.cp2kProjectNameInput.value.trim()) fd.append("project_name", els.cp2kProjectNameInput.value.trim());
         if (els.cp2kJobNameInput.value.trim()) fd.append("job_name", els.cp2kJobNameInput.value.trim());
         if (els.cp2kQueueSelect.value) fd.append("queue", els.cp2kQueueSelect.value);
@@ -3841,8 +3853,19 @@ DASHBOARD_HTML = """<!doctype html>
         state.cp2kPreviewPayload = data;
         state.cp2kContextDirty = false;
         state.cp2kInputDirty = false;
+        state.cp2kOverridesDirty = false;
+        state.cp2kParameterValues = Object.assign({}, data.parameter_values || {});
         els.cp2kContextTextarea.value = data.context_text || "";
         els.cp2kInputTextarea.value = data.rendered_input || "";
+        refreshCp2kInputParameterState();
+        if (data.material_profile?.auto_selected) {
+          els.cp2kMaterialProfileSelect.value = "auto";
+        } else if (data.material_profile?.profile) {
+          els.cp2kMaterialProfileSelect.value = data.material_profile.profile;
+        }
+        if (els.cp2kTaskSelect.value !== "__auto__") {
+          els.cp2kTaskSelect.value = data.task_id || els.cp2kTaskSelect.value;
+        }
         updateElementText(els.cp2kScriptPreview, data.script_content || "No generated submit script preview yet.");
         if (data.project && !els.cp2kProjectNameInput.value.trim()) els.cp2kProjectNameInput.value = data.project;
         if (data.job_name && !els.cp2kJobNameInput.value.trim()) els.cp2kJobNameInput.value = data.job_name;
@@ -3862,7 +3885,21 @@ DASHBOARD_HTML = """<!doctype html>
 
     async function submitCp2kSpecTask() {
       if (!state.currentPayload) return;
-      const taskId = els.cp2kTaskSelect.value || "";
+      if (state.cp2kOverridesDirty) {
+        els.cp2kSpecSubmitStatus.textContent = "请先重生成 preview";
+        els.cp2kSpecSubmitResult.className = "submit-result error";
+        els.cp2kSpecSubmitResult.textContent = "Parameter overrides changed after the last preview. Please regenerate the CP2K preview before submitting.";
+        return;
+      }
+      if ((state.cp2kParameterMismatchKeys || []).length) {
+        els.cp2kSpecSubmitStatus.textContent = "参数未同步";
+        els.cp2kSpecSubmitResult.className = "submit-result error";
+        els.cp2kSpecSubmitResult.textContent = `input.inp differs from the parameter form for: ${state.cp2kParameterMismatchKeys.join(", ")}. Sync from input or regenerate preview before submitting.`;
+        return;
+      }
+      const taskId = els.cp2kTaskSelect.value === "__auto__"
+        ? (state.cp2kPreviewPayload?.task_id || "")
+        : (els.cp2kTaskSelect.value || "");
       const contextText = els.cp2kContextTextarea.value || "";
       if (!taskId || !contextText.trim()) {
         els.cp2kSpecSubmitStatus.textContent = "缺少 task/context";
@@ -3941,6 +3978,8 @@ DASHBOARD_HTML = """<!doctype html>
        state.cp2kContextDirty = false;
        state.cp2kInputDirty = false;
        state.cp2kPreviewPayload = null;
+       state.cp2kParameterValues = {};
+       state.cp2kOverridesDirty = false;
       state.selectedTemplateSoftware = null;
       state.runs = [];
       state.runGroups = [];
@@ -3983,10 +4022,6 @@ DASHBOARD_HTML = """<!doctype html>
       if(state.timer) clearInterval(state.timer);
       if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
-    els.monitorSchemaNewButton.addEventListener("click", () => createMonitorLibrarySchema(""));
-    els.monitorSchemaSaveButton.addEventListener("click", saveMonitorSchema);
-    els.monitorSchemaPreviewButton.addEventListener("click", previewMonitorSchema);
-    els.monitorSchemaDeleteButton.addEventListener("click", deleteMonitorSchemaEntry);
     els.runLocalDataOpenButton.addEventListener("click", openLocalRunsDataDir);
     els.runImportToggleButton.addEventListener("click", () => toggleRunImportForm());
     els.runImportCancelButton.addEventListener("click", () => toggleRunImportForm(false));
@@ -4054,7 +4089,7 @@ DASHBOARD_HTML = """<!doctype html>
     });
 
     els.submissionModeSelect.addEventListener("change", () => {
-      state.submissionMode = els.submissionModeSelect.value || "auto";
+      state.submissionMode = els.submissionModeSelect.value || "direct";
       if (state.currentPayload) renderSubmissionModule(state.currentPayload);
     });
     els.folderInput.addEventListener("change", () => {
@@ -4074,6 +4109,10 @@ DASHBOARD_HTML = """<!doctype html>
       state.cp2kContextDirty = false;
       state.cp2kInputDirty = false;
       state.cp2kPreviewPayload = null;
+      state.cp2kParameterValues = {};
+      state.cp2kOverridesDirty = false;
+      state.cp2kParsedInputParameters = {};
+      state.cp2kParameterMismatchKeys = [];
       els.cp2kInputTextarea.value = "";
       updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
@@ -4081,14 +4120,52 @@ DASHBOARD_HTML = """<!doctype html>
     els.cp2kCifInput.addEventListener("change", () => {
       state.cp2kPreviewPayload = null;
       state.cp2kInputDirty = false;
+      state.cp2kParameterValues = {};
+      state.cp2kOverridesDirty = false;
+      state.cp2kParsedInputParameters = {};
+      state.cp2kParameterMismatchKeys = [];
       els.cp2kInputTextarea.value = "";
       updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kMaterialProfileSelect.addEventListener("change", () => {
+      state.cp2kPreviewPayload = null;
+      state.cp2kOverridesDirty = false;
+      state.cp2kParameterMismatchKeys = [];
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kTaskIntentSelect.addEventListener("change", () => {
+      state.cp2kPreviewPayload = null;
+      state.cp2kOverridesDirty = false;
+      state.cp2kParameterMismatchKeys = [];
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
     });
     els.cp2kQueueSelect.addEventListener("change", () => { state.cp2kQueueDirty = true; });
     els.cp2kPpnInput.addEventListener("input", () => { state.cp2kPpnDirty = true; });
     els.cp2kContextTextarea.addEventListener("input", () => { state.cp2kContextDirty = true; });
-    els.cp2kInputTextarea.addEventListener("input", () => { state.cp2kInputDirty = true; });
+    els.cp2kInputTextarea.addEventListener("input", () => {
+      state.cp2kInputDirty = true;
+      refreshCp2kInputParameterState();
+    });
+    els.cp2kParameterOverrideGrid.addEventListener("input", (event) => {
+      const target = event.target.closest("[data-cp2k-param]");
+      if (!target) return;
+      const key = target.dataset.cp2kParam || "";
+      if (!key) return;
+      state.cp2kParameterValues[key] = target.value;
+      state.cp2kOverridesDirty = true;
+      els.cp2kSpecSubmitStatus.textContent = "Preview stale";
+    });
+    els.cp2kSyncParamsButton.addEventListener("click", syncCp2kParametersFromInput);
+    els.cp2kParameterOverrideGrid.addEventListener("change", (event) => {
+      const target = event.target.closest("[data-cp2k-param]");
+      if (!target) return;
+      const key = target.dataset.cp2kParam || "";
+      if (!key) return;
+      state.cp2kParameterValues[key] = target.value;
+      state.cp2kOverridesDirty = true;
+      els.cp2kSpecSubmitStatus.textContent = "Preview stale";
+    });
     els.taskProfileSelect.addEventListener("change", () => {
       state.submitQueueDirty = false;
       if(state.currentPayload) renderSubmitPanel(state.currentPayload);

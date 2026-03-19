@@ -1,0 +1,148 @@
+schema_version: 1
+tasks:
+- task_id: sp_periodic_gamma_ot
+  display_name: 周期大胞 Γ 点单点/取力（OT）
+  template: templates/sp_periodic_gamma_ot.inp.j2
+  summary: 面向大胞、绝缘体、MOF、液体快照、缺陷超胞的单点能和力计算。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已人工确认自旋
+    not_suitable_for:
+    - 金属/半金属
+    - 必须显式 k 点的小晶胞晶体
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: sp_periodic_kpoints_smearing
+  display_name: 周期小晶胞金属/小带隙单点（k 点 + smearing）
+  template: templates/sp_periodic_kpoints_smearing.inp.j2
+  summary: 面向金属、半金属、小带隙或必须显式 k 点积分的小晶胞晶体单点/取力任务。
+  applicability:
+    periodicity: XYZ
+    gamma_only: false
+    metal_ok: true
+    charged_periodic_ok: false
+    default_spin_assumption: 需人工确认是否自旋极化
+    not_suitable_for:
+    - 超大 Γ 点绝缘体超胞（通常比 OT 更贵）
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: geo_opt_periodic_gamma_ot
+  display_name: 周期大胞 Γ 点几何优化
+  template: templates/geo_opt_periodic_gamma_ot.inp.j2
+  summary: 固定晶胞几何优化，适合绝缘体大超胞、MOF、分子晶体和缺陷超胞。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 金属或近金属体系
+    - 需要显式 k 点的小晶胞
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: geo_opt_crystal_kpoints
+  display_name: 周期小晶胞晶体几何优化（k 点）
+  template: templates/geo_opt_crystal_kpoints.inp.j2
+  summary: 固定晶胞几何优化，适合常规小晶胞晶体和需显式 k 点采样的非金属材料。
+  applicability:
+    periodicity: XYZ
+    gamma_only: false
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 明显金属/半金属（应改 smearing 版）
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: cell_opt_crystal_kpoints
+  display_name: 晶胞 + 原子联合优化（k 点）
+  template: templates/cell_opt_crystal_kpoints.inp.j2
+  summary: 3D 周期晶体的 cell_opt，产出晶格常数、体积、应力和原子结构演化。
+  applicability:
+    periodicity: XYZ
+    gamma_only: false
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 2D/slab/带真空层模型
+    - 分子/团簇
+    - 明显金属/半金属（应改 smearing 金属版）
+- task_id: geo_opt_slab_xy
+  display_name: 2D/slab 固定胞几何优化（XY 周期）
+  template: templates/geo_opt_slab_xy.inp.j2
+  summary: 表面和 2D 模型的固定胞优化，采用 PERIODIC XY + MT Poisson solver。
+  applicability:
+    periodicity: XY
+    gamma_only: false
+    metal_ok: true
+    charged_periodic_ok: false
+    default_spin_assumption: 需人工确认表面磁性/金属性
+    not_suitable_for:
+    - 需要沿 z 方向做压力耦合的任务
+    - 未经人工确认的强磁性、过渡金属、镧系、带电体系
+- task_id: aimd_nvt_gamma
+  display_name: AIMD NVT（Γ 点大胞）
+  template: templates/aimd_nvt_gamma.inp.j2
+  summary: 带标准 .out + .ener + trajectory + restart + wfn 的 NVT AIMD 模板。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: aimd_npt_i_gamma
+  display_name: AIMD NPT_I（bulk 各向同性）
+  template: templates/aimd_npt_i_gamma.inp.j2
+  summary: 带 .out + .ener + cell + stress + restart 的各向同性 NPT AIMD 模板。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: pdos_gamma_supercell
+  display_name: Γ 点超胞 DOS/PDOS
+  template: templates/pdos_gamma_supercell.inp.j2
+  summary: 面向超胞/Γ 点近似的 DOS + PDOS 工作流，输出总 DOS 和按 kind / 角动量分辨的 PDOS 文件。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: true
+    charged_periodic_ok: false
+    default_spin_assumption: 需人工确认自旋和 smearing
+    not_suitable_for:
+    - 直接把 primitive cell 当成 Γ 点 DOS 的情形
+    - 未经人工确认的磁性、过渡金属、镧系、带电体系
+- task_id: band_structure_kpath
+  display_name: k 路径能带
+  template: templates/band_structure_kpath.inp.j2
+  summary: 面向周期晶体的带结构任务；k 路径必须由上游工具提供，模板不静默猜路径。
+  applicability:
+    periodicity: XYZ
+    gamma_only: false
+    metal_ok: true
+    charged_periodic_ok: false
+    default_spin_assumption: 需人工确认自旋、smearing 与 added bands
+    not_suitable_for:
+    - 没有明确高对称 k-path 的非晶/液体
+    - 未经人工确认的磁性、过渡金属、镧系、带电体系
+- task_id: vibrational_analysis_molecule
+  display_name: 分子/团簇振动分析
+  template: templates/vibrational_analysis_molecule.inp.j2
+  summary: 有限差分频率任务，输出主输出 + Cartesian eigs + Molden + Hessian。
+  applicability:
+    periodicity: NONE
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: true
+    default_spin_assumption: 允许分子带电，但需人工确认电荷/多重度
+    not_suitable_for:
+    - 未充分优化到驻点的结构
+    - 默认模板不面向完整周期晶体声子任务
