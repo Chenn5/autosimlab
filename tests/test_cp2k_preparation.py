@@ -12,6 +12,7 @@ from ase import Atoms
 from ase.io import write as ase_write
 
 from autosimlab.cp2k import Cp2kTaskPreparationService, Cp2kTaskRepository
+from autosimlab.cp2k.preparation import _format_cell_block, _format_coord_block
 
 
 PACK_ROOT = ROOT / "autosimlab_cp2k_codex_pack"
@@ -110,6 +111,39 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert "structure:" in preview.context_text
     assert "parameters:" in preview.context_text
     assert preview.structure_summary["formula"]
+
+
+def test_structure_blocks_use_aligned_fixed_precision_formatting() -> None:
+    cell_block = _format_cell_block(
+        [
+            (12.650262, 0.0, 0.0),
+            (0.06036173, 13.27008172, 0.0),
+            (-0.00001192, 0.24150649, 29.69842206),
+        ]
+    )
+    coord_block = _format_coord_block(
+        ["Li", "O", "Ta"],
+        [
+            (11.48062875, 10.96564864, 5.47273612),
+            (7.06288901, 8.73228259, 9.91974814),
+            (-0.0, 3.33528252, 13.44557451),
+        ],
+    )
+
+    assert cell_block == "\n".join(
+        [
+            "A    12.65026200    0.00000000    0.00000000",
+            "B     0.06036173   13.27008172    0.00000000",
+            "C    -0.00001192    0.24150649   29.69842206",
+        ]
+    )
+    assert coord_block == "\n".join(
+        [
+            "Li         11.48062875   10.96564864    5.47273612",
+            "O           7.06288901    8.73228259    9.91974814",
+            "Ta          0.00000000    3.33528252   13.44557451",
+        ]
+    )
 
 
 def test_preview_from_cif_builds_band_path_block(tmp_path: Path) -> None:

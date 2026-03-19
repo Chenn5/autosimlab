@@ -1384,21 +1384,14 @@ def _potential_file_lines(raw_files: Any) -> str:
 
 def _format_cell_block(vectors: list[tuple[float, float, float]]) -> str:
     labels = ("A", "B", "C")
-    lines = []
-    for label, vector in zip(labels, vectors):
-        lines.append(
-            f"{label} {_format_decimal(vector[0])} {_format_decimal(vector[1])} {_format_decimal(vector[2])}"
-        )
-    return "\n".join(lines)
+    rows = list(zip(labels, vectors))
+    return _format_labeled_vector_block(rows, label_width=2)
 
 
 def _format_coord_block(symbols: list[str], positions: list[tuple[float, float, float]]) -> str:
-    lines = []
-    for symbol, vector in zip(symbols, positions, strict=True):
-        lines.append(
-            f"{symbol} {_format_decimal(vector[0])} {_format_decimal(vector[1])} {_format_decimal(vector[2])}"
-        )
-    return "\n".join(lines)
+    rows = list(zip(symbols, positions, strict=True))
+    label_width = max(max((len(symbol) for symbol in symbols), default=2) + 6, 8)
+    return _format_labeled_vector_block(rows, label_width=label_width)
 
 
 def _molecule_box_lengths(positions: list[tuple[float, float, float]]) -> tuple[float, float, float]:
@@ -1420,9 +1413,29 @@ def _looks_like_slab(lengths: list[float]) -> bool:
     return ordered[2] >= 1.25 * max(ordered[0], ordered[1])
 
 
+def _format_labeled_vector_block(
+    rows: list[tuple[str, tuple[float, float, float]]],
+    *,
+    label_width: int,
+) -> str:
+    if not rows:
+        return ""
+    formatted_vectors = [tuple(_format_decimal(value) for value in vector) for _, vector in rows]
+    value_width = max(len(token) for vector in formatted_vectors for token in vector) + 3
+    return "\n".join(
+        f"{label:<{label_width}}"
+        f"{vector[0]:>{value_width}}"
+        f"{vector[1]:>{value_width}}"
+        f"{vector[2]:>{value_width}}"
+        for (label, _), vector in zip(rows, formatted_vectors, strict=True)
+    )
+
+
 def _format_decimal(value: float) -> str:
-    text = f"{float(value):.10f}"
-    return text.rstrip("0").rstrip(".") if "." in text else text
+    text = f"{float(value):.8f}"
+    if text == "-0.00000000":
+        return "0.00000000"
+    return text
 
 
 _AXIS_LABELS = ("A", "B", "C")
