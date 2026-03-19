@@ -48,40 +48,44 @@
 
 每日清单文件约定：
 
-1. 每日清单文件路径固定为 `docs/daily_todos/YYYY-MM-DD.md`
-2. 清单内每个可执行事项都必须写 `status_targets`
-3. `status_targets` 语法固定：
+1. 每日清单文件路径固定为 `docs/daily_todos/overviews/YYYY-MM/YYYY-MM-DD.md`
+2. 每个可执行事项单独存为一个 item note：`docs/daily_todos/items/YYYY-MM/YYYY-MM-DD-T*.md`
+3. item note 内每条记录都必须写 `status_targets`
+4. `status_targets` 语法固定：
    - `project:P3`
    - `task:aimd_nvt_gamma:输入科学性`
-4. 人工可填写字段固定：
+5. 人工可填写字段固定：
    - `decision`：`do_today` / `not_today` / `later`
-   - `result`：`done` / `partial` / `blocked` / `skip`
-5. 文件 frontmatter 中 `sync_status` 初始为 `pending`
-6. 夜间同步只根据已人工填写的 `result` 更新这份状态表，并在成功后改为 `synced`
+   - `confirmed`：`true` / `false`
+   - `result_done` / `result_partial` / `result_blocked` / `result_skip`：四选一勾选
+   - `synced`：`true` / `false`
+6. item note frontmatter 中 `synced` 初始为 `false`
+7. 夜间同步只根据 `confirmed = true` 且四个 `result_*` 中恰好有一个为 `true` 的 item note 更新这份状态表，并在成功后将 `synced` 设为 `true`
 
 早上待办自动化应当：
 
 1. 先读固定任务总表，再读这份状态表
 2. 优先挑选状态为 `todo` 或 `blocked` 的高优先级事项
 3. 同一日优先聚焦一个任务族，避免切得太碎
-4. 生成或更新当日文件 `docs/daily_todos/YYYY-MM-DD.md`
-5. 输出固定分区：
+4. 生成或更新当日总览页 `docs/daily_todos/overviews/YYYY-MM/YYYY-MM-DD.md`
+5. 为每个“今天建议做”的事项生成或更新对应 item note
+6. 输出固定分区：
    - 今天建议做
    - 今天不要做
    - 需要人工确认
    - 如确认后下一步
-6. 若当日文件已存在，尽量保留已人工填写的 `decision`、`result`、`note`
-7. 不直接修改这份状态表
+7. 若 item note 已存在，尽量保留已人工填写的 `decision`、`confirmed`、`result_*`、`synced`、`note`
+8. 不直接修改这份状态表
 
 夜间状态同步自动化应当：
 
-1. 读取当日 `docs/daily_todos/YYYY-MM-DD.md`
-2. 只处理已经有人填写 `result` 的事项
+1. 读取当日 `docs/daily_todos/items/YYYY-MM/YYYY-MM-DD-T*.md`
+2. 只处理 `confirmed = true` 且四个 `result_*` 中恰好有一个为 `true` 的事项
 3. 更新对应的项目项或任务项状态：
-   - `done` -> `done`
-   - `partial` -> `doing`
-   - `blocked` -> `blocked`
-   - `skip` -> 保持原状态或按备注处理
+   - `result_done = true` -> `done`
+   - `result_partial = true` -> `doing`
+   - `result_blocked = true` -> `blocked`
+   - `result_skip = true` -> 保持原状态或按备注处理
 4. 回写这份状态表的状态、日期和备注
-5. 将当日文件的 `sync_status` 更新为 `synced`
+5. 将已同步的 item note 的 `synced` 更新为 `true`
 6. 不新增新的待办，只做状态同步

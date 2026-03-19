@@ -1,0 +1,110 @@
+filters:
+  and:
+    - file.ext == "md"
+    - project == "AutoSimLab"
+    - file.hasProperty("todo_id")
+formulas:
+  day_label: if(todo_date, date(todo_date).format("YYYY-MM-DD"), "")
+  selected_result: if(result_done, "done", if(result_partial, "partial", if(result_blocked, "blocked", if(result_skip, "skip", ""))))
+  ready_to_sync: confirmed == true && formula.selected_result.isTruthy() && synced != true
+  sync_label: if(synced == true, "synced", "pending")
+  is_today: if(todo_date, date(todo_date) == today(), false)
+properties:
+  todo_date:
+    displayName: Date
+  todo_id:
+    displayName: ID
+  task_family:
+    displayName: Family
+  task_id:
+    displayName: Task
+  audit_type:
+    displayName: Audit
+  priority:
+    displayName: Priority
+  decision:
+    displayName: Decision
+  confirmed:
+    displayName: Confirmed
+  result_done:
+    displayName: Done
+  result_partial:
+    displayName: Partial
+  result_blocked:
+    displayName: Blocked
+  result_skip:
+    displayName: Skip
+  synced:
+    displayName: Synced
+  formula.selected_result:
+    displayName: Result
+  formula.ready_to_sync:
+    displayName: Ready
+  formula.sync_label:
+    displayName: Sync
+  note:
+    displayName: Note
+views:
+  - type: table
+    name: Today
+    filters:
+      and:
+        - formula.is_today == true
+    groupBy:
+      property: decision
+      direction: ASC
+    order:
+      - file.name
+      - todo_id
+      - task_id
+      - audit_type
+      - priority
+      - decision
+      - confirmed
+      - result_done
+      - result_partial
+      - result_blocked
+      - result_skip
+      - formula.selected_result
+      - synced
+      - formula.sync_label
+    sort: []
+  - type: table
+    name: Ready To Sync
+    filters:
+      and:
+        - formula.ready_to_sync == true
+    order:
+      - file.name
+      - formula.day_label
+      - task_id
+      - audit_type
+      - confirmed
+      - result_done
+      - result_partial
+      - result_blocked
+      - result_skip
+      - formula.selected_result
+      - synced
+      - formula.sync_label
+  - type: table
+    name: All Items
+    groupBy:
+      property: formula.day_label
+      direction: DESC
+    order:
+      - file.name
+      - formula.day_label
+      - task_family
+      - task_id
+      - audit_type
+      - priority
+      - decision
+      - confirmed
+      - result_done
+      - result_partial
+      - result_blocked
+      - result_skip
+      - formula.selected_result
+      - synced
+      - formula.sync_label
