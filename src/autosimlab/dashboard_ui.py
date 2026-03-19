@@ -1152,6 +1152,11 @@ DASHBOARD_HTML = """<!doctype html>
                       <select id="cp2kTaskSelect" class="input-control"></select>
                     </div>
                     <div class="form-group">
+                      <span class="form-label">结构文件 (.cif)</span>
+                      <input id="cp2kCifInput" class="input-control" type="file" accept=".cif,.CIF">
+                      <div class="muted upload-hint">上传一个 `cif` 后，AutoSimLab 会按你手选的 task 生成 `render_context`、`input.inp` 和对应集群提交脚本。</div>
+                    </div>
+                    <div class="form-group">
                       <span class="form-label">项目名 (可选)</span>
                       <input id="cp2kProjectNameInput" class="input-control" type="text" placeholder="不填则使用 render_context 里的 PROJECT">
                     </div>
@@ -1178,6 +1183,7 @@ DASHBOARD_HTML = """<!doctype html>
                       <textarea id="cp2kContextTextarea" class="input-control" rows="18" spellcheck="false"></textarea>
                     </div>
                     <div class="submit-actions">
+                      <button id="cp2kPreviewButton" class="button" type="button">从 CIF 生成 inp 预览</button>
                       <button id="cp2kSpecSubmitButton" class="button primary">准备并提交 CP2K 任务</button>
                       <span id="cp2kSpecSubmitStatus" class="status-pill">等待任务选择</span>
                     </div>
@@ -1186,6 +1192,15 @@ DASHBOARD_HTML = """<!doctype html>
                 </div>
                 <div class="data-card">
                   <div class="form-grid-inner" id="cp2kSpecPreviewGrid"></div>
+                  <div class="form-group">
+                    <span class="form-label">input.inp 预览 (可编辑)</span>
+                    <div class="muted">默认会先给一版推荐参数草稿。提交前你可以微调，但最好保持 `PROJECT` 和输出文件命名约定不变。</div>
+                    <textarea id="cp2kInputTextarea" class="input-control" rows="20" spellcheck="false"></textarea>
+                  </div>
+                  <div class="form-group">
+                    <span class="form-label">提交脚本预览</span>
+                    <div id="cp2kScriptPreview" class="submit-result template-preview"></div>
+                  </div>
                   <div id="cp2kSpecSubmitResult" class="submit-result hidden"></div>
                 </div>
               </div>
@@ -1499,6 +1514,8 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kQueueDirty: false,
       cp2kPpnDirty: false,
       cp2kContextDirty: false,
+      cp2kInputDirty: false,
+      cp2kPreviewPayload: null,
       runs: [],
       runGroups: [],
       projectNameSuggestions: [],
@@ -1642,12 +1659,16 @@ DASHBOARD_HTML = """<!doctype html>
       tSubResult: document.getElementById("templateSubmitResult"),
 
       cp2kTaskSelect: document.getElementById("cp2kTaskSelect"),
+      cp2kCifInput: document.getElementById("cp2kCifInput"),
       cp2kProjectNameInput: document.getElementById("cp2kProjectNameInput"),
       cp2kJobNameInput: document.getElementById("cp2kJobNameInput"),
       cp2kQueueSelect: document.getElementById("cp2kQueueSelect"),
       cp2kPpnInput: document.getElementById("cp2kPpnInput"),
       cp2kWalltimeInput: document.getElementById("cp2kWalltimeInput"),
       cp2kContextTextarea: document.getElementById("cp2kContextTextarea"),
+      cp2kInputTextarea: document.getElementById("cp2kInputTextarea"),
+      cp2kScriptPreview: document.getElementById("cp2kScriptPreview"),
+      cp2kPreviewButton: document.getElementById("cp2kPreviewButton"),
       cp2kSpecSubmitButton: document.getElementById("cp2kSpecSubmitButton"),
       cp2kSpecSubmitStatus: document.getElementById("cp2kSpecSubmitStatus"),
       cp2kSpecNotes: document.getElementById("cp2kSpecNotes"),
@@ -2235,7 +2256,7 @@ DASHBOARD_HTML = """<!doctype html>
 
       let modeHelp = "当前目标只开放现成脚本目录直提。";
       if (state.submissionMode === "cp2k-spec") {
-        modeHelp = "直接按 CP2K task_id 和 render_context 生成输入、注册 run，并走现有 automation/worker 流。";
+        modeHelp = "先手动选 CP2K task，再上传 CIF 自动生成 render_context / input.inp / 提交脚本；你确认或微调后，再走现有 automation/worker 流提交。";
       } else if (state.submissionMode === "auto") {
         modeHelp = "优先检查目录根部是否已有 *.pbs / *.slurm 提交脚本；如果有就直接提交，否则按下面的软件模板自动生成脚本后提交。";
       } else if (state.submissionMode === "generated") {
@@ -3590,6 +3611,9 @@ DASHBOARD_HTML = """<!doctype html>
       const disabled = !ensure.ok || !resources || !target.submit_root || !(tasks || []).length;
       syncSelectOptions(els.cp2kTaskSelect, (tasks || []).map(item => ({label: `${item.task_id} · ${item.display_name}`, value: item.task_id})));
       const selectedTask = (tasks || []).find(item => item.task_id === els.cp2kTaskSelect.value) || (tasks || [])[0] || null;
+      const preview = state.cp2kPreviewPayload && state.cp2kPreviewPayload.task_id === (selectedTask?.task_id || "")
+        ? state.cp2kPreviewPayload
+        : null;
       const qOpts = resources ? resources.queues.map(q => q.name) : [];
       syncSelectOptions(els.cp2kQueueSelect, qOpts);
       const cp2kProfile = findTaskProfile(sub, "cp2k");
@@ -3597,7 +3621,7 @@ DASHBOARD_HTML = """<!doctype html>
       if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
         els.cp2kQueueSelect.value = fallbackQueue;
       }
-      [els.cp2kTaskSelect, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kSpecSubmitButton].forEach(el => {
+      [els.cp2kTaskSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kSpecSubmitButton].forEach(el => {
         if (el && el.disabled !== disabled) el.disabled = disabled;
       });
       if (disabled) {
@@ -3605,6 +3629,7 @@ DASHBOARD_HTML = """<!doctype html>
         els.cp2kSpecSubmitStatus.className = "status-pill warn";
         updateElementText(els.cp2kSpecNotes, "当前 target 没有开放 spec-driven CP2K 提交。");
         updateElementHTML(els.cp2kSpecPreviewGrid, `<div class="muted">No CP2K task catalog is available for this target.</div>`);
+        updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
         return;
       }
       if (!state.cp2kPpnDirty && document.activeElement !== els.cp2kPpnInput) {
@@ -3614,21 +3639,32 @@ DASHBOARD_HTML = """<!doctype html>
       if (!els.cp2kWalltimeInput.value && document.activeElement !== els.cp2kWalltimeInput) {
         els.cp2kWalltimeInput.value = cp2kProfile?.recommended_walltime || "";
       }
-      if (selectedTask && (!state.cp2kContextDirty || !els.cp2kContextTextarea.value.trim())) {
+      if (!preview && selectedTask && (!state.cp2kContextDirty || !els.cp2kContextTextarea.value.trim())) {
         els.cp2kContextTextarea.value = selectedTask.context_template || "";
       }
       els.cp2kSpecSubmitStatus.textContent = "等待任务选择";
       els.cp2kSpecSubmitStatus.className = "status-pill";
       const notes = [];
       if (selectedTask?.required_human_confirmation?.length) notes.push(`Required confirmation: ${selectedTask.required_human_confirmation.join(", ")}`);
+      if (selectedTask?.applicability?.default_spin_assumption) notes.push(`Spin assumption: ${selectedTask.applicability.default_spin_assumption}`);
       if (cp2kProfile?.recommended_now?.queue) notes.push(`CP2K profile defaults to ${cp2kProfile.recommended_now.queue}.`);
+      if (preview?.warnings?.length) notes.push(`Preview warnings: ${preview.warnings.join(" ")}`);
       updateElementText(els.cp2kSpecNotes, notes.join(" "));
+      if (!preview && !els.cp2kInputTextarea.value.trim()) {
+        els.cp2kInputTextarea.value = "";
+      }
+      updateElementText(els.cp2kScriptPreview, preview?.script_content || "No generated submit script preview yet.");
       const previewHtml = selectedTask ? `
         <div class="form-group"><span class="form-label">Task ID</span><div style="font-weight:600">${escapeHtml(selectedTask.task_id)}</div></div>
         <div class="form-group"><span class="form-label">Display Name</span><div>${escapeHtml(selectedTask.display_name || "-")}</div></div>
         <div class="form-group"><span class="form-label">Summary</span><div>${escapeHtml(selectedTask.summary || "-")}</div></div>
         <div class="form-group"><span class="form-label">Recommended Queue</span><div>${escapeHtml(cp2kProfile?.recommended_now?.queue || "-")}</div></div>
         <div class="form-group"><span class="form-label">Required Fields</span><div>${escapeHtml((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Applicability</span><div>${escapeHtml(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div></div>
+        <div class="form-group"><span class="form-label">Structure</span><div>${escapeHtml(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div></div>
+        <div class="form-group"><span class="form-label">Suggested K-Mesh</span><div>${escapeHtml(preview?.structure_summary?.suggested_k_mesh || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Preview Queue</span><div>${escapeHtml(preview?.queue || els.cp2kQueueSelect.value || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Preview Walltime</span><div>${escapeHtml(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div></div>
       ` : `<div class="muted">Select a CP2K task to see its requirements.</div>`;
       updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
     }
@@ -3776,6 +3812,54 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    async function previewCp2kSpecTask() {
+      if (!state.currentPayload) return;
+      const taskId = els.cp2kTaskSelect.value || "";
+      const cifFile = Array.from(els.cp2kCifInput.files || [])[0] || null;
+      if (!taskId || !cifFile) {
+        els.cp2kSpecSubmitStatus.textContent = !taskId ? "缺少 task" : "缺少 CIF";
+        return;
+      }
+      els.cp2kPreviewButton.disabled = true;
+      els.cp2kSpecSubmitStatus.textContent = "Generating preview...";
+      els.cp2kSpecSubmitResult.className = "submit-result hidden";
+      try {
+        const fd = new FormData();
+        fd.append("task_id", taskId);
+        fd.append("files", cifFile, cifFile.name);
+        if (els.cp2kProjectNameInput.value.trim()) fd.append("project_name", els.cp2kProjectNameInput.value.trim());
+        if (els.cp2kJobNameInput.value.trim()) fd.append("job_name", els.cp2kJobNameInput.value.trim());
+        if (els.cp2kQueueSelect.value) fd.append("queue", els.cp2kQueueSelect.value);
+        if (els.cp2kPpnInput.value.trim()) fd.append("ppn", els.cp2kPpnInput.value.trim());
+        if (els.cp2kWalltimeInput.value.trim()) fd.append("walltime", els.cp2kWalltimeInput.value.trim());
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/preview-cp2k-spec`, {
+          method: "POST",
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to build CP2K preview");
+        state.cp2kPreviewPayload = data;
+        state.cp2kContextDirty = false;
+        state.cp2kInputDirty = false;
+        els.cp2kContextTextarea.value = data.context_text || "";
+        els.cp2kInputTextarea.value = data.rendered_input || "";
+        updateElementText(els.cp2kScriptPreview, data.script_content || "No generated submit script preview yet.");
+        if (data.project && !els.cp2kProjectNameInput.value.trim()) els.cp2kProjectNameInput.value = data.project;
+        if (data.job_name && !els.cp2kJobNameInput.value.trim()) els.cp2kJobNameInput.value = data.job_name;
+        if (data.queue) els.cp2kQueueSelect.value = data.queue;
+        if (data.ppn) els.cp2kPpnInput.value = String(data.ppn);
+        if (data.walltime) els.cp2kWalltimeInput.value = data.walltime;
+        els.cp2kSpecSubmitStatus.textContent = "Preview ready";
+        if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+      } catch (err) {
+        els.cp2kSpecSubmitResult.className = "submit-result error";
+        els.cp2kSpecSubmitResult.textContent = String(err);
+        els.cp2kSpecSubmitStatus.textContent = "Preview failed";
+      } finally {
+        els.cp2kPreviewButton.disabled = false;
+      }
+    }
+
     async function submitCp2kSpecTask() {
       if (!state.currentPayload) return;
       const taskId = els.cp2kTaskSelect.value || "";
@@ -3794,6 +3878,7 @@ DASHBOARD_HTML = """<!doctype html>
           body: JSON.stringify({
             task_id: taskId,
             context_text: contextText,
+            input_text: els.cp2kInputTextarea.value || "",
             queue: els.cp2kQueueSelect.value,
             job_name: els.cp2kJobNameInput.value.trim(),
             task_profile: "cp2k",
@@ -3854,6 +3939,8 @@ DASHBOARD_HTML = """<!doctype html>
        state.cp2kQueueDirty = false;
        state.cp2kPpnDirty = false;
        state.cp2kContextDirty = false;
+       state.cp2kInputDirty = false;
+       state.cp2kPreviewPayload = null;
       state.selectedTemplateSoftware = null;
       state.runs = [];
       state.runGroups = [];
@@ -3985,11 +4072,23 @@ DASHBOARD_HTML = """<!doctype html>
     els.cp2kTaskSelect.addEventListener("change", () => {
       state.cp2kTaskDirty = true;
       state.cp2kContextDirty = false;
+      state.cp2kInputDirty = false;
+      state.cp2kPreviewPayload = null;
+      els.cp2kInputTextarea.value = "";
+      updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kCifInput.addEventListener("change", () => {
+      state.cp2kPreviewPayload = null;
+      state.cp2kInputDirty = false;
+      els.cp2kInputTextarea.value = "";
+      updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
     });
     els.cp2kQueueSelect.addEventListener("change", () => { state.cp2kQueueDirty = true; });
     els.cp2kPpnInput.addEventListener("input", () => { state.cp2kPpnDirty = true; });
     els.cp2kContextTextarea.addEventListener("input", () => { state.cp2kContextDirty = true; });
+    els.cp2kInputTextarea.addEventListener("input", () => { state.cp2kInputDirty = true; });
     els.taskProfileSelect.addEventListener("change", () => {
       state.submitQueueDirty = false;
       if(state.currentPayload) renderSubmitPanel(state.currentPayload);
@@ -4025,6 +4124,7 @@ DASHBOARD_HTML = """<!doctype html>
     els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
+    els.cp2kPreviewButton.addEventListener("click", previewCp2kSpecTask);
     els.cp2kSpecSubmitButton.addEventListener("click", submitCp2kSpecTask);
     window.addEventListener("resize", applyMobileLayoutMode);
     window.addEventListener("beforeunload", sendSessionDisconnect);

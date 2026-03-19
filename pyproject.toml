@@ -8,8 +8,10 @@ version = "0.1.0"
 description = "AutoSimLab: automation tooling for DFT, AIMD, ML-MD, and ML simulation workflows"
 requires-python = ">=3.12"
 dependencies = [
+  "ase>=3.23",
   "Jinja2>=3.1",
   "matplotlib>=3.8",
+  "pymatgen>=2024.10.22",
   "PyYAML>=6.0",
   "jsonschema>=4.23",
 ]

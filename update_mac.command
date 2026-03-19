@@ -10,6 +10,7 @@ RUN_DOCTOR=0
 RESTART_WORKER=0
 SKIP_PULL=0
 WORKER_LABEL="com.chenn.autosimlab.worker"
+VENV_PYTHON="$ROOT/.venv/bin/python"
 
 say() {
   printf '[autosimlab-update] %s\n' "$*"
@@ -108,12 +109,47 @@ run_deploy_refresh() {
     args+=("--run-doctor")
   fi
 
-  say "Refreshing local environment"
+  say "Refreshing local environment and Python dependencies"
   if (( ${#args[@]} > 0 )); then
     "$ROOT/deploy_mac.command" "${args[@]}"
   else
     "$ROOT/deploy_mac.command"
   fi
+}
+
+verify_runtime_environment() {
+  [[ -x "$VENV_PYTHON" ]] || die "Expected runtime Python was not created: $VENV_PYTHON"
+
+  say "Verifying runtime environment"
+  "$VENV_PYTHON" - <<'PY' || die "Runtime verification failed. The local environment is missing required Python packages."
+import importlib
+import sys
+
+required = [
+    "autosimlab",
+    "ase",
+    "pymatgen",
+    "yaml",
+    "jinja2",
+    "jsonschema",
+]
+
+missing = []
+for name in required:
+    try:
+        importlib.import_module(name)
+    except Exception as exc:
+        missing.append(f"{name}: {exc}")
+
+if missing:
+    print("Missing or broken imports:")
+    for item in missing:
+        print(f"  - {item}")
+    raise SystemExit(1)
+
+print(f"Runtime Python: {sys.executable}")
+print(f"Runtime version: {sys.version.split()[0]}")
+PY
 }
 
 restart_worker() {
@@ -182,6 +218,7 @@ main() {
   fi
 
   run_deploy_refresh
+  verify_runtime_environment
 
   if [[ "$RESTART_WORKER" -eq 1 ]]; then
     restart_worker
@@ -195,6 +232,8 @@ main() {
   else
     printf '  Git pull: completed\n'
   fi
+  printf '  Runtime Python: %s\n' "$VENV_PYTHON"
+  printf '  Runtime verification: passed\n'
   if [[ -n "$CONFIG_ARCHIVE" ]]; then
     printf '  Config archive: %s\n' "$CONFIG_ARCHIVE"
   else

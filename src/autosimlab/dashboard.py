@@ -30,7 +30,13 @@ import urllib.request
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
-from .cp2k import Cp2kLaunchService, Cp2kTaskRepository, PreparedStructure, build_render_context
+from .cp2k import (
+    Cp2kLaunchService,
+    Cp2kTaskPreparationService,
+    Cp2kTaskRepository,
+    PreparedStructure,
+    build_render_context,
+)
 from .job_templates import (
     normalize_walltime_for_scheduler,
     recommend_software_template,
@@ -156,6 +162,7 @@ class DashboardService:
         self.automation = AutomationService(broker)
         self._cp2k_repo = Cp2kTaskRepository()
         self._cp2k_launch = Cp2kLaunchService(self._cp2k_repo)
+        self._cp2k_prepare = Cp2kTaskPreparationService(self._cp2k_repo)
         self._target_payload_cache: dict[str, dict[str, Any]] = {}
         self._target_payload_refreshing: set[str] = set()
         self._target_payload_lock = threading.Lock()
@@ -619,10 +626,112 @@ class DashboardService:
                     "display_name": spec.display_name,
                     "summary": spec.summary,
                     "required_human_confirmation": list(spec.required_human_confirmation),
+                    "applicability": {
+                        "periodicity": spec.applicability.periodicity,
+                        "gamma_only": spec.applicability.gamma_only,
+                        "metal_ok": spec.applicability.metal_ok,
+                        "charged_periodic_ok": spec.applicability.charged_periodic_ok,
+                        "default_spin_assumption": spec.applicability.default_spin_assumption,
+                        "not_suitable_for": list(spec.applicability.not_suitable_for),
+                    },
                     "context_template": self._cp2k_context_template(task_id),
                 }
             )
         return items
+
+    def preview_cp2k_spec_task(
+        self,
+        target_name: str,
+        uploads: list[dict[str, Any]],
+        *,
+        task_id: str | None,
+        queue: str | None,
+        job_name: str | None,
+        ppn: str | None,
+        walltime: str | None,
+        project_name: str | None,
+    ) -> dict[str, Any]:
+        target = self._submission_target(target_name)
+        if "cp2k" not in supported_templates(target_name):
+            raise DashboardRequestError(
+                f"Spec-driven CP2K submission is not supported for {target_name}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        selected_task_id = (task_id or "").strip()
+        if not selected_task_id:
+            raise DashboardRequestError("task_id is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            task_spec = self._cp2k_repo.get_task_spec(selected_task_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+        snapshot = self.broker.scheduler_snapshot(target_name)
+        task_profiles = target.resolved_task_profiles()
+        selected_queue = self._resolve_submission_queue(
+            target_name=target_name,
+            snapshot=snapshot,
+            task_profiles=task_profiles,
+            selected_profile="cp2k",
+            queue=queue,
+            subject=f"CP2K task {selected_task_id}",
+        )
+        generated = {item["software"]: item for item in template_defaults(target, snapshot)}
+        template_info = generated.get("cp2k")
+        if template_info is None:
+            raise DashboardRequestError(f"CP2K templates are not configured for {target_name}", status=HTTPStatus.BAD_REQUEST)
+        try:
+            selected_ppn = (
+                int(ppn.strip())
+                if ppn and ppn.strip()
+                else int(template_info.get("recommended_ppn") or template_info["default_ppn"])
+            )
+        except ValueError as exc:
+            raise DashboardRequestError("PPN must be an integer", status=HTTPStatus.BAD_REQUEST) from exc
+        if selected_ppn <= 0:
+            raise DashboardRequestError("PPN must be greater than zero", status=HTTPStatus.BAD_REQUEST)
+        try:
+            selected_walltime = normalize_walltime_for_scheduler(
+                template_info["scheduler"],
+                walltime.strip() if walltime and walltime.strip() else template_info.get("recommended_walltime"),
+            )
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+        with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-cp2k-preview-") as (local_dir, _folder_name):
+            cif_path = _find_single_upload_with_suffix(local_dir, suffixes=(".cif",))
+            try:
+                preview = self._cp2k_prepare.preview_from_cif(
+                    selected_task_id,
+                    cif_path=cif_path,
+                    target_name=target_name,
+                    queue=selected_queue,
+                    ppn=selected_ppn,
+                    walltime=selected_walltime,
+                    project_name=project_name,
+                    job_name=job_name,
+                )
+            except RuntimeError as exc:
+                raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+        return {
+            "task_id": preview.task_id,
+            "display_name": task_spec.display_name,
+            "summary": task_spec.summary,
+            "project": preview.project,
+            "job_name": preview.job_name,
+            "queue": preview.queue,
+            "ppn": preview.ppn,
+            "walltime": preview.walltime,
+            "context_text": preview.context_text,
+            "rendered_input": preview.rendered_input,
+            "script_name": preview.script_name,
+            "script_content": preview.script_content,
+            "warnings": preview.warnings,
+            "structure_summary": preview.structure_summary,
+            "required_confirmation": preview.required_confirmation,
+            "applicability": preview.applicability,
+            "parameter_references": preview.parameter_references,
+        }
 
     def _cp2k_context_template(self, task_id: str) -> str:
         spec = self._cp2k_repo.get_task_spec(task_id)
@@ -631,6 +740,8 @@ class DashboardService:
         defaults = {
             "PROJECT": task_id,
             "FLUSH_SHOULD_FLUSH": "T",
+            "BASIS_SET_FILE_LINES": "BASIS_SET_FILE_NAME BASIS_MOLOPT",
+            "POTENTIAL_FILE_LINES": "POTENTIAL_FILE_NAME GTH_POTENTIALS",
             "SCF_GUESS": "ATOMIC",
             "EXT_RESTART_BLOCK_OPTIONAL": '""',
             "WFN_RESTART_LINE_OPTIONAL": '""',
@@ -693,7 +804,10 @@ class DashboardService:
                 restart=restart,
             )
             return context.as_template_context()
-        return dict(payload)
+        normalized = dict(payload)
+        normalized.setdefault("BASIS_SET_FILE_LINES", "BASIS_SET_FILE_NAME BASIS_MOLOPT")
+        normalized.setdefault("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS")
+        return normalized
 
     def _resolve_submission_queue(
         self,
@@ -984,6 +1098,7 @@ class DashboardService:
         *,
         task_id: str | None,
         context_text: str | None,
+        input_text: str | None,
         queue: str | None,
         job_name: str | None,
         task_profile: str | None,
@@ -1049,10 +1164,15 @@ class DashboardService:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
         with tempfile.TemporaryDirectory(prefix="autosimlab-cp2k-spec-") as temp_root:
+            normalized_input_text = _normalize_cp2k_input_override(
+                project=str(context_payload.get("PROJECT") or "").strip() or selected_task_id,
+                input_text=input_text,
+            )
             layout = self._cp2k_launch.prepare_run_dir(
                 selected_task_id,
                 context_payload,
                 run_dir=Path(temp_root),
+                rendered_input_text=normalized_input_text,
             )
             project_value = str(context_payload.get("PROJECT") or "").strip() or selected_task_id
             run = self.automation.create_run(
@@ -1518,6 +1638,35 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_internal_error(exc)
                 return
 
+            if path.startswith("/api/targets/") and path.endswith("/preview-cp2k-spec"):
+                encoded_name = path[len("/api/targets/") : -len("/preview-cp2k-spec")].strip("/")
+                target_name = unquote(encoded_name)
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    body = self.rfile.read(content_length)
+                    fields, uploads = _parse_multipart_form(
+                        content_type=self.headers.get("Content-Type", ""),
+                        body=body,
+                    )
+                    result = service.preview_cp2k_spec_task(
+                        target_name,
+                        uploads,
+                        task_id=_first_field(fields, "task_id"),
+                        queue=_first_field(fields, "queue"),
+                        job_name=_first_field(fields, "job_name"),
+                        ppn=_first_field(fields, "ppn"),
+                        walltime=_first_field(fields, "walltime"),
+                        project_name=_first_field(fields, "project_name"),
+                    )
+                    self._send_json(result)
+                except KeyError:
+                    self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
             if path.startswith("/api/targets/") and path.endswith("/submit-cp2k-spec"):
                 encoded_name = path[len("/api/targets/") : -len("/submit-cp2k-spec")].strip("/")
                 target_name = unquote(encoded_name)
@@ -1529,6 +1678,7 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             target_name,
                             task_id=payload.get("task_id"),
                             context_text=payload.get("context_text"),
+                            input_text=payload.get("input_text"),
                             queue=payload.get("queue"),
                             job_name=payload.get("job_name"),
                             task_profile=payload.get("task_profile"),
@@ -2168,6 +2318,41 @@ def _prepare_zip_uploaded_entries(upload: dict[str, Any]) -> dict[str, Any]:
             }
         )
     return {"folder_name": folder_name, "entries": entries}
+
+
+def _find_single_upload_with_suffix(local_dir: Path, *, suffixes: tuple[str, ...]) -> Path:
+    normalized_suffixes = tuple(item.lower() for item in suffixes)
+    matches = sorted(
+        path
+        for path in local_dir.rglob("*")
+        if path.is_file() and path.suffix.lower() in normalized_suffixes
+    )
+    if not matches:
+        joined = ", ".join(normalized_suffixes)
+        raise DashboardRequestError(
+            f"Uploaded files do not contain any supported structure file ({joined})",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+    if len(matches) > 1:
+        names = ", ".join(str(path.relative_to(local_dir)).replace("\\", "/") for path in matches)
+        raise DashboardRequestError(
+            f"Please upload exactly one structure file for preview; found multiple matches: {names}",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+    return matches[0]
+
+
+def _normalize_cp2k_input_override(*, project: str, input_text: str | None) -> str | None:
+    raw = str(input_text or "")
+    if not raw.strip():
+        return None
+    match = re.search(r"^\s*PROJECT\s+([^\s]+)", raw, flags=re.IGNORECASE | re.MULTILINE)
+    if match and match.group(1).strip() != project:
+        raise DashboardRequestError(
+            f"Edited input changes PROJECT from {project} to {match.group(1).strip()}. Keep PROJECT stable so the submit script and live monitor stay aligned.",
+            status=HTTPStatus.BAD_REQUEST,
+        )
+    return raw if raw.endswith("\n") else raw + "\n"
 
 
 def _should_exclude_upload(relative_path: Path) -> bool:

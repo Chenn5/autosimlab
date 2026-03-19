@@ -417,6 +417,10 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="monitorSchemaPreviewResult"' in html
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
+    assert 'id="cp2kCifInput"' in html
+    assert 'id="cp2kPreviewButton"' in html
+    assert 'id="cp2kInputTextarea"' in html
+    assert 'id="cp2kScriptPreview"' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
 
@@ -1581,6 +1585,73 @@ def test_dashboard_post_submit_task_endpoint_supports_auto_mode() -> None:
         thread.join(timeout=5)
 
 
+def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_periodic_gamma_ot",
+        queue=None,
+        job_name="sic-geoopt",
+        ppn=None,
+        walltime=None,
+        project_name="sic-preview",
+    )
+
+    assert payload["task_id"] == "geo_opt_periodic_gamma_ot"
+    assert payload["project"] == "sic-preview"
+    assert payload["script_name"] == "job.pbs"
+    assert "PROJECT sic-preview" in payload["rendered_input"]
+    assert payload["structure_summary"]["formula"]
+    assert payload["context_text"]
+
+
+def test_dashboard_service_submit_cp2k_spec_task_uses_confirmed_input_override(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+    preview = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_periodic_gamma_ot",
+        queue=None,
+        job_name="sic-geoopt",
+        ppn=None,
+        walltime=None,
+        project_name="sic-geoopt",
+    )
+    edited_input = preview["rendered_input"] + "\n! confirmed edit\n"
+    captured: dict[str, str | None] = {}
+    original_prepare_run_dir = service._cp2k_launch.prepare_run_dir
+
+    def wrapped_prepare_run_dir(*args, **kwargs):
+        captured["rendered_input_text"] = kwargs.get("rendered_input_text")
+        return original_prepare_run_dir(*args, **kwargs)
+
+    service._cp2k_launch.prepare_run_dir = wrapped_prepare_run_dir
+
+    payload = service.submit_cp2k_spec_task(
+        "zstu_grjin",
+        task_id="geo_opt_periodic_gamma_ot",
+        context_text=preview["context_text"],
+        input_text=edited_input,
+        queue=None,
+        job_name="sic-geoopt",
+        task_profile="cp2k",
+        ppn=None,
+        walltime=None,
+        project_name="sic-geoopt",
+    )
+
+    assert payload["run_id"]
+    assert str(captured["rendered_input_text"]).endswith("! confirmed edit\n")
+
+
 def test_dashboard_mobile_route_returns_mobile_bootstrap(tmp_path: Path) -> None:
     service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
     server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
@@ -1614,6 +1685,23 @@ def _zip_bytes(files: dict[str, bytes]) -> bytes:
     with zipfile.ZipFile(buffer, "w") as archive:
         for name, content in files.items():
             archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _cif_bytes(*, periodic: bool = True) -> bytes:
+    import io
+
+    from ase import Atoms
+    from ase.io import write as ase_write
+
+    buffer = io.BytesIO()
+    atoms = Atoms(
+        "SiC",
+        positions=[(0.0, 0.0, 0.0), (1.09, 1.09, 1.09)],
+        cell=[4.36, 4.36, 4.36] if periodic else None,
+        pbc=periodic,
+    )
+    ase_write(buffer, atoms, format="cif")
     return buffer.getvalue()
 
 

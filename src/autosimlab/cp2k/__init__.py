@@ -17,6 +17,7 @@ from .models import (
 )
 from .monitor import Cp2kMonitorService
 from .pack import collect_pack_validation_issues, discover_cp2k_pack_root, load_cp2k_pack
+from .preparation import Cp2kTaskPreparationService, Cp2kTaskPreview
 from .restart import Cp2kRestartService
 from .rendering import Cp2kRenderService
 from .repository import Cp2kTaskRepository
@@ -31,6 +32,8 @@ __all__ = [
     "Cp2kPackValidationError",
     "Cp2kRenderService",
     "Cp2kRestartService",
+    "Cp2kTaskPreparationService",
+    "Cp2kTaskPreview",
     "Cp2kTaskRepository",
     "MonitorReport",
     "PreparedRunLayout",

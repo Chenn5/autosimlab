@@ -20,6 +20,8 @@ def build_render_context(
     merged_params: dict[str, Any] = {
         "PROJECT": project,
         "FLUSH_SHOULD_FLUSH": normalized_params.get("FLUSH_SHOULD_FLUSH", "T"),
+        "BASIS_SET_FILE_LINES": normalized_params.get("BASIS_SET_FILE_LINES", "BASIS_SET_FILE_NAME BASIS_MOLOPT"),
+        "POTENTIAL_FILE_LINES": normalized_params.get("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS"),
         "VDW_BLOCK_OPTIONAL": normalized_params.get("VDW_BLOCK_OPTIONAL", ""),
         "EPS_DEFAULT": normalized_params.get("EPS_DEFAULT", "1.0E-10"),
         **normalized_params,

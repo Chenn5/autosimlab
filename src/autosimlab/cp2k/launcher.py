@@ -21,6 +21,7 @@ class Cp2kLaunchService:
         context: RenderContext | Mapping[str, Any],
         *,
         run_dir: str | Path,
+        rendered_input_text: str | None = None,
         target_name: str | None = None,
         job_name: str | None = None,
         queue: str | None = None,
@@ -30,7 +31,9 @@ class Cp2kLaunchService:
     ) -> PreparedRunLayout:
         payload = context.as_template_context() if isinstance(context, RenderContext) else dict(context)
         layout = self._layout(task_id, payload, run_dir=run_dir, target_name=target_name)
-        rendered_input = self.renderer.render(task_id, payload)
+        rendered_input = rendered_input_text if rendered_input_text is not None else self.renderer.render(task_id, payload)
+        if rendered_input and not rendered_input.endswith("\n"):
+            rendered_input += "\n"
         self._ensure_layout_dirs(layout)
         layout.input_file_path.write_text(rendered_input, encoding="utf-8")
         layout.context_path.write_text(
