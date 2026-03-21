@@ -1220,6 +1220,7 @@ DASHBOARD_HTML = """<!doctype html>
                     </div>
                     <div class="submit-actions">
                       <button id="cp2kPreviewButton" class="button" type="button">从 CIF 生成 inp 预览</button>
+                      <button id="cp2kExportLocalButton" class="button" type="button">只生成 inp 到本地</button>
                       <button id="cp2kSpecSubmitButton" class="button primary">准备并提交 CP2K 任务</button>
                       <span id="cp2kSpecSubmitStatus" class="status-pill">等待任务选择</span>
                     </div>
@@ -1507,6 +1508,7 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kInputTextarea: document.getElementById("cp2kInputTextarea"),
       cp2kScriptPreview: document.getElementById("cp2kScriptPreview"),
       cp2kPreviewButton: document.getElementById("cp2kPreviewButton"),
+      cp2kExportLocalButton: document.getElementById("cp2kExportLocalButton"),
       cp2kSpecSubmitButton: document.getElementById("cp2kSpecSubmitButton"),
       cp2kSpecSubmitStatus: document.getElementById("cp2kSpecSubmitStatus"),
       cp2kSpecNotes: document.getElementById("cp2kSpecNotes"),
@@ -3508,7 +3510,7 @@ DASHBOARD_HTML = """<!doctype html>
       if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
         els.cp2kQueueSelect.value = fallbackQueue;
       }
-      [els.cp2kTaskSelect, els.cp2kTaskIntentSelect, els.cp2kMaterialProfileSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kSpecSubmitButton].forEach(el => {
+      [els.cp2kTaskSelect, els.cp2kTaskIntentSelect, els.cp2kMaterialProfileSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kExportLocalButton, els.cp2kSpecSubmitButton].forEach(el => {
         if (el && el.disabled !== disabled) el.disabled = disabled;
       });
       if (disabled) {
@@ -3536,6 +3538,10 @@ DASHBOARD_HTML = """<!doctype html>
       if (selectedTask?.applicability?.default_spin_assumption) notes.push(`Spin assumption: ${selectedTask.applicability.default_spin_assumption}`);
       if (cp2kProfile?.recommended_now?.queue) notes.push(`CP2K profile defaults to ${cp2kProfile.recommended_now.queue}.`);
       if (preview?.material_profile?.label) notes.push(`Material profile: ${preview.material_profile.label}${preview.material_profile.auto_selected ? " (auto)" : " (manual override)"}.`);
+      if (preview?.periodicity_recommendation?.recommended_periodicity) {
+        const pbc = preview.periodicity_recommendation;
+        notes.push(`PBC recommendation: ${pbc.recommended_periodicity} (applied ${pbc.applied_periodicity}${pbc.matches_applied ? ", matched" : ", differs from current task"}).`);
+      }
       if (preview?.task_selection?.intent_label) notes.push(`Task intent: ${preview.task_selection.intent_label}.`);
       if (preview?.task_selection?.mode === "auto") notes.push(`Auto-selected task: ${preview.task_selection.display_name} (${preview.task_selection.confidence}).`);
       if (preview?.task_advice?.fit_label) notes.push(`Task fit: ${preview.task_advice.fit_label}.`);
@@ -3558,6 +3564,9 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group"><span class="form-label">Required Fields</span><div>${escapeHtml((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div></div>
         <div class="form-group"><span class="form-label">Applicability</span><div>${escapeHtml(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div></div>
         <div class="form-group"><span class="form-label">Structure</span><div>${escapeHtml(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div></div>
+        <div class="form-group"><span class="form-label">Applied PBC</span><div>${escapeHtml(preview?.periodicity_recommendation?.applied_periodicity || preview?.structure_summary?.periodicity || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Recommended PBC</span><div>${escapeHtml(preview?.periodicity_recommendation?.recommended_periodicity || "-")}</div></div>
+        <div class="form-group"><span class="form-label">PBC Reason</span><div>${escapeHtml((preview?.periodicity_recommendation?.reasons || []).join(" ") || "-")}</div></div>
         <div class="form-group"><span class="form-label">Material Profile</span><div>${escapeHtml(preview?.material_profile ? `${preview.material_profile.label} (${preview.material_profile.auto_selected ? "auto" : "manual"})` : "-")}</div></div>
         <div class="form-group"><span class="form-label">Material Reasons</span><div>${escapeHtml((preview?.material_profile?.reasons || []).join(" ") || "-")}</div></div>
         <div class="form-group"><span class="form-label">Task Fit</span><div>${escapeHtml(preview?.task_advice ? `${preview.task_advice.fit_label} (${preview.task_advice.fit})` : "-")}</div></div>
@@ -3938,6 +3947,47 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    async function exportCp2kSpecTaskLocal() {
+      if (!state.currentPayload) return;
+      const taskId = els.cp2kTaskSelect.value === "__auto__"
+        ? (state.cp2kPreviewPayload?.task_id || "")
+        : (els.cp2kTaskSelect.value || "");
+      const contextText = els.cp2kContextTextarea.value || "";
+      if (!taskId || !contextText.trim()) {
+        els.cp2kSpecSubmitStatus.textContent = "缺少 task/context";
+        return;
+      }
+      els.cp2kExportLocalButton.disabled = true;
+      els.cp2kSpecSubmitStatus.textContent = "正在写入本地...";
+      els.cp2kSpecSubmitResult.className = "submit-result hidden";
+      try {
+        const res = await fetch(`/api/targets/${encodeURIComponent(state.selectedTarget)}/export-cp2k-spec-local`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            task_id: taskId,
+            context_text: contextText,
+            input_text: els.cp2kInputTextarea.value || "",
+            open_dir: true,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Failed to export CP2K input locally");
+        const openLine = data.open_error
+          ? `\nOpen folder: failed (${data.open_error})`
+          : `\nOpen folder: ${data.opened ? "yes" : "no"}`;
+        els.cp2kSpecSubmitResult.className = "submit-result success";
+        els.cp2kSpecSubmitResult.textContent = `Local export ready\nTask ID: ${data.task_id}\nProject: ${data.project}\ninput.inp: ${data.input_path}\nContext: ${data.context_path}\nFolder: ${data.local_dir}${openLine}`;
+        els.cp2kSpecSubmitStatus.textContent = "本地文件已生成";
+      } catch (err) {
+        els.cp2kSpecSubmitResult.className = "submit-result error";
+        els.cp2kSpecSubmitResult.textContent = String(err);
+        els.cp2kSpecSubmitStatus.textContent = "本地导出失败";
+      } finally {
+        els.cp2kExportLocalButton.disabled = false;
+      }
+    }
+
     async function loadTargets() {
       const res = await fetch("/api/targets");
       const data = await res.json();
@@ -4202,6 +4252,7 @@ DASHBOARD_HTML = """<!doctype html>
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
     els.cp2kPreviewButton.addEventListener("click", previewCp2kSpecTask);
+    els.cp2kExportLocalButton.addEventListener("click", exportCp2kSpecTaskLocal);
     els.cp2kSpecSubmitButton.addEventListener("click", submitCp2kSpecTask);
     window.addEventListener("resize", applyMobileLayoutMode);
     window.addEventListener("beforeunload", sendSessionDisconnect);

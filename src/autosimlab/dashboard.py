@@ -18,6 +18,7 @@ import webbrowser
 import zipfile
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from email.parser import BytesParser
 from email.policy import default as email_policy
 from http import HTTPStatus
@@ -56,6 +57,7 @@ from .monitoring import (
 )
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
+from .system import APP_SUPPORT_ROOT, CURRENT_APP_SLUG
 import yaml
 
 
@@ -163,6 +165,7 @@ class DashboardService:
         self._cp2k_repo = Cp2kTaskRepository()
         self._cp2k_launch = Cp2kLaunchService(self._cp2k_repo)
         self._cp2k_prepare = Cp2kTaskPreparationService(self._cp2k_repo)
+        self._cp2k_local_export_root = APP_SUPPORT_ROOT / CURRENT_APP_SLUG / "cp2k_local_exports"
         self._target_payload_cache: dict[str, dict[str, Any]] = {}
         self._target_payload_refreshing: set[str] = set()
         self._target_payload_lock = threading.Lock()
@@ -734,6 +737,7 @@ class DashboardService:
             "parameter_values": preview.parameter_values,
             "warnings": preview.warnings,
             "structure_summary": preview.structure_summary,
+            "periodicity_recommendation": preview.periodicity_recommendation,
             "material_profile": preview.material_profile,
             "precision_policy": preview.precision_policy,
             "task_advice": preview.task_advice,
@@ -752,6 +756,7 @@ class DashboardService:
             "BASIS_SET_FILE_LINES": "BASIS_SET_FILE_NAME BASIS_MOLOPT",
             "POTENTIAL_FILE_LINES": "POTENTIAL_FILE_NAME GTH_POTENTIALS",
             "SCF_GUESS": "ATOMIC",
+            "PERIODICITY": "XYZ",
             "EXT_RESTART_BLOCK_OPTIONAL": '""',
             "WFN_RESTART_LINE_OPTIONAL": '""',
             "VDW_BLOCK_OPTIONAL": '""',
@@ -816,6 +821,7 @@ class DashboardService:
         normalized = dict(payload)
         normalized.setdefault("BASIS_SET_FILE_LINES", "BASIS_SET_FILE_NAME BASIS_MOLOPT")
         normalized.setdefault("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS")
+        normalized.setdefault("PERIODICITY", "XYZ")
         return normalized
 
     def _resolve_submission_queue(
@@ -1218,6 +1224,73 @@ class DashboardService:
             "project_id": run.manifest.get("project_id"),
             "project_name": run.manifest.get("project_name"),
             "task_id": selected_task_id,
+        }
+
+    def export_cp2k_spec_task_local(
+        self,
+        target_name: str,
+        *,
+        task_id: str | None,
+        context_text: str | None,
+        input_text: str | None,
+        open_dir: bool = False,
+    ) -> dict[str, Any]:
+        if "cp2k" not in supported_templates(target_name):
+            raise DashboardRequestError(
+                f"Spec-driven CP2K submission is not supported for {target_name}",
+                status=HTTPStatus.BAD_REQUEST,
+            )
+        selected_task_id = (task_id or "").strip()
+        if not selected_task_id:
+            raise DashboardRequestError("task_id is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            self._cp2k_repo.get_task_spec(selected_task_id)
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+        context_blob = (context_text or "").strip()
+        if not context_blob:
+            raise DashboardRequestError("render_context is required", status=HTTPStatus.BAD_REQUEST)
+        try:
+            context_payload = yaml.safe_load(context_blob)
+        except yaml.YAMLError as exc:
+            raise DashboardRequestError(f"Invalid render_context YAML: {exc}", status=HTTPStatus.BAD_REQUEST) from exc
+        if not isinstance(context_payload, dict):
+            raise DashboardRequestError("render_context must decode to a mapping", status=HTTPStatus.BAD_REQUEST)
+        context_payload = self._normalize_cp2k_submission_context(selected_task_id, context_payload)
+        project_value = str(context_payload.get("PROJECT") or "").strip() or selected_task_id
+        normalized_input_text = _normalize_cp2k_input_override(
+            project=project_value,
+            input_text=input_text,
+        )
+        rendered_input = normalized_input_text or self._cp2k_launch.renderer.render(selected_task_id, context_payload)
+        export_dir = _allocate_cp2k_local_export_dir(
+            self._cp2k_local_export_root,
+            task_id=selected_task_id,
+            project=project_value,
+        )
+        export_dir.mkdir(parents=True, exist_ok=False)
+        input_path = export_dir / "input.inp"
+        context_path = export_dir / "render_context.yaml"
+        input_path.write_text(rendered_input, encoding="utf-8")
+        context_path.write_text(context_blob if context_blob.endswith("\n") else context_blob + "\n", encoding="utf-8")
+
+        opened = False
+        open_error: str | None = None
+        if open_dir:
+            try:
+                _open_in_file_manager(export_dir)
+                opened = True
+            except Exception as exc:  # pragma: no cover - platform dependent
+                open_error = str(exc)
+
+        return {
+            "task_id": selected_task_id,
+            "project": project_value,
+            "local_dir": str(export_dir),
+            "input_path": str(input_path),
+            "context_path": str(context_path),
+            "opened": opened,
+            "open_error": open_error,
         }
 
     def _serialize_target(self, target: Target) -> dict[str, Any]:
@@ -1707,6 +1780,29 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                     self._send_internal_error(exc)
                 return
 
+            if path.startswith("/api/targets/") and path.endswith("/export-cp2k-spec-local"):
+                encoded_name = path[len("/api/targets/") : -len("/export-cp2k-spec-local")].strip("/")
+                target_name = unquote(encoded_name)
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.export_cp2k_spec_task_local(
+                            target_name,
+                            task_id=payload.get("task_id"),
+                            context_text=payload.get("context_text"),
+                            input_text=payload.get("input_text"),
+                            open_dir=bool(payload.get("open_dir", False)),
+                        )
+                    )
+                except KeyError:
+                    self._send_json({"error": f"Unknown target: {target_name}"}, status=HTTPStatus.NOT_FOUND)
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
             if path == "/api/runs/import-remote":
                 try:
                     content_length = int(self.headers.get("Content-Length", "0") or "0")
@@ -1980,6 +2076,23 @@ def _open_in_file_manager(path: Path) -> None:
         os.startfile(str(path))  # type: ignore[attr-defined]
         return
     subprocess.run(["xdg-open", str(path)], check=True)
+
+
+def _allocate_cp2k_local_export_dir(root: Path, *, task_id: str, project: str) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    project_slug = _sanitize_local_export_slug(project or task_id)
+    base = root / f"{stamp}-{project_slug}"
+    candidate = base
+    counter = 2
+    while candidate.exists():
+        candidate = root / f"{stamp}-{project_slug}-{counter}"
+        counter += 1
+    return candidate
+
+
+def _sanitize_local_export_slug(value: str) -> str:
+    normalized = re.sub(r"[^A-Za-z0-9._-]+", "-", str(value or "").strip()).strip("._-")
+    return normalized or "cp2k-input"
 
 
 def run_dashboard_server(

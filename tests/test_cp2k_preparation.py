@@ -105,12 +105,15 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
 
     assert preview.script_name == "job.pbs"
     assert "PROJECT sic" in preview.rendered_input
+    assert "PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)" in preview.rendered_input
     assert "DZVP-MOLOPT-SR-GTH-q4" in preview.rendered_input
     assert "GTH-PBE-q4" in preview.rendered_input
     assert "mpirun -np $MPI_RANKS" in preview.script_content
     assert "structure:" in preview.context_text
     assert "parameters:" in preview.context_text
     assert preview.structure_summary["formula"]
+    assert preview.periodicity_recommendation["recommended_periodicity"] == "XYZ"
+    assert preview.periodicity_recommendation["matches_applied"] is True
 
 
 def test_structure_blocks_use_aligned_fixed_precision_formatting() -> None:
@@ -347,6 +350,9 @@ def test_preview_from_cif_reports_task_mismatch_for_slab_with_bulk_task(tmp_path
 
     assert preview.task_advice["fit"] == "mismatch"
     assert any(item["task_id"] == "geo_opt_slab_xy" for item in preview.task_advice["alternatives"])
+    assert preview.periodicity_recommendation["recommended_periodicity"] == "XY"
+    assert preview.periodicity_recommendation["applied_periodicity"] == "XYZ"
+    assert preview.periodicity_recommendation["matches_applied"] is False
 
 
 def test_preview_from_cif_auto_selects_default_task(tmp_path: Path) -> None:

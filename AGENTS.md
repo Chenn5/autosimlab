@@ -7,7 +7,10 @@
   - `submit -> queued/running -> live monitor -> postprocessing -> analysis -> writing report`
 - Current development focus:
   - make live monitoring robust across different simulation task types
-  - today the strongest built-out path is `CP2K AIMD`
+  - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path
+  - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
+  - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`
+  - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
 
 ## Primary Entry Points
 
@@ -17,8 +20,12 @@
   - `python3 scripts/autosimlab-net ...`
 - Local dashboard launcher:
   - `./AutoSimLab Local Testing.command`
+- Local dashboard alias:
+  - `./launch_dashboard.command`
 - Remote dashboard launcher:
   - `./AutoSimLab Remote Access.command`
+- Remote dashboard alias:
+  - `./launch_mobile_dashboard.command`
 - Stop launcher:
   - `./Stop AutoSimLab.command`
 
@@ -26,11 +33,31 @@ Useful commands:
 
 - `python3 scripts/autosimlab-net doctor`
 - `python3 scripts/autosimlab-net sync-rules`
+- `python3 scripts/autosimlab-net ensure <target>`
+- `python3 scripts/autosimlab-net ensure <target> --no-apply`
+- `python3 scripts/autosimlab-net down`
+- `python3 scripts/autosimlab login <target>`
+- `python3 scripts/autosimlab submit <target> -- <scheduler args>`
+- `python3 scripts/autosimlab sync <target> <local_path> <remote_path>`
 - `python3 scripts/autosimlab resources <target>`
+- `python3 scripts/autosimlab resources <target> --json`
 - `python3 scripts/autosimlab dashboard --open`
 - `python3 scripts/autosimlab dashboard-session --open`
+- `python3 scripts/autosimlab dashboard-session --open --focus-target <target>`
+- `python3 scripts/autosimlab prepare-submit <target> --open`
+- `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case`
+- `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir>`
 - `python3 scripts/autosimlab run list`
+- `python3 scripts/autosimlab run show <run_id>`
+- `python3 scripts/autosimlab run approve <run_id> --action submit`
+- `python3 scripts/autosimlab run cancel <run_id>`
+- `python3 scripts/autosimlab run retry <run_id>`
+- `python3 scripts/autosimlab run poll [run_id]`
 - `python3 scripts/autosimlab worker --once`
+- `python3 scripts/autosimlab worker --interval <seconds>`
+- `./export_app_support_config.command`
+- `./deploy_mac.command --install-worker --run-doctor`
+- `./update_mac.command --run-doctor --restart-worker`
 - `./Stop AutoSimLab.command`
 
 ## Repo Map
@@ -47,6 +74,10 @@ Useful commands:
   - embedded HTML/CSS/JS for the live monitor UI
 - `src/autosimlab/automation.py`
   - run repository, approvals, worker loop, live monitoring
+- `src/autosimlab/monitoring.py`
+  - monitor schema registry, override persistence, target coverage, and task auto-detection helpers
+- `src/autosimlab/cp2k/`
+  - spec-driven CP2K pack loading, render/preparation, launcher, monitor, restart, and analysis
 - `src/autosimlab/cli.py`
   - main CLI entry module
 - `src/autosimlab/network_cli.py`
@@ -81,6 +112,10 @@ Useful commands:
 - Current app support paths:
   - `~/Library/Application Support/autosimlab/state.json`
   - `~/Library/Application Support/autosimlab/runs.sqlite3`
+- Current app support config paths:
+  - `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
+  - `~/Library/Application Support/autosimlab/config/net/targets.yaml`
+  - `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
 - Legacy fallback:
   - if only the old `netbroker` state/db file exists, the code migrates it once into the new `autosimlab` location
 - Sample remote submission roots:

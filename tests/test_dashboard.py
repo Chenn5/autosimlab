@@ -1607,6 +1607,7 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert "PROJECT sic-preview" in payload["rendered_input"]
     assert payload["structure_summary"]["formula"]
     assert payload["context_text"]
+    assert payload["periodicity_recommendation"]["recommended_periodicity"] == "XYZ"
     assert payload["material_profile"]["profile"]
     assert payload["precision_policy"]["label"]
     assert payload["task_advice"]["fit"]
@@ -1720,6 +1721,41 @@ def test_dashboard_service_submit_cp2k_spec_task_uses_confirmed_input_override(t
 
     assert payload["run_id"]
     assert str(captured["rendered_input_text"]).endswith("! confirmed edit\n")
+
+
+def test_dashboard_service_export_cp2k_spec_task_local_writes_input_and_context(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    service._cp2k_local_export_root = tmp_path / "local-exports"
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+    preview = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_periodic_gamma_ot",
+        queue=None,
+        job_name="sic-local",
+        ppn=None,
+        walltime=None,
+        project_name="sic-local",
+    )
+
+    payload = service.export_cp2k_spec_task_local(
+        "zstu_grjin",
+        task_id=preview["task_id"],
+        context_text=preview["context_text"],
+        input_text=preview["rendered_input"],
+        open_dir=False,
+    )
+
+    input_path = Path(payload["input_path"])
+    context_path = Path(payload["context_path"])
+    assert input_path.exists()
+    assert context_path.exists()
+    assert "PROJECT sic-local" in input_path.read_text(encoding="utf-8")
+    assert "PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)" in input_path.read_text(encoding="utf-8")
+    assert context_path.read_text(encoding="utf-8") == preview["context_text"]
+    assert Path(payload["local_dir"]).parent == service._cp2k_local_export_root
 
 
 def test_dashboard_mobile_route_returns_mobile_bootstrap(tmp_path: Path) -> None:

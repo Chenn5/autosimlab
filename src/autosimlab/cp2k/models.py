@@ -196,6 +196,7 @@ class PreparedStructure:
             "CELL_BLOCK_FROM_CIF": self.cell_block,
             "COORD_BLOCK_FROM_CIF": self.coord_block,
             "KIND_BLOCKS": self.kind_blocks,
+            "PERIODICITY": self.periodicity,
             "BAND_PATH_BLOCK": self.band_path_block,
             "CELL_BLOCK_FROM_CIF_WITH_VACUUM": self.cell_block_with_vacuum,
             "CELL_BLOCK_SUPERCELL": self.cell_block_supercell,

@@ -31,6 +31,7 @@ class Cp2kTaskPreview:
     parameter_values: dict[str, Any]
     warnings: list[str]
     structure_summary: dict[str, Any]
+    periodicity_recommendation: dict[str, Any]
     material_profile: dict[str, Any]
     precision_policy: dict[str, Any]
     task_advice: dict[str, Any]
@@ -91,8 +92,14 @@ class Cp2kTaskPreparationService:
             task_id=selected_task_id,
             material_profile=material_profile["profile"],
         )
+        periodicity_recommendation = _build_periodicity_recommendation(
+            upload,
+            applied_periodicity=str(prepared.periodicity or ""),
+        )
         structure_summary["material_profile"] = material_profile["profile"]
         structure_summary["precision_label"] = precision_policy["label"]
+        structure_summary["recommended_periodicity"] = periodicity_recommendation["recommended_periodicity"]
+        structure_summary["recommended_periodicity_reasons"] = list(periodicity_recommendation["reasons"])
         parameters = _recommended_parameters_for_task(
             selected_task_id,
             project=project,
@@ -141,6 +148,7 @@ class Cp2kTaskPreparationService:
             parameter_values=_extract_parameter_values(parameters),
             warnings=warnings,
             structure_summary=structure_summary,
+            periodicity_recommendation=periodicity_recommendation,
             material_profile=material_profile,
             precision_policy=precision_policy,
             task_advice=task_advice,
@@ -775,6 +783,33 @@ def _resolve_material_profile(
     }
     structure_summary["material_reasons"] = list(reasons)
     return payload
+
+
+def _build_periodicity_recommendation(
+    upload: _UploadedStructure,
+    *,
+    applied_periodicity: str,
+) -> dict[str, Any]:
+    if not upload.periodic:
+        recommended = "NONE"
+        reasons = ["The uploaded structure does not define a periodic cell, so non-periodic boundary conditions are recommended."]
+    elif _looks_like_slab(upload.cell_lengths):
+        vacuum_axis = _AXIS_LABELS[max(range(3), key=lambda index: upload.cell_lengths[index])]
+        recommended = "XY"
+        reasons = [
+            f"Detected a slab-like geometry with the longest cell vector along {vacuum_axis}; recommend in-plane periodicity with one non-periodic direction."
+        ]
+    else:
+        recommended = "XYZ"
+        reasons = ["The uploaded structure looks like a 3D periodic crystal, so full XYZ periodicity is recommended."]
+
+    normalized_applied = str(applied_periodicity or "").strip().upper() or recommended
+    return {
+        "recommended_periodicity": recommended,
+        "applied_periodicity": normalized_applied,
+        "matches_applied": normalized_applied == recommended,
+        "reasons": reasons,
+    }
 
 
 def _resolve_task_selection(

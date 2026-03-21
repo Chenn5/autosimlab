@@ -11,6 +11,19 @@
   METHOD Quickstep
   STRESS_TENSOR ANALYTICAL
 
+  &SUBSYS
+    &CELL
+      PERIODIC {{PERIODICITY}} #Direction(s) of applied PBC (geometry aspect)
+{{ CELL_BLOCK_FROM_CIF | indent(6, true) }}
+    &END CELL
+
+    &COORD
+{{ COORD_BLOCK_FROM_CIF | indent(6, true) }}
+    &END COORD
+
+{{ KIND_BLOCKS | indent(4, true) }}
+  &END SUBSYS
+
   &DFT
 {{ BASIS_SET_FILE_LINES | indent(4, true) }}
 {{ POTENTIAL_FILE_LINES | indent(4, true) }}
@@ -21,12 +34,6 @@
     UKS {{UKS}}
     {{WFN_RESTART_LINE_OPTIONAL}}
 
-    &MGRID
-      NGRIDS 5
-      CUTOFF {{CUTOFF_RY}}
-      REL_CUTOFF {{REL_CUTOFF_RY}}
-    &END MGRID
-
     &QS
       METHOD GPW
       EPS_DEFAULT {{EPS_DEFAULT}}
@@ -34,9 +41,29 @@
     &END QS
 
     &POISSON
-      PERIODIC XYZ
+      PERIODIC {{PERIODICITY}}
       POISSON_SOLVER PERIODIC
     &END POISSON
+
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+      {{VDW_BLOCK_OPTIONAL}}
+    &END XC
+
+    &MGRID
+      NGRIDS 5
+      CUTOFF {{CUTOFF_RY}}
+      REL_CUTOFF {{REL_CUTOFF_RY}}
+    &END MGRID
+
+    &KPOINTS
+      SCHEME MONKHORST-PACK {{KX}} {{KY}} {{KZ}}
+      SYMMETRY OFF
+      WAVEFUNCTIONS REAL
+      FULL_GRID .TRUE.
+      PARALLEL_GROUP_SIZE 0
+    &END KPOINTS
 
     &SCF
       SCF_GUESS {{SCF_GUESS}}
@@ -80,20 +107,6 @@
         &END RESTART_HISTORY
       &END PRINT
     &END SCF
-
-    &KPOINTS
-      SCHEME MONKHORST-PACK {{KX}} {{KY}} {{KZ}}
-      SYMMETRY OFF
-      WAVEFUNCTIONS REAL
-      FULL_GRID .TRUE.
-      PARALLEL_GROUP_SIZE 0
-    &END KPOINTS
-
-    &XC
-      &XC_FUNCTIONAL PBE
-      &END XC_FUNCTIONAL
-      {{VDW_BLOCK_OPTIONAL}}
-    &END XC
   &END DFT
 
   &PRINT
@@ -104,17 +117,4 @@
       ADD_LAST NUMERIC
     &END FORCES
   &END PRINT
-
-  &SUBSYS
-    &CELL
-      PERIODIC XYZ
-{{ CELL_BLOCK_FROM_CIF | indent(6, true) }}
-    &END CELL
-
-    &COORD
-{{ COORD_BLOCK_FROM_CIF | indent(6, true) }}
-    &END COORD
-
-{{ KIND_BLOCKS | indent(4, true) }}
-  &END SUBSYS
 &END FORCE_EVAL
