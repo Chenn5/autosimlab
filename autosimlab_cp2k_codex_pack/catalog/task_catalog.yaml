@@ -107,6 +107,19 @@ tasks:
     not_suitable_for:
     - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
     - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+- task_id: aimd_nve_gamma
+  display_name: AIMD NVE（Γ 点大胞）
+  template: templates/aimd_nve_gamma.inp.j2
+  summary: 带标准 .out + .ener + trajectory + restart + wfn 的 NVE AIMD 模板。
+  applicability:
+    periodicity: XYZ
+    gamma_only: true
+    metal_ok: false
+    charged_periodic_ok: false
+    default_spin_assumption: 中性、闭壳层或已确认自旋
+    not_suitable_for:
+    - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
+    - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
 - task_id: pdos_gamma_supercell
   display_name: Γ 点超胞 DOS/PDOS
   template: templates/pdos_gamma_supercell.inp.j2

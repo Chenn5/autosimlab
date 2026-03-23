@@ -30,6 +30,7 @@
 - `geo_opt_slab_xy`：2D/slab 固定胞几何优化（XY 周期）
 - `aimd_nvt_gamma`：AIMD NVT（Γ 点大胞）
 - `aimd_npt_i_gamma`：AIMD NPT_I（bulk 各向同性）
+- `aimd_nve_gamma`：AIMD NVE（Γ 点大胞）
 - `pdos_gamma_supercell`：Γ 点超胞 DOS/PDOS
 - `band_structure_kpath`：k 路径能带
 - `vibrational_analysis_molecule`：分子/团簇振动分析

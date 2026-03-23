@@ -1,7 +1,9 @@
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 import yaml
@@ -15,7 +17,7 @@ from autosimlab import automation as automation_module
 from autosimlab.automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunRepository, RunSpec
 from autosimlab.cp2k import Cp2kLaunchService, Cp2kTaskRepository, PreparedStructure
 from autosimlab.cp2k.context import build_render_context
-from autosimlab.monitoring import detect_cp2k_monitor_context
+from autosimlab.monitoring import detect_cp2k_monitor_context, monitor_schema
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
 
@@ -199,14 +201,40 @@ def _build_structure_from_case(payload: dict[str, object]) -> PreparedStructure:
 def _prepare_cp2k_inputs(tmp_path: Path, case_name: str):
     repo = Cp2kTaskRepository(PACK_ROOT)
     launch = Cp2kLaunchService(repo)
-    payload = _load_cp2k_case(case_name)
-    task_id = str(payload["task_id"])
-    context = build_render_context(
-        repo.get_task_spec(task_id),
-        _build_structure_from_case(payload),
-        payload["parameters"],
-        restart=None,
-    )
+    if case_name == "vibrational_analysis_molecule":
+        task_id = case_name
+        context = build_render_context(
+            repo.get_task_spec(task_id),
+            PreparedStructure(
+                coord_block_or_xyz="H 0 0 0\nH 0.7 0 0",
+                kind_blocks="&KIND H\n  BASIS_SET DZVP-MOLOPT-SR-GTH\n  POTENTIAL GTH-PBE-q1\n&END KIND",
+            ),
+            {
+                "PROJECT": task_id,
+                "CHARGE": 0,
+                "MULTIPLICITY": 1,
+                "UKS": False,
+                "CUTOFF_RY": 600,
+                "REL_CUTOFF_RY": 60,
+                "EPS_SCF": "1.0E-6",
+                "MAX_SCF": 80,
+                "DX_ANG": 0.01,
+                "NPROC_REP": 4,
+                "BOX_A": 20,
+                "BOX_B": 20,
+                "BOX_C": 20,
+            },
+            restart=None,
+        )
+    else:
+        payload = _load_cp2k_case(case_name)
+        task_id = str(payload["task_id"])
+        context = build_render_context(
+            repo.get_task_spec(task_id),
+            _build_structure_from_case(payload),
+            payload["parameters"],
+            restart=None,
+        )
     layout = launch.prepare_run_dir(task_id, context, run_dir=tmp_path / f"prepared-{case_name}")
     return layout, context
 
@@ -323,11 +351,53 @@ def test_detect_cp2k_monitor_context_classifies_non_aimd_families() -> None:
             ]
         )
     )
+    vib = detect_cp2k_monitor_context(
+        "\n".join(
+            [
+                "&GLOBAL",
+                "  RUN_TYPE VIBRATIONAL_ANALYSIS",
+                "&END GLOBAL",
+                "&VIBRATIONAL_ANALYSIS",
+                "  DX [angstrom] 0.01",
+                "&END VIBRATIONAL_ANALYSIS",
+            ]
+        )
+    )
 
     assert geoopt["monitor_kind"] == "cp2k_geometry_optimization"
     assert single_point["monitor_kind"] == "cp2k_single_point"
     assert dos["monitor_kind"] == "cp2k_dos"
     assert band["monitor_kind"] == "cp2k_band_structure"
+    assert vib["monitor_kind"] == "cp2k_vibrational_analysis"
+
+
+def test_geometry_progress_falls_back_to_artifact_readiness_with_file_units() -> None:
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=False,
+        target_steps=None,
+        health_state="healthy",
+        health_message="ok",
+        monitor_kind="cp2k_geometry_optimization",
+        task_family="geometry_optimization",
+    )
+    live["artifact_readiness"] = {
+        "available": True,
+        "required_ready_count": 2,
+        "required_count": 3,
+    }
+
+    progress = automation_module._monitor_progress_for_run(
+        live,
+        monitor_schema("cp2k_geometry_optimization"),
+        [],
+    )
+
+    assert progress["kind"] == "artifacts"
+    assert progress["label"] == "Artifact Readiness"
+    assert progress["unit"] == "file"
+    assert progress["current"] == 2
+    assert progress["total"] == 3
 
 
 def test_create_run_populates_monitor_schema_contract_for_single_point(tmp_path: Path) -> None:
@@ -350,7 +420,7 @@ def test_create_run_populates_monitor_schema_contract_for_single_point(tmp_path:
     assert run.live_monitor["monitor_kind"] == "cp2k_single_point"
     assert run.live_monitor["task_family"] == "single_point"
     assert run.live_monitor["phase"] == "awaiting_approval"
-    assert run.live_monitor["supports_live_curves"] is False
+    assert run.live_monitor["supports_live_curves"] is True
     assert run.live_monitor["supports_step_metrics"] is False
     assert any(item["kind"] == "main_output" for item in run.live_monitor["artifacts"])
     assert any(item["label"] == "Run Type" for item in run.live_monitor["key_metrics"])
@@ -735,6 +805,153 @@ def test_evaluate_cp2k_aimd_health_does_not_raise_standalone_nve_temperature_dri
 
     assert decision["health_state"] == "healthy"
     assert all(item["title"] != "Temperature Drift" for item in decision["why_items"])
+
+
+def test_analyze_cp2k_scf_output_detects_inner_loop_max_hit_without_hard_failure() -> None:
+    text = "\n".join(
+        [
+            "MD| Step number 1",
+            "Leaving inner SCF loop after reaching   180 steps.",
+            "outer SCF iter =    1 RMS gradient =   0.19E-04 energy =      -3501.0146901763",
+            "SCF run converged in 12 steps",
+        ]
+    )
+
+    summary = automation_module._analyze_cp2k_scf_output(text)
+
+    assert summary["not_converged_count"] == 0
+    assert summary["inner_max_hit_count"] == 1
+    assert summary["inner_max_hit_steps"] == [1]
+
+
+def test_parse_cp2k_main_out_marks_inner_loop_max_hit_status() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "Leaving inner SCF loop after reaching   180 steps.",
+                    "outer SCF iter =    1 RMS gradient =   0.19E-04 energy =      -3501.0146901763",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=180)
+        assert payload["last_scf_status"] == "inner_loop_max_hit"
+        assert payload["last_scf_steps"] == 180
+        assert payload["inner_loop_max_hit_count"] == 1
+
+
+def test_parse_cp2k_main_out_counts_not_converged_without_reported_steps() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                    "  *** SCF run NOT converged ***",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80)
+        assert payload["last_scf_status"] == "not_converged"
+        assert payload["last_scf_steps"] == 1
+        assert payload["scf_not_converged_count"] == 1
+        assert payload["scf_cycles"][0]["converged"] is False
+        assert payload["scf_cycles"][0]["iterations_count"] == 1
+
+
+def test_parse_cp2k_main_out_flags_late_scf_rehardening() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        lines = []
+        for step, steps in enumerate((8, 6, 4, 4, 7, 10), start=1):
+            lines.extend(
+                [
+                    f" --------  Informations at step =     {step} ------------",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                    f"  *** SCF run converged in    {steps} steps ***",
+                ]
+            )
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80)
+        assert payload["scf_late_rise_detected"] is True
+        assert payload["scf_late_rise_start_step"] == 5
+
+
+def test_evaluate_cp2k_aimd_health_flags_inner_loop_max_hit_as_early_warning() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nvt",
+        temperature_target_k=300.0,
+        timestep_fs=0.5,
+        max_scf=180,
+    )
+    live["current_step"] = 40
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 60.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+
+    decision = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 40,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "ppn": 64,
+            "diagnostics": {
+                "atom_count": 64,
+                "ensemble": "nvt",
+                "temperature": {},
+                "energy": {},
+                "walltime": {},
+                "scf": {
+                    "points": 10,
+                    "not_converged_count": 0,
+                    "not_converged_steps": [],
+                    "inner_max_hit_count": 3,
+                    "inner_max_hit_steps": [4, 5, 6],
+                    "inner_max_hit_fraction": 0.3,
+                    "iteration_mean": 90.0,
+                    "iteration_std": 10.0,
+                    "iteration_trend_per_step": 0.0,
+                    "iteration_outlier_steps": [],
+                    "outer_scf_total": 3,
+                    "outer_scf_fraction": 0.3,
+                    "last_scf_iterations": 180,
+                },
+                "pressure": {},
+                "cell": {},
+                "trajectory": {},
+            },
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    assert decision["health_state"] == "warning"
+    assert any(item["title"] == "Inner SCF hit MAX_SCF" for item in decision["why_items"])
 
 
 def test_pressure_comparison_is_disabled_when_stress_unit_is_unknown(tmp_path: Path) -> None:
@@ -1362,6 +1579,278 @@ def test_cp2k_live_monitor_prefers_spec_monitor_when_task_metadata_is_present(tm
     assert run.live_monitor["artifact_readiness"]["required_count"] == run.live_monitor["progress_total"]
     event_types = [item.event_type for item in repo.list_events(run.run_id)]
     assert "run.monitor_status" in event_types
+
+
+def test_cp2k_single_point_detail_exposes_scf_live_curves(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    cp2k_repo = Cp2kTaskRepository(PACK_ROOT)
+    launch = Cp2kLaunchService(cp2k_repo)
+    base_payload = _load_cp2k_case("geo_opt_periodic_gamma_ot")
+    task_id = "sp_periodic_gamma_ot"
+    context = build_render_context(
+        cp2k_repo.get_task_spec(task_id),
+        _build_structure_from_case(base_payload),
+        {**dict(base_payload["parameters"]), "PROJECT": task_id},
+        restart=None,
+    )
+    layout = launch.prepare_run_dir(task_id, context, run_dir=tmp_path / f"prepared-{task_id}")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1000000",
+                "  *** SCF run converged in    2 steps ***",
+                "PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 180, "mtime": 10},
+        f"{project}.wfn": {"size": 4, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    detail = service.get_run_detail(run.run_id)
+    assert detail["live_monitor"]["supports_live_curves"] is True
+    assert detail["live_curves"]["latest_scf_energy_points"][-1]["value"] == -10.1
+    assert detail["live_curves"]["latest_scf_density_change_points"][-1]["value"] == 0.0001
+
+
+def test_cp2k_live_monitor_populates_non_aimd_why_items_and_progress(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1000000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               12.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0020000000",
+                "  Conv. limit for step =         0.0030000000",
+                "  Convergence in step  =                   YES",
+                "  RMS step size        =         0.0010000000",
+                "  Conv. limit for RMS  =         0.0015000000",
+                "  Convergence in RMS   =                   YES",
+                "  Max. gradient        =         0.0006000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  Convergence in grad  =                   NO",
+                "  RMS gradient         =         0.0002000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "  Convergence in RMS   =                   YES",
+                " --------  Informations at step =     2 ------------",
+                "  Total Energy         =       -10.089000000",
+                "  Real energy change   =         0.011000000",
+                "  Used time            =               13.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0025000000",
+                "  Conv. limit for step =         0.0030000000",
+                "  Convergence in step  =                   YES",
+                "  RMS step size        =         0.0011000000",
+                "  Conv. limit for RMS  =         0.0015000000",
+                "  Convergence in RMS   =                   YES",
+                "  Max. gradient        =         0.0005500000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  Convergence in grad  =                   NO",
+                "  RMS gradient         =         0.0001900000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "  Convergence in RMS   =                   YES",
+                "PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        f"{project}-geo.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n1\nstep 2\nH 0.1 0.0 0.0\n",
+        f"{project}-forces.xyz": "1\nstep 1\nH 0.0 0.0 0.15\n1\nstep 2\nH 0.0 0.0 0.12\n",
+        f"{project}.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 500, "mtime": 10},
+        f"{project}-geo.extxyz": {"size": 80, "mtime": 10},
+        f"{project}-forces.xyz": {"size": 80, "mtime": 10},
+        f"{project}.restart": {"size": 10, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    why_titles = {item["title"] for item in run.live_monitor["health_decision"]["why_items"]}
+    assert run.live_monitor["health_state"] == "watch"
+    assert run.live_monitor["supports_live_curves"] is True
+    assert "Energy Spike" in why_titles
+    assert run.live_monitor["electronic_progress"]["scf_cycle_count"] == 1
+    assert run.live_monitor["electronic_progress"]["last_scf_mode"] == "monotonic_slow"
+    assert run.live_monitor["ionic_progress"]["max_gradient"] == 0.00055
+    assert run.live_monitor["ionic_progress"]["max_gradient_limit"] == 0.00045
+    assert run.live_monitor["ionic_progress"]["max_gradient_converged"] is False
+    assert run.live_monitor["ionic_progress"]["max_displacement_limit"] == 0.003
+    assert run.live_monitor["ionic_progress"]["max_displacement_converged"] is True
+    assert run.live_monitor["ionic_progress"]["latest_energy_change_au"] == 0.011
+    detail = service.get_run_detail(run.run_id)
+    assert detail["live_curves"]["energy_points"][-1]["value"] == -10.089
+    assert detail["live_curves"]["max_force_points"][-1]["value"] == 0.12
+    assert detail["live_curves"]["latest_scf_energy_points"][-1]["value"] == -10.1
+
+
+def test_cp2k_live_monitor_recovers_spec_monitor_when_inputs_context_is_missing(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    shutil.rmtree(Path(run.inputs_dir))
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "SCF run converged in 12 steps\nPROGRAM ENDED AT\n",
+        f"{project}-geo.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n1\nstep 2\nH 0.1 0.0 0.0\n",
+        f"{project}-forces.xyz": "1\nstep 1\nH 0.0 0.0 0.0003\n1\nstep 2\nH 0.0 0.0 0.0001\n",
+        f"{project}.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 120, "mtime": 10},
+        f"{project}-geo.extxyz": {"size": 80, "mtime": 10},
+        f"{project}-forces.xyz": {"size": 80, "mtime": 10},
+        f"{project}.restart": {"size": 20, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["cp2k_task_id"] == "geo_opt_periodic_gamma_ot"
+    assert run.live_monitor["cp2k_monitor_status"] == "FINISHED_OK"
+    assert run.live_monitor["progress_kind"] == "steps"
+    assert run.live_monitor["current_step"] == 2
+    assert str(run.live_monitor["optimized_structure_path"]).endswith(f"{project}-geo.extxyz")
+
+
+def test_cp2k_live_monitor_populates_vibrational_diagnostics(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "vibrational_analysis_molecule")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                " ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:    -1.000000000000",
+                " Max. gradient = 0.0008000000",
+                " VIB| REPLICA Nr.     1 ATOM      1 DIR  1 DISPLACEMENT  +0.01000 bohr",
+                " SCF WAVEFUNCTION OPTIMIZATION",
+                "   1 OT DIIS     0.80E-01    0.3     0.01000000  -0.9500000",
+                "   2 OT DIIS     0.80E-01    0.4     0.00010000  -0.9501000",
+                " *** SCF run converged in    12 steps ***",
+                " ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:    -0.950000000000",
+                " VIB| REPLICA Nr.     2 ATOM      1 DIR  1 DISPLACEMENT  -0.01000 bohr",
+                " SCF WAVEFUNCTION OPTIMIZATION",
+                "   1 OT DIIS     0.80E-01    0.3     0.01000000  -0.8000000",
+                "   2 OT DIIS     0.80E-01    0.4     0.00010000  -0.8001000",
+                " *** SCF run converged in    13 steps ***",
+                " ENERGY| Total FORCE_EVAL ( QS ) energy [a.u.]:    -0.800000000000",
+                " VIB| Frequency (cm^-1)   IR int (KM/Mole)   Raman (A^4/amu)",
+                " VIB|       1      -120.000          0.000          0.000",
+                " VIB|       2         0.000          2.000          0.000",
+                " VIB|       3       100.000          0.100          0.200",
+                " VIB|       4      4200.000          0.200          0.300",
+                " VIB| Zero point energy (kJ/mol) =      10.000",
+                " VIB| Entropy (J/mol/K)          =      50.000",
+                " VIB| Enthalpy (kJ/mol)          =      12.000",
+                " VIB| Gibbs free energy (kJ/mol) =       8.000",
+                " PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        f"{project}.eig": "1 -120.0 0.0 0.0\n2 0.0 2.0 0.0\n3 100.0 0.1 0.2\n4 4200.0 0.2 0.3\n",
+        f"{project}.molden": "[Molden Format]\n[Vibrations]\nvibration 1\nvibration 2\n",
+        f"{project}.Hessian": "binary\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 1200, "mtime": 10},
+        f"{project}.eig": {"size": 80, "mtime": 10},
+        f"{project}.molden": {"size": 80, "mtime": 10},
+        f"{project}.Hessian": {"size": 80, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    why_titles = {item["title"] for item in run.live_monitor["health_decision"]["why_items"]}
+    assert run.live_monitor["monitor_kind"] == "cp2k_vibrational_analysis"
+    assert run.live_monitor["health_state"] == "warning"
+    assert run.live_monitor["current_step"] == 2
+    assert run.live_monitor["target_steps"] == 12
+    assert run.live_monitor["ionic_progress"]["imaginary_mode_count"] == 1
+    assert run.live_monitor["ionic_progress"]["quasi_zero_mode_count"] == 1
+    assert run.live_monitor["zero_point_energy_kj_mol"] == 10.0
+    assert "Incomplete Vibrational Run" in why_titles
+    assert "Displacement Energy Asymmetry" in why_titles
+    assert "Imaginary Frequencies" in why_titles
 
 
 def test_cp2k_live_monitor_no_output_after_grace_becomes_warning(tmp_path: Path, monkeypatch) -> None:

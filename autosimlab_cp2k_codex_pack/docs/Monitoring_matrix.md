@@ -10,6 +10,7 @@
 | `geo_opt_slab_xy` | 2D/slab 固定胞几何优化（XY 周期） | {{PROJECT}}.out, {{PROJECT}}-slab-geo.extxyz, {{PROJECT}}-forces.xyz, {{PROJECT}}.restart | out_freshness, fatal_markers, opt_step_progress, force_convergence | `exact_resume` |
 | `aimd_nvt_gamma` | AIMD NVT（Γ 点大胞） | {{PROJECT}}.out, {{PROJECT}}.ener, {{PROJECT}}-pos.extxyz | out_freshness, ener_freshness, fatal_markers, md_step_progress | `exact_resume` |
 | `aimd_npt_i_gamma` | AIMD NPT_I（bulk 各向同性） | {{PROJECT}}.out, {{PROJECT}}.ener, {{PROJECT}}-pos.extxyz, {{PROJECT}}-cell.dat | out_freshness, ener_freshness, fatal_markers, md_step_progress | `exact_resume` |
+| `aimd_nve_gamma` | AIMD NVE（Γ 点大胞） | {{PROJECT}}.out, {{PROJECT}}.ener, {{PROJECT}}-pos.extxyz | out_freshness, ener_freshness, fatal_markers, md_step_progress | `exact_resume` |
 | `pdos_gamma_supercell` | Γ 点超胞 DOS/PDOS | {{PROJECT}}.out, {{PROJECT}}.wfn, {{PROJECT}}-DOS* | out_freshness, fatal_markers, scf_convergence, pdos_files_written | `warm_restart_only` |
 | `band_structure_kpath` | k 路径能带 | {{PROJECT}}.out, {{PROJECT}}.bs, {{PROJECT}}.wfn | out_freshness, fatal_markers, scf_convergence, band_file_written | `warm_restart_only` |
 | `vibrational_analysis_molecule` | 分子/团簇振动分析 | {{PROJECT}}.out, {{PROJECT}}.molden, {{PROJECT}}.eig, {{PROJECT}}.Hessian | out_freshness, fatal_markers, scf_convergence, final_artifacts_written | `rerun_only` |

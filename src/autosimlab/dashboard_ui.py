@@ -2044,7 +2044,7 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementText(els.runImportToggleButton, "Import Remote Run");
       }
     }
-    function renderTrendChart(points, {title, color, unit}) {
+    function renderTrendChart(points, {title, color, unit, xLabel = "step", digits = 3}) {
       if (!points || points.length < 2) {
         return `<div class="muted">No ${escapeHtml(title)} data yet.</div>`;
       }
@@ -2076,10 +2076,10 @@ DASHBOARD_HTML = """<!doctype html>
             <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
             <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
             <polyline fill="none" stroke="${escapeHtml(color)}" stroke-width="2.5" points="${polyline}"/>
-            <text x="${padL}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 56}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(maxY.toFixed(3)))}</text>
-            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(minY.toFixed(3)))}</text>
+            <text x="${padL}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(maxY.toFixed(digits)))}</text>
+            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(minY.toFixed(digits)))}</text>
           </svg>
         </div>
       `;
@@ -2984,6 +2984,20 @@ DASHBOARD_HTML = """<!doctype html>
       return `${fs.toFixed(1)} fs`;
     }
 
+    function formatScfStatus(status, innerMaxHitCount, lastInnerMaxSteps) {
+      const text = String(status || "").trim().toLowerCase();
+      if (!text && !innerMaxHitCount) return "-";
+      if (text === "not_converged") return "Not converged";
+      if (text === "inner_loop_max_hit") {
+        return `Inner MAX_SCF hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps} steps)` : ""}`;
+      }
+      if (text === "converged" && Number(innerMaxHitCount || 0) > 0) {
+        return `Converged after inner MAX_SCF hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps} steps)` : ""}`;
+      }
+      if (text === "converged") return "Converged";
+      return status || "-";
+    }
+
     function renderProgressBar(label, fraction, primary, secondary, color) {
       const percent = Math.max(0, Math.min(100, Number.isFinite(fraction) ? fraction * 100 : 0));
       return `
@@ -3051,7 +3065,7 @@ DASHBOARD_HTML = """<!doctype html>
       const measured = item?.measured || "-";
       const thresholds = item?.thresholds ? `<div class="muted" style="font-size:12px;">Thresholds: ${escapeHtml(String(item.thresholds))}</div>` : "";
       const detail = item?.detail ? `<div class="muted" style="font-size:12px;">${escapeHtml(String(item.detail))}</div>` : "";
-      const suggestion = item?.suggestion ? `<div class="muted" style="font-size:12px;"><strong>Suggested change:</strong> ${escapeHtml(String(item.suggestion))}</div>` : "";
+      const suggestion = item?.suggestion ? `<div class="muted" style="font-size:12px; white-space:pre-line;"><strong>Suggested change:</strong> ${escapeHtml(String(item.suggestion))}</div>` : "";
       const status = item?.status ? `<div class="run-summary-kicker" style="font-size:11px;">${escapeHtml(String(item.status))}</div>` : "";
       return `
         <div class="run-key-item">
@@ -3065,6 +3079,211 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function formatConvergenceFlag(value) {
+      if (value === true) return "YES";
+      if (value === false) return "NO";
+      return "-";
+    }
+
+    function formatListValue(value) {
+      return Array.isArray(value) && value.length ? value.join(", ") : "-";
+    }
+
+    function formatCountMap(value) {
+      if (!value || typeof value !== "object") return "-";
+      const entries = Object.entries(value)
+        .filter(([key, count]) => String(key || "").trim() && hasDisplayValue(count))
+        .map(([key, count]) => `${key}: ${count}`);
+      return entries.length ? entries.join(" · ") : "-";
+    }
+
+    function summarizeRawMetricValues(values) {
+      if (!values || typeof values !== "object") return "-";
+      const scalarEntries = Object.entries(values)
+        .filter(([_, value]) => value !== null && value !== undefined && value !== "" && !Array.isArray(value) && typeof value !== "object")
+        .slice(0, 4)
+        .map(([key, value]) => `${key}=${String(value)}`);
+      if (scalarEntries.length) return scalarEntries.join(" · ");
+      if (Array.isArray(values.rows)) return `${values.rows.length} row(s)`;
+      return `${Object.keys(values).length} field(s)`;
+    }
+
+    function renderRawCp2kMetricItem(metric) {
+      const title = metric?.what || metric?.metric_id || "Metric";
+      const status = metric?.status ? ` [${metric.status}]` : "";
+      const valueText = summarizeRawMetricValues(metric?.values || {});
+      return renderRunKeyItem(`${title}${status}`, valueText);
+    }
+
+    function renderDiagnosticInterpretation(title, formula, explanation, conclusion) {
+      if (!formula && !explanation && !conclusion) return "";
+      return `
+        <div class="run-reason-item">
+          <div class="run-summary-kicker">${escapeHtml(title)}</div>
+          ${formula ? `<div style="font-weight:700; line-height:1.5;">${escapeHtml(formula)}</div>` : ""}
+          ${explanation ? `<div class="muted" style="font-size:13px; line-height:1.6;">${escapeHtml(explanation)}</div>` : ""}
+          ${conclusion ? `<div style="line-height:1.6;">${escapeHtml(conclusion)}</div>` : ""}
+        </div>
+      `;
+    }
+
+    function diagnosticInterpretation(diag, sectionId) {
+      if (!diag || typeof diag !== "object") return "";
+      if (sectionId === "temperature") {
+        const sigma = Number(diag.temperature?.theoretical_sigma_k || NaN);
+        const delta = Number(diag.temperature?.average_delta_k || NaN);
+        const observedSigma = Number(diag.temperature?.std_k || NaN);
+        if (Number.isFinite(sigma) && sigma > 0 && Number.isFinite(delta)) {
+          const ratio = delta / sigma;
+          const sigmaRatio = Number.isFinite(observedSigma) ? observedSigma / sigma : NaN;
+          let conclusion = "平均温度和目标温度基本一致。";
+          if (ratio >= 3) conclusion = "平均温度偏离已经超过 3σ，属于明显异常。";
+          else if (ratio >= 2) conclusion = "平均温度偏得比较明显，建议结合 Drift、SCF 和 Walltime 一起看。";
+          else if (ratio >= 1) conclusion = "平均温度有偏，但还不到特别严重的程度。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `ΔT / σ ≈ ${formatNumeric(ratio, 2)}${Number.isFinite(sigmaRatio) ? ` · σ_obs / σ_theory ≈ ${formatNumeric(sigmaRatio, 2)}` : ""}`,
+            "Reference 是目标温度，Theory Sigma 是理论正常波动尺度，Mean Delta 是生产阶段平均温度偏离目标的量。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "energy") {
+        const sigma = Number(diag.energy?.potential_sigma_au || NaN);
+        const spike = Number(diag.energy?.potential_spike_au || NaN);
+        const nveDrift = Number(diag.energy?.nve_energy_drift_mev_atom_ps || NaN);
+        if (Number.isFinite(nveDrift)) {
+          let conclusion = "NVE 漂移还在可接受范围内。";
+          if (nveDrift > 2) conclusion = "NVE 总能漂移已经偏大，优先检查数值精度。";
+          else if (nveDrift > 0.5) conclusion = "NVE 总能有点漂，建议继续关注。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `drift ≈ ${formatNumeric(nveDrift, 3)} meV/atom/ps`,
+            "NVE 下最关键的是总能漂移，不是势能本身。",
+            conclusion,
+          );
+        }
+        if (Number.isFinite(sigma) && sigma > 0 && Number.isFinite(spike)) {
+          const ratio = spike / sigma;
+          let conclusion = "势能很平稳，单步突跳还在正常波动里。";
+          if (ratio >= 10) conclusion = "势能突跳已经非常明显，常见于坏力或结构突变。";
+          else if (ratio >= 6) conclusion = "势能突跳偏大，建议结合 Temperature Spike 和 SCF 一起看。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `ΔE_pot,max / σ_pot ≈ ${formatNumeric(ratio, 2)}`,
+            "Pot Sigma 是正常势能波动尺度，Pot Spike 是相邻两步里最大的那次突跳。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "scf") {
+        const parsed = Number(diag.scf?.points || NaN);
+        const notConv = Number(diag.scf?.not_converged_count || NaN);
+        const outer = Number(diag.scf?.outer_scf_total || NaN);
+        const inner = Number(diag.scf?.inner_max_hit_count || NaN);
+        if (Number.isFinite(notConv) && notConv > 0) {
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `N_not_converged = ${formatNumeric(notConv, 0)}`,
+            "出现明确的 SCF run NOT converged 时，说明至少有一步力不再可信。",
+            "这是硬失败信号，不应把这一步当正常收敛处理。",
+          );
+        }
+        if (Number.isFinite(parsed) && parsed > 0 && Number.isFinite(outer)) {
+          const ratio = outer / parsed;
+          const innerText = Number.isFinite(inner) && inner > 0 ? ` · inner MAX_SCF hits = ${formatNumeric(inner, 0)}` : "";
+          let conclusion = "SCF 整体看起来还算稳定。";
+          if (ratio >= 0.8) conclusion = "几乎每一步都要靠 OUTER_SCF 救场，说明电子迭代已经很吃力。";
+          else if (ratio >= 0.2) conclusion = "OUTER_SCF 触发比较频繁，属于明显早期预警。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `OUTER_SCF / steps ≈ ${formatNumeric(ratio * 100, 1)}%${innerText}`,
+            "Parsed Steps 是解析到的 MD 步数，OUTER_SCF Total 是这些步里外层 SCF 被触发的总次数。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "walltime") {
+        const mean = Number(diag.walltime?.mean_s || NaN);
+        const maxTime = Number(diag.walltime?.max_s || NaN);
+        const trend = Number(diag.walltime?.trend_s_per_step || NaN);
+        if (Number.isFinite(mean) && mean > 0 && Number.isFinite(maxTime)) {
+          const ratio = maxTime / mean;
+          let conclusion = "每步时间整体平稳。";
+          if (Number.isFinite(trend) && trend >= 0.1) conclusion = "每步 walltime 正在明显变长，常常比温度异常更早出现。";
+          else if (ratio >= 2) conclusion = "有明显的慢步，建议回看对应 SCF 和结构。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `max / mean ≈ ${formatNumeric(ratio, 2)}×${Number.isFinite(trend) ? ` · trend ≈ ${formatNumeric(trend, 3)} s/step` : ""}`,
+            "Walltime Outlier 看单个慢步，Walltime Trend 看是否一步比一步更慢。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "pressure") {
+        const delta = Number(diag.pressure?.target_delta || NaN);
+        const sigma = Number(diag.pressure?.block_std || NaN);
+        const ready = diag.pressure?.comparison_ready === true;
+        if (!ready) {
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            "Target comparison unavailable",
+            "这里看的是 block average，不看瞬时压力；如果 stress 文件单位不明，就不会直接和目标压力比较。",
+            "当前只适合看趋势，不适合拿它做严格目标偏差判断。",
+          );
+        }
+        if (Number.isFinite(delta) && Number.isFinite(sigma) && sigma > 0) {
+          const ratio = delta / sigma;
+          let conclusion = "block average 压力和目标还算一致。";
+          if (ratio >= 3) conclusion = "block average 压力和目标偏得比较明显。";
+          else if (ratio >= 2) conclusion = "block average 压力有偏，建议继续观察。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `ΔP / σ_block ≈ ${formatNumeric(ratio, 2)}`,
+            "NPT 下瞬时压力很吵，所以这里只比较分块平均压力和目标压力。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "cell") {
+        const drift = Number(diag.cell?.volume_drift_percent_per_ps || NaN);
+        if (Number.isFinite(drift)) {
+          let conclusion = "体积基本稳住了。";
+          if (drift >= 0.1) conclusion = "体积还在持续漂，通常说明 cell 还没平衡。";
+          else if (drift >= 0.05) conclusion = "体积还有点漂，建议继续观察。";
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `volume drift ≈ ${formatNumeric(drift, 3)} %/ps`,
+            "Volume Drift 看的是体积是否还在持续往一个方向走，不是单步噪声。",
+            conclusion,
+          );
+        }
+      }
+      if (sectionId === "trajectory") {
+        const anomalies = Number(diag.trajectory?.distance_anomaly_count || NaN);
+        const distance = Number(diag.trajectory?.worst_distance_anomaly_angstrom || NaN);
+        const threshold = Number(diag.trajectory?.worst_distance_threshold_angstrom || NaN);
+        if (Number.isFinite(anomalies) && anomalies > 0 && Number.isFinite(distance) && Number.isFinite(threshold) && threshold > 0) {
+          const ratio = distance / threshold;
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `d / threshold ≈ ${formatNumeric(ratio, 2)} · worst pair ${String(diag.trajectory?.worst_distance_pair || "-")}`,
+            "Trajectory 里的距离阈值是元素对自适应阈值，不是固定 1.0 Å。",
+            "已经有 pair-specific 距离越线，应该立刻检查对应帧和结构。",
+          );
+        }
+        if (Number.isFinite(Number(diag.trajectory?.window_frame_count || NaN))) {
+          return renderDiagnosticInterpretation(
+            "How To Read",
+            `checked ${String(diag.trajectory?.window_frame_count || 0)} frame(s)`,
+            "在线监控只扫最近窗口，不做全轨迹逐帧暴力检查。",
+            "最近窗口里还没看到 pair-specific 距离越线。",
+          );
+        }
+      }
+      return "";
+    }
+
     function renderAimdDiagnostics(diag) {
       if (!diag || typeof diag !== "object" || !Object.keys(diag).length) return "";
       const sections = [];
@@ -3076,7 +3295,10 @@ DASHBOARD_HTML = """<!doctype html>
           id,
           label: title,
           summary: preview,
-          content: renderRunKeyGridFromEntries(visible, ""),
+          content: `
+            ${diagnosticInterpretation(diag, id)}
+            ${renderRunKeyGridFromEntries(visible, "")}
+          `,
         });
       };
       const fmtList = (value) => Array.isArray(value) && value.length ? value.join(", ") : null;
@@ -3299,12 +3521,26 @@ DASHBOARD_HTML = """<!doctype html>
       }
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
       actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Attempt</button>`);
-      const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
-      const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
       const healthDecision = live.health_decision && typeof live.health_decision === "object" ? live.health_decision : {};
       const electronicProgress = live.electronic_progress && typeof live.electronic_progress === "object" ? live.electronic_progress : {};
       const ionicProgress = live.ionic_progress && typeof live.ionic_progress === "object" ? live.ionic_progress : {};
       const artifactReadiness = live.artifact_readiness && typeof live.artifact_readiness === "object" ? live.artifact_readiness : {};
+      const vibrationalTask = String(live.task_family || "") === "vibrational_analysis";
+      const hasMeaningfulElectronicDetail = Boolean(
+        hasDisplayValue(electronicProgress.scf_iteration)
+        || hasDisplayValue(electronicProgress.scf_iteration_limit)
+        || hasDisplayValue(electronicProgress.last_scf_status)
+        || hasDisplayValue(electronicProgress.inner_scf_max_hit_count)
+        || hasDisplayValue(electronicProgress.last_inner_loop_max_steps)
+        || hasDisplayValue(electronicProgress.near_max_scf_ratio)
+        || hasDisplayValue(electronicProgress.scf_cycle_count)
+        || hasDisplayValue(electronicProgress.scf_iteration_mean)
+        || hasDisplayValue(electronicProgress.last_scf_mode)
+        || hasDisplayValue(electronicProgress.scf_not_converged_steps)
+        || hasDisplayValue(electronicProgress.scf_iteration_outlier_steps)
+        || hasDisplayValue(electronicProgress.scf_mode_counts)
+        || hasDisplayValue(electronicProgress.scf_late_rise_detected)
+      );
       const whyItems = Array.isArray(healthDecision.why_items) ? healthDecision.why_items : [];
       const reasons = Array.isArray(healthDecision.reasons) && healthDecision.reasons.length
         ? healthDecision.reasons
@@ -3328,6 +3564,27 @@ DASHBOARD_HTML = """<!doctype html>
       const artifacts = Array.isArray(live.artifacts) ? live.artifacts : [];
       const supportsLiveCurves = Boolean(live.supports_live_curves);
       const supportsStepMetrics = Boolean(live.supports_step_metrics);
+      const curveSpecs = [
+        {key: "energy_points", title: "Energy vs Step", color: "#0f766e", unit: "a.u.", digits: 6, xLabel: "step"},
+        {key: "temperature_points", title: "Temperature vs Step", color: "#c2551a", unit: "K", digits: 2, xLabel: "step"},
+        {key: "max_force_points", title: "Max Force vs Step", color: "#be123c", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
+        {key: "rms_force_points", title: "RMS Force vs Step", color: "#e11d48", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
+        {key: "max_gradient_points", title: "Max Gradient vs Step", color: "#1d4ed8", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
+        {key: "rms_gradient_points", title: "RMS Gradient vs Step", color: "#2563eb", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
+        {key: "max_displacement_points", title: "Max Step Size vs Step", color: "#7c3aed", unit: "bohr", digits: 6, xLabel: "step"},
+        {key: "rms_displacement_points", title: "RMS Step Size vs Step", color: "#8b5cf6", unit: "bohr", digits: 6, xLabel: "step"},
+        {key: "stress_or_pressure_points", title: "Stress / Pressure vs Step", color: "#0f766e", unit: "arb.", digits: 6, xLabel: "step"},
+        {key: "volume_points", title: "Volume vs Step", color: "#92400e", unit: "arb.", digits: 4, xLabel: "step"},
+        {key: "scf_iteration_points", title: "SCF Iterations vs Step", color: "#0ea5e9", unit: "iter", digits: 0, xLabel: "step"},
+        {key: "latest_scf_energy_points", title: "Latest SCF Energy vs Iteration", color: "#0284c7", unit: "a.u.", digits: 8, xLabel: "iter"},
+        {key: "latest_scf_density_change_points", title: "Latest SCF Density Change vs Iteration", color: "#0369a1", unit: "delta", digits: 8, xLabel: "iter"},
+      ];
+      const curveCharts = curveSpecs
+        .filter((spec) => Array.isArray(curves[spec.key]) && curves[spec.key].length >= 2)
+        .map((spec) => renderTrendChart(curves[spec.key], spec));
+      const curveChartsHtml = curveCharts.length
+        ? `<div class="run-chart-stack">${curveCharts.join("")}</div>`
+        : `<div class="muted">No live curve data yet.</div>`;
       const liveHealthState = healthDecision.health_state || live.health_state;
       const liveRecommendation = healthDecision.recommendation || live.recommendation;
       const liveHealthMessage = healthDecision.health_message || live.health_message;
@@ -3358,24 +3615,40 @@ DASHBOARD_HTML = """<!doctype html>
       const progressUnit = live.progress_unit || (
         progressKind === "steps" ? "step" : (progressKind === "iterations" ? "iter" : (progressKind === "artifacts" ? "file" : ""))
       );
-      const progressCurrent = live.progress_current
-        ?? ionicProgress.current_step
-        ?? electronicProgress.scf_iteration
-        ?? artifactReadiness.required_ready_count
-        ?? artifactReadiness.ready_count
-        ?? null;
-      const progressTotal = live.progress_total
-        ?? ionicProgress.target_steps
-        ?? electronicProgress.scf_iteration_limit
-        ?? artifactReadiness.required_count
-        ?? null;
-      const progressPercent = Number(
-        live.progress_percent
-        ?? ionicProgress.progress_percent
-        ?? electronicProgress.progress_percent
-        ?? artifactReadiness.progress_percent
-        ?? 0
-      );
+      const progressCurrent = progressKind === "steps"
+        ? (live.progress_current ?? ionicProgress.current_step ?? null)
+        : (progressKind === "iterations"
+          ? (live.progress_current ?? electronicProgress.scf_iteration ?? null)
+          : (progressKind === "artifacts"
+            ? (live.progress_current ?? artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? null)
+            : (live.progress_current
+              ?? ionicProgress.current_step
+              ?? electronicProgress.scf_iteration
+              ?? artifactReadiness.required_ready_count
+              ?? artifactReadiness.ready_count
+              ?? null)));
+      const progressTotal = progressKind === "steps"
+        ? (live.progress_total ?? ionicProgress.target_steps ?? null)
+        : (progressKind === "iterations"
+          ? (live.progress_total ?? electronicProgress.scf_iteration_limit ?? null)
+          : (progressKind === "artifacts"
+            ? (live.progress_total ?? artifactReadiness.required_count ?? null)
+            : (live.progress_total
+              ?? ionicProgress.target_steps
+              ?? electronicProgress.scf_iteration_limit
+              ?? artifactReadiness.required_count
+              ?? null)));
+      const progressPercent = Number(progressKind === "steps"
+        ? (live.progress_percent ?? ionicProgress.progress_percent ?? 0)
+        : (progressKind === "iterations"
+          ? (live.progress_percent ?? electronicProgress.progress_percent ?? 0)
+          : (progressKind === "artifacts"
+            ? (live.progress_percent ?? artifactReadiness.progress_percent ?? 0)
+            : (live.progress_percent
+              ?? ionicProgress.progress_percent
+              ?? electronicProgress.progress_percent
+              ?? artifactReadiness.progress_percent
+              ?? 0))));
       const stepFraction = progressPercent / 100;
       const progressPrimary = progressKind === "none"
         ? "No structured progress"
@@ -3387,7 +3660,7 @@ DASHBOARD_HTML = """<!doctype html>
         ? "ionic"
         : (progressKind === "iterations" ? "electronic" : (progressKind === "artifacts" ? "artifacts" : "none"));
       const mainProgressTitle = mainProgressKind === "ionic"
-        ? "Ionic Progress"
+        ? (vibrationalTask ? "Displacement Progress" : "Ionic Progress")
         : (mainProgressKind === "electronic" ? "Electronic Progress" : (mainProgressKind === "artifacts" ? "Artifact Readiness" : "Main Progress"));
       const mainProgressSummary = progressKind === "none"
         ? "No structured progress yet."
@@ -3513,22 +3786,33 @@ DASHBOARD_HTML = """<!doctype html>
         ${whyCardsHtml}
       ` : `<div class="muted">暂无实时监测数据。当前 run 还没有结构化 progress / health 信号。</div>`;
       const mainProgressGrid = mainProgressKind === "ionic"
-        ? renderRunKeyGridFromEntries(
-            [
-              ["Current Step", ionicProgress.current_step],
-              ["Target Steps", ionicProgress.target_steps],
-              ["Simulated Time", `${formatSimulationTimeFs(ionicProgress.simulated_time_current_fs)} / ${formatSimulationTimeFs(ionicProgress.simulated_time_target_fs)}`],
-              ["Average Step Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
-              ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
-            ],
-            "No ionic progress data yet."
-          )
+        ? (vibrationalTask
+          ? renderRunKeyGridFromEntries(
+              [
+                ["Completed Displacements", ionicProgress.current_step],
+                ["Target Displacements", ionicProgress.target_steps],
+                ["Average Disp Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
+                ["Est. Remaining", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
+                ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
+              ],
+              "No displacement progress data yet."
+            )
+          : renderRunKeyGridFromEntries(
+              [
+                ["Current Step", ionicProgress.current_step],
+                ["Target Steps", ionicProgress.target_steps],
+                ["Simulated Time", `${formatSimulationTimeFs(ionicProgress.simulated_time_current_fs)} / ${formatSimulationTimeFs(ionicProgress.simulated_time_target_fs)}`],
+                ["Average Step Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
+                ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
+              ],
+              "No ionic progress data yet."
+            ))
         : (mainProgressKind === "electronic"
           ? renderRunKeyGridFromEntries(
               [
                 ["SCF Iteration", electronicProgress.scf_iteration],
                 ["SCF Limit", electronicProgress.scf_iteration_limit],
-                ["Last SCF Status", electronicProgress.last_scf_status],
+                ["Last SCF Status", formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps)],
                 ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
               ],
               "No electronic progress data yet."
@@ -3552,23 +3836,73 @@ DASHBOARD_HTML = """<!doctype html>
           ["SCF Iteration", electronicProgress.scf_iteration],
           ["SCF Limit", electronicProgress.scf_iteration_limit],
           ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
-          ["Last SCF Status", electronicProgress.last_scf_status],
+          ["Last SCF Status", formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps)],
+          ["Inner MAX_SCF Hits", electronicProgress.inner_scf_max_hit_count],
+          ["SCF Cycles", electronicProgress.scf_cycle_count],
+          ["SCF Not Converged", electronicProgress.scf_not_converged_count],
+          ["SCF Not Converged Steps", formatListValue(electronicProgress.scf_not_converged_steps)],
+          ["SCF Mean ± Std", (hasDisplayValue(electronicProgress.scf_iteration_mean) || hasDisplayValue(electronicProgress.scf_iteration_std)) ? `${formatNumeric(electronicProgress.scf_iteration_mean, 1)} ± ${formatNumeric(electronicProgress.scf_iteration_std, 1)}` : null],
+          ["SCF Outlier Cycles", electronicProgress.scf_iteration_outlier_count],
+          ["SCF Outlier Steps", formatListValue(electronicProgress.scf_iteration_outlier_steps)],
+          ["SCF Mode Counts", formatCountMap(electronicProgress.scf_mode_counts)],
+          ["SCF Pattern", electronicProgress.last_scf_mode],
+          ["Late SCF Rise", formatConvergenceFlag(electronicProgress.scf_late_rise_detected)],
+          ["Late SCF Rise From", electronicProgress.scf_late_rise_start_step],
+          ["Late SCF Baseline μ", formatNumeric(electronicProgress.scf_late_rise_baseline_mean, 2)],
+          ["Late SCF Tail μ", formatNumeric(electronicProgress.scf_late_rise_late_mean, 2)],
+          ["Late SCF Slope", formatNumeric(electronicProgress.scf_late_iteration_slope, 3)],
           ["Near Max SCF Ratio", formatNumeric(electronicProgress.near_max_scf_ratio, 3)],
+          ["Last Density Change", formatNumeric(electronicProgress.last_scf_density_change, 8)],
+          ["Last dE (a.u.)", formatNumeric(electronicProgress.last_scf_energy_delta, 8)],
           ["Energy (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6)],
         ],
         "No electronic progress signals for this run."
       );
       const ionicContent = renderRunKeyGridFromEntries(
-        [
-          ["Temperature / Target", `${formatNumeric(ionicProgress.temperature_current_k)} / ${formatNumeric(ionicProgress.temperature_target_k)}`],
-          ["Program Step Time", formatSeconds(live.cpu_time_per_step_median_recent ?? live.cpu_time_per_step)],
-          ["Last Step Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
-          ["Max Force", formatNumeric(ionicProgress.max_force, 6)],
-          ["RMS Force", formatNumeric(ionicProgress.rms_force, 6)],
-          ["Stress / Pressure", formatNumeric(ionicProgress.stress_or_pressure_current, 6)],
-          ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
-        ],
-        "No ionic progress signals for this run."
+        vibrationalTask
+          ? [
+              ["Completed / Target", `${formatNumeric(ionicProgress.current_step)} / ${formatNumeric(ionicProgress.target_steps)}`],
+              ["DX (bohr)", formatNumeric(ionicProgress.dx_bohr, 4)],
+              ["Initial Max Force", formatNumeric(ionicProgress.max_force, 6)],
+              ["Imaginary Modes", formatNumeric(ionicProgress.imaginary_mode_count, 0)],
+              ["Quasi-Zero / Expected", `${formatNumeric(ionicProgress.quasi_zero_mode_count, 0)} / ${formatNumeric(ionicProgress.expected_zero_modes, 0)}`],
+              ["Frequencies / Expected", `${formatNumeric(ionicProgress.frequency_count, 0)} / ${formatNumeric(ionicProgress.expected_frequency_count, 0)}`],
+              ["Average Disp Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
+              ["Last Disp Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
+              ["Est. Remaining", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
+              ["ZPE (kJ/mol)", formatNumeric(live.zero_point_energy_kj_mol, 3)],
+              ["Entropy (J/mol/K)", formatNumeric(live.entropy_j_mol_k, 3)],
+              ["Enthalpy (kJ/mol)", formatNumeric(live.enthalpy_kj_mol, 3)],
+              ["Gibbs (kJ/mol)", formatNumeric(live.gibbs_free_energy_kj_mol, 3)],
+            ]
+          : [
+              ["Temperature / Target", `${formatNumeric(ionicProgress.temperature_current_k)} / ${formatNumeric(ionicProgress.temperature_target_k)}`],
+              ["Program Step Time", formatSeconds(live.cpu_time_per_step_median_recent ?? live.cpu_time_per_step)],
+              ["Last Step Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
+              ["Latest dE (a.u.)", formatNumeric(ionicProgress.latest_energy_change_au, 6)],
+              ["Max Force", formatNumeric(ionicProgress.max_force, 6)],
+              ["RMS Force", formatNumeric(ionicProgress.rms_force, 6)],
+              ["Max Step", formatNumeric(ionicProgress.max_displacement, 6)],
+              ["Max Step Limit", formatNumeric(ionicProgress.max_displacement_limit, 6)],
+              ["Step Converged", formatConvergenceFlag(ionicProgress.max_displacement_converged)],
+              ["RMS Step", formatNumeric(ionicProgress.rms_displacement, 6)],
+              ["RMS Step Limit", formatNumeric(ionicProgress.rms_displacement_limit, 6)],
+              ["RMS Step Converged", formatConvergenceFlag(ionicProgress.rms_displacement_converged)],
+              ["Max Gradient", formatNumeric(ionicProgress.max_gradient, 6)],
+              ["Max Gradient Limit", formatNumeric(ionicProgress.max_gradient_limit, 6)],
+              ["Gradient Converged", formatConvergenceFlag(ionicProgress.max_gradient_converged)],
+              ["RMS Gradient", formatNumeric(ionicProgress.rms_gradient, 6)],
+              ["RMS Gradient Limit", formatNumeric(ionicProgress.rms_gradient_limit, 6)],
+              ["RMS Gradient Converged", formatConvergenceFlag(ionicProgress.rms_gradient_converged)],
+              ["Est. Remaining Steps", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
+              ["Stress / Pressure", formatNumeric(ionicProgress.stress_or_pressure_current, 6)],
+              ["Stress / Pressure Limit", formatNumeric(ionicProgress.stress_or_pressure_limit, 6)],
+              ["Stress / Pressure Converged", formatConvergenceFlag(ionicProgress.stress_or_pressure_converged)],
+              ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
+              ["Lattice a/b/c", (hasDisplayValue(ionicProgress.lattice_a) || hasDisplayValue(ionicProgress.lattice_b) || hasDisplayValue(ionicProgress.lattice_c)) ? `${formatNumeric(ionicProgress.lattice_a, 4)} / ${formatNumeric(ionicProgress.lattice_b, 4)} / ${formatNumeric(ionicProgress.lattice_c, 4)}` : null],
+              ["Angles α/β/γ", (hasDisplayValue(ionicProgress.lattice_alpha) || hasDisplayValue(ionicProgress.lattice_beta) || hasDisplayValue(ionicProgress.lattice_gamma)) ? `${formatNumeric(ionicProgress.lattice_alpha, 3)} / ${formatNumeric(ionicProgress.lattice_beta, 3)} / ${formatNumeric(ionicProgress.lattice_gamma, 3)}` : null],
+            ],
+        vibrationalTask ? "No displacement signals for this run." : "No ionic progress signals for this run."
       );
       const artifactReadinessGrid = renderRunKeyGridFromEntries(
         [
@@ -3587,9 +3921,16 @@ DASHBOARD_HTML = """<!doctype html>
         ${artifactItemsHtml}
       `;
       const aimdDiagnosticsHtml = renderAimdDiagnostics(live.aimd_diagnostics);
+      const rawCp2kMetrics = Array.isArray(live.cp2k_metric_results) ? live.cp2k_metric_results : [];
+      const rawCp2kMetricsHtml = rawCp2kMetrics.length
+        ? `<div class="run-key-grid">${rawCp2kMetrics.map(renderRawCp2kMetricItem).join("")}</div>`
+        : "";
+      const groupedDiagnosticsFallback = String(live.task_family || "") === "aimd"
+        ? "No grouped AIMD diagnostics yet."
+        : "No grouped task diagnostics yet.";
       const diagnosticsContent = hasLive ? `
-        ${aimdDiagnosticsHtml || "<div class='muted'>No grouped AIMD diagnostics yet.</div>"}
-        ${diagnosticsMetricsHtml || "<div class='muted'>No additional diagnostics.</div>"}
+        ${aimdDiagnosticsHtml || `<div class='muted'>${groupedDiagnosticsFallback}</div>`}
+        ${diagnosticsMetricsHtml || rawCp2kMetricsHtml || "<div class='muted'>No additional diagnostics.</div>"}
       ` : `<div class="muted">No diagnostics yet.</div>`;
 
       const stepRows = stepMetrics.map(item => `
@@ -3619,28 +3960,28 @@ DASHBOARD_HTML = """<!doctype html>
       ` : `<div class="muted">No ionic steps recorded yet.</div>`;
       const decisionSection = renderRunDetailSection("decision", "Why", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "No decision evidence yet.", decisionContent, true);
       const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, true);
-      const electronicSection = electronicProgress.available
+      const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
         ? renderRunDetailSection("electronic", "Electronic", "SCF convergence and electronic status.", electronicContent, false)
         : "";
       const ionicSection = ionicProgress.available
-        ? renderRunDetailSection("ionic", "Ionic", "Stepwise structural / trajectory progress.", ionicContent, false)
+        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Stepwise structural / trajectory progress.", ionicContent, false)
         : "";
       const artifactSection = (artifactReadiness.available || artifacts.length)
         ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
         : "";
       const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", hasLive ? "Monitor internals and raw structured metrics." : "No diagnostics yet.", diagnosticsContent, false);
       const liveCurvesSection = supportsLiveCurves
-        ? renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`, false)
+        ? renderRunDetailSection("live-curves", "Live Curves", "Structured energy, force, SCF, and thermodynamic trends.", curveChartsHtml, false)
         : "";
       const recentStepsSection = supportsStepMetrics
         ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable, false)
         : "";
       const detailTabs = [
-        electronicProgress.available ? {id: "electronic", label: "Electronic", summary: "SCF convergence and electronic status.", content: electronicContent} : null,
-        ionicProgress.available ? {id: "ionic", label: "Ionic", summary: "Stepwise structural and trajectory signals.", content: ionicContent} : null,
+        (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "Electronic", summary: "SCF convergence and electronic status.", content: electronicContent} : null,
+        ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Stepwise structural and trajectory signals.", content: ionicContent} : null,
         (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
         hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Advanced monitor internals and raw structured metrics.", content: diagnosticsContent} : null,
-        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "Energy and temperature trends over recent steps.", content: `<div class="run-chart-stack">${energyChart}${tempChart}</div>`} : null,
+        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "Structured energy, force, SCF, and thermodynamic trends.", content: curveChartsHtml} : null,
         supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `${stepMetrics.length} recent ionic step samples recorded.` : "No ionic step samples recorded yet.", content: stepTable} : null,
       ].filter(Boolean);
       const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())

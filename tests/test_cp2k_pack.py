@@ -31,6 +31,7 @@ def test_load_cp2k_pack_reads_catalogs_and_specs() -> None:
     assert pack.root == PACK_ROOT.resolve()
     assert pack.list_task_ids() == [
         "aimd_npt_i_gamma",
+        "aimd_nve_gamma",
         "aimd_nvt_gamma",
         "band_structure_kpath",
         "cell_opt_crystal_kpoints",

@@ -1706,6 +1706,30 @@ def test_dashboard_service_preview_cp2k_spec_task_supports_nose_thermostat(tmp_p
     assert "TIMECON [fs] 150.0" in payload["rendered_input"]
 
 
+def test_dashboard_service_preview_cp2k_spec_task_supports_nve_task(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="aimd_nve_gamma",
+        task_intent=None,
+        parameter_overrides=None,
+        queue=None,
+        job_name="sic-nve",
+        ppn=None,
+        walltime=None,
+        project_name="sic-nve",
+    )
+
+    assert payload["task_id"] == "aimd_nve_gamma"
+    assert "ENSEMBLE NVE" in payload["rendered_input"]
+    assert "&THERMOSTAT" not in payload["rendered_input"]
+
+
 def test_dashboard_service_preview_cp2k_spec_task_supports_ot_minimizer_override(tmp_path: Path) -> None:
     service, _broker = _automation_dashboard_service(tmp_path)
     uploads = [

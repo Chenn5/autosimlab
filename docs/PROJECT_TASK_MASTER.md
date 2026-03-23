@@ -38,9 +38,10 @@
 | geo_opt_slab_xy | 2D/slab 固定胞几何优化（XY 周期） | slab / 2D 结构固定胞优化 | 真空方向、PERIODIC XY、Poisson 求解、表面磁性/金属性、是否误用 cell_opt 思路 | `{PROJECT}.out`, `{PROJECT}-slab-geo.extxyz`, `{PROJECT}-forces.xyz`, `{PROJECT}.restart` | 优化步数推进、力收敛、fatal、restart 新鲜度 | `.out`, `-slab-geo.extxyz`, `-forces.xyz`, `.restart` | 应突出表面优化是否稳定、力是否真正收敛、结构是否出现异常漂移 |
 | aimd_nvt_gamma | AIMD NVT（Γ 点大胞） | 大胞绝缘体 NVT AIMD | 系综是否合理，时间步长、目标温度、热浴参数、采样长度、是否误用于金属 | `{PROJECT}.out`, `{PROJECT}.ener`, `{PROJECT}-pos.extxyz`, `{PROJECT}-cell.dat` | MD 步数、温度、能量、fatal、输出新鲜度 | `.out`, `.ener`, `-pos.extxyz`, `-cell.dat`, `.restart`, `.wfn` | 温度稳定性、能量漂移、结构/体积演化、采样是否足够是重点 |
 | aimd_npt_i_gamma | AIMD NPT_I（bulk 各向同性） | bulk 各向同性 NPT AIMD | NPT 是否真的合适，时间步长、温压耦合、压强设定、体积涨落是否合理 | `{PROJECT}.out`, `{PROJECT}.ener`, `{PROJECT}-pos.extxyz`, `{PROJECT}-cell.dat` | MD 步数、温度、体积、压力/应力趋势、fatal、输出新鲜度 | `.out`, `.ener`, `-pos.extxyz`, `-cell.dat`, `.restart`, `.wfn` | 除 AIMD 常规摘要外，还要突出体积与压力演化是否物理合理 |
+| aimd_nve_gamma | AIMD NVE（Γ 点大胞） | 大胞绝缘体 NVE AIMD | 是否真的需要 NVE，时间步长、初始温度、SCF 精度、是否把 NVE 当成生产系综而不是质量检查 | `{PROJECT}.out`, `{PROJECT}.ener`, `{PROJECT}-pos.extxyz`, `{PROJECT}-cell.dat` | MD 步数、总能/守恒量漂移、SCF 健康度、fatal、输出新鲜度 | `.out`, `.ener`, `-pos.extxyz`, `-cell.dat`, `.restart`, `.wfn` | 重点应是总能/守恒量漂移、步时恶化和结构稳定性，而不是把温度偏离当成主判据 |
 | pdos_gamma_supercell | Γ 点超胞 DOS/PDOS | 超胞或 Γ 点近似 DOS / PDOS | Γ 点近似是否成立，自旋和 smearing 是否合理，投影输出是否完整 | `{PROJECT}.out`, `{PROJECT}-DOS*`, `{PROJECT}.wfn` | 主输出新鲜度、fatal、SCF 收敛、PDOS 文件写出 | `.out`, `-DOS*`, `.wfn`, `-wfn-history*` | DOS/PDOS 文件完整性、费米能附近摘要、主要投影是否可读是重点 |
 | band_structure_kpath | k 路径能带 | 周期晶体 band structure | k-path 是否正确，added bands / smearing / 自旋是否匹配体系 | `{PROJECT}.out`, `{PROJECT}.bs`, `{PROJECT}.wfn` | 主输出新鲜度、fatal、SCF 收敛、band 文件写出 | `.out`, `.bs`, `.wfn`, `-wfn-history*` | 应能给出 band gap、是否金属、关键能带图，且不能误读 k-path |
-| vibrational_analysis_molecule | 分子/团簇振动分析 | 有限差分分子振动 | 电荷/多重度、是否在驻点、有限差分设置是否合理 | `{PROJECT}.out`, `{PROJECT}.molden`, `{PROJECT}.eig`, `{PROJECT}.Hessian` | 主输出新鲜度、fatal、SCF 收敛、最终产物写出 | `.out`, `.molden`, `.eig`, `.Hessian` | 重点是频率摘要、虚频检查、主要振动模式是否可用 |
+| vibrational_analysis_molecule | 分子/团簇振动分析 | 有限差分分子振动 | 电荷/多重度、是否在驻点、有限差分设置是否合理 | `{PROJECT}.out`, `{PROJECT}.molden`, `{PROJECT}.eig`, `{PROJECT}.Hessian` | 位移完成度、逐位移 SCF 收敛、能量对称性、虚频/零频、最终产物写出 | `.out`, `.molden`, `.eig`, `.Hessian`, `.wfn` | 重点是位移完整性、虚频判读、零模/强度合理性、热力学量是否可用 |
 
 ## 当前项目阶段的固定优先级
 

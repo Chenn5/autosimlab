@@ -287,6 +287,26 @@ def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: 
     assert "&CSVR" in preview.rendered_input
 
 
+def test_preview_from_cif_builds_nve_without_thermostat_block(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "aimd-nve.cif")
+
+    preview = service.preview_from_cif(
+        "aimd_nve_gamma",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.parameter_values["TIMESTEP_FS"] == 0.5
+    assert preview.parameter_values["TEMPERATURE_K"] == 300
+    assert "ENSEMBLE NVE" in preview.rendered_input
+    assert "&THERMOSTAT" not in preview.rendered_input
+
+
 def test_preview_from_cif_accepts_ot_minimizer_override(tmp_path: Path) -> None:
     repo = Cp2kTaskRepository(PACK_ROOT)
     service = Cp2kTaskPreparationService(repo)

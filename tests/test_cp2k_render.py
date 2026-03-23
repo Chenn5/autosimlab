@@ -80,6 +80,7 @@ def _render_case(case_name: str) -> str:
     "case_name",
     [
         "geo_opt_periodic_gamma_ot",
+        "aimd_nve_gamma",
         "aimd_nvt_gamma",
         "band_structure_kpath",
     ],

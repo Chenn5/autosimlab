@@ -663,6 +663,16 @@ def _recommended_parameters_for_task(
         params.update(_aimd_defaults())
         params.update({"PRESSURE_BAR": 1.0, "BARO_TIMECON_FS": 1000.0, "STRESS_EVERY": 10})
         structure_summary["suggested_k_mesh"] = "Gamma only"
+    elif task_id == "aimd_nve_gamma":
+        params.update(_ot_defaults(natoms))
+        params.update(_aimd_defaults())
+        params.pop("THERMO_TIMECON_FS", None)
+        params.pop("THERMOSTAT_TYPE", None)
+        params.pop("NOSE_LENGTH", None)
+        params.pop("NOSE_MTS", None)
+        params.pop("NOSE_YOSHIDA", None)
+        params.pop("CELL_EVERY", None)
+        structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "vibrational_analysis_molecule":
         params.update(_ot_defaults(natoms))
         params.update({"DX_ANG": 0.01, "NPROC_REP": 4})
@@ -980,9 +990,12 @@ def _select_task_for_intent(
             "confidence": "medium",
             "reasons": [
                 "AIMD intent explicitly requested.",
-                "NVT is used as the default MD starter workflow; switch to AIMD NPT_I manually if you specifically need isotropic barostat coupling.",
+                "NVT is used as the default MD starter workflow; switch to AIMD NPT_I for isotropic pressure control or AIMD NVE when you specifically want microcanonical drift checks / production.",
             ],
-            "alternatives": [{"task_id": "aimd_npt_i_gamma", "reason": "Use NPT_I for bulk systems when isotropic pressure control is desired."}],
+            "alternatives": [
+                {"task_id": "aimd_npt_i_gamma", "reason": "Use NPT_I for bulk systems when isotropic pressure control is desired."},
+                {"task_id": "aimd_nve_gamma", "reason": "Use NVE when you intentionally want a microcanonical run and total-energy drift to be the main quality metric."},
+            ],
         }
     if task_intent == "band":
         return {
@@ -1210,7 +1223,7 @@ def _build_precision_policy(material_profile: str, *, task_id: str) -> dict[str,
 def _material_profile_warnings(material_profile: dict[str, Any], *, task_id: str) -> list[str]:
     warnings: list[str] = []
     profile = material_profile["profile"]
-    if profile == "metallic_risk" and task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot", "aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+    if profile == "metallic_risk" and task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot", "aimd_nvt_gamma", "aimd_npt_i_gamma", "aimd_nve_gamma"}:
         warnings.append("Material profile suggests metallic risk, but the selected task is Gamma/OT-oriented. Consider a smearing-enabled workflow if the system is actually metallic or very small-gap.")
     if profile == "slab_2d" and task_id not in {"geo_opt_slab_xy", "band_structure_kpath", "sp_periodic_kpoints_smearing"}:
         warnings.append("Material profile looks slab-like. For surface relaxations, the dedicated slab template is usually safer than 3D bulk templates.")
@@ -1294,7 +1307,7 @@ def _build_task_advice(
                 alternatives.append({"task_id": "sp_periodic_kpoints_smearing", "reason": "Smearing-enabled static workflow is safer for metallic-risk systems."})
             elif task_id.startswith("geo_opt_") or task_id == "cell_opt_crystal_kpoints":
                 alternatives.append({"task_id": "geo_opt_slab_xy" if material_profile == "slab_2d" else "sp_periodic_kpoints_smearing", "reason": "Consider a smearing-enabled workflow or a more conservative pre-relax for metallic-risk systems."})
-            elif task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+            elif task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma", "aimd_nve_gamma"}:
                 reasons.append("Current AIMD templates are still Gamma-oriented; verify that Gamma-only BOMD is physically acceptable for this system.")
     if material_profile == "bulk_large_cell_supercell" and task_id in {"sp_periodic_kpoints_smearing", "geo_opt_crystal_kpoints", "cell_opt_crystal_kpoints"}:
         fit = "risky" if fit == "good" else fit
@@ -1344,7 +1357,7 @@ def _task_precision_family(task_id: str) -> str:
         return "static"
     if task_id in {"band_structure_kpath", "pdos_gamma_supercell"}:
         return "electronic"
-    if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+    if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma", "aimd_nve_gamma"}:
         return "aimd"
     return "static"
 

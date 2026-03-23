@@ -1,7 +1,7 @@
 {
   "package_name": "autosimlab_cp2k_codex_pack",
   "generated_at": "2026-03-18T12:55:14.163471+00:00",
-  "file_count": 42,
+  "file_count": 44,
   "tasks": [
     "sp_periodic_gamma_ot",
     "sp_periodic_kpoints_smearing",
@@ -11,6 +11,7 @@
     "geo_opt_slab_xy",
     "aimd_nvt_gamma",
     "aimd_npt_i_gamma",
+    "aimd_nve_gamma",
     "pdos_gamma_supercell",
     "band_structure_kpath",
     "vibrational_analysis_molecule"
@@ -37,6 +38,7 @@
     "schemas/task_spec.schema.json",
     "skills/autosimlab-cp2k/SKILL.md",
     "task_specs/aimd_npt_i_gamma.yaml",
+    "task_specs/aimd_nve_gamma.yaml",
     "task_specs/aimd_nvt_gamma.yaml",
     "task_specs/band_structure_kpath.yaml",
     "task_specs/cell_opt_crystal_kpoints.yaml",
@@ -48,6 +50,7 @@
     "task_specs/sp_periodic_kpoints_smearing.yaml",
     "task_specs/vibrational_analysis_molecule.yaml",
     "templates/aimd_npt_i_gamma.inp.j2",
+    "templates/aimd_nve_gamma.inp.j2",
     "templates/aimd_nvt_gamma.inp.j2",
     "templates/band_structure_kpath.inp.j2",
     "templates/cell_opt_crystal_kpoints.inp.j2",

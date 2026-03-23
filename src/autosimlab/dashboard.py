@@ -58,7 +58,7 @@ from .monitoring import (
 )
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
-from .system import APP_SUPPORT_ROOT, CURRENT_APP_SLUG
+from .system import APP_SUPPORT_ROOT, CURRENT_APP_SLUG, dumps_json
 import yaml
 
 
@@ -1997,7 +1997,7 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             self.wfile.write(encoded)
 
         def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
-            encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            encoded = dumps_json(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Cache-Control", "no-store")

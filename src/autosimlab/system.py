@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import json
+import math
 import shlex
 import shutil
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from .models import CommandResult
 
@@ -65,7 +66,40 @@ def migrated_app_support_file(name: str, *, current_slug: str = CURRENT_APP_SLUG
 
 
 def dumps_pretty(payload: object) -> str:
-    return json.dumps(payload, indent=2, ensure_ascii=False, default=_json_default)
+    return json.dumps(json_safe_payload(payload), indent=2, ensure_ascii=False, allow_nan=False)
+
+
+def dumps_json(
+    payload: object,
+    *,
+    pretty: bool = False,
+    sort_keys: bool = False,
+    separators: tuple[str, str] | None = None,
+) -> str:
+    kwargs: dict[str, Any] = {
+        "ensure_ascii": False,
+        "allow_nan": False,
+        "sort_keys": sort_keys,
+    }
+    if pretty:
+        kwargs["indent"] = 2
+    if separators is not None:
+        kwargs["separators"] = separators
+    return json.dumps(json_safe_payload(payload), **kwargs)
+
+
+def json_safe_payload(value: object) -> object:
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Path):
+        return str(value)
+    if hasattr(value, "__dataclass_fields__"):
+        return json_safe_payload(asdict(value))
+    if isinstance(value, dict):
+        return {str(key): json_safe_payload(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [json_safe_payload(item) for item in value]
+    return value
 
 
 def _json_default(value: object) -> object:

@@ -91,6 +91,17 @@
   - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
   - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
 
+## `aimd_nve_gamma` — AIMD NVE（Γ 点大胞）
+
+- 周期性：`XYZ`
+- Γ 点专用：`True`
+- 可用于金属：`False`
+- 周期带电默认可用：`False`
+- 默认自旋假设：中性、闭壳层或已确认自旋
+- 不适用：
+  - 金属液体/明显金属大胞（应改 smearing 版 AIMD）
+  - 未经人工确认的磁性、过渡金属、镧系、带电周期体系
+
 ## `pdos_gamma_supercell` — Γ 点超胞 DOS/PDOS
 
 - 周期性：`XYZ`

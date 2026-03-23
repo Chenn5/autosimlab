@@ -45,7 +45,7 @@ def _build_structure(payload: dict[str, object]) -> PreparedStructure:
 
 def _build_context(task_id: str):
     repo = Cp2kTaskRepository(PACK_ROOT)
-    if task_id in {"aimd_nvt_gamma", "geo_opt_periodic_gamma_ot", "band_structure_kpath"}:
+    if task_id in {"aimd_nvt_gamma", "aimd_nve_gamma", "geo_opt_periodic_gamma_ot", "band_structure_kpath"}:
         payload = _load_case(task_id)
         return repo, build_render_context(
             repo.get_task_spec(task_id),
@@ -140,6 +140,27 @@ def _write_aimd_outputs(work_dir: Path) -> None:
         encoding="utf-8",
     )
     (work_dir / f"{project}-cell.dat").write_text("1 10 10 10 90 90 90 1000\n2 10 10 10 90 90 90 1000\n", encoding="utf-8")
+
+
+def _write_aimd_nve_outputs(work_dir: Path) -> None:
+    project = "aimd_nve_gamma"
+    (work_dir / f"{project}.out").write_text("PROGRAM ENDED AT\n", encoding="utf-8")
+    (work_dir / f"{project}.ener").write_text(
+        "\n".join(
+            [
+                "# step time_fs kinetic temperature potential total cpu",
+                "1 0.5 10.0 299.5 -50.0 -40.0 1.0",
+                "2 1.0 10.1 300.0 -50.2 -40.1 1.1",
+                "3 1.5 10.2 300.5 -50.4 -40.2 1.2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (work_dir / f"{project}-pos.extxyz").write_text(
+        "1\nstep 1\nH 0 0 0\n1\nstep 2\nH 0.1 0 0\n",
+        encoding="utf-8",
+    )
 
 
 def _write_geo_outputs(work_dir: Path) -> None:
@@ -255,6 +276,26 @@ def test_aimd_analysis_generates_summary_tables_and_pngs(tmp_path: Path) -> None
     summary = json.loads(bundle.summary_path.read_text(encoding="utf-8"))
     assert summary["summary_metrics"]["md_step_count"] == 3
     assert Path(summary["derived_tables"]["temperature_vs_time"]).exists()
+
+
+def test_nve_analysis_generates_standard_aimd_artifacts(tmp_path: Path) -> None:
+    repo, context = _build_context("aimd_nve_gamma")
+    service = Cp2kAnalysisService(repo)
+    _write_aimd_nve_outputs(tmp_path)
+
+    bundle = service.analyze(
+        "aimd_nve_gamma",
+        work_dir=tmp_path,
+        context=context,
+        parsed_dir=tmp_path / "parsed",
+        figures_dir=tmp_path / "figures",
+        report_dir=tmp_path / "report",
+    )
+
+    assert bundle.plot_paths["temperature_vs_time"].name == "aimd_nve_gamma-temperature-vs-time.png"
+    assert bundle.plot_paths["energies_vs_time"].name == "aimd_nve_gamma-energies-vs-time.png"
+    summary = json.loads(bundle.summary_path.read_text(encoding="utf-8"))
+    assert summary["summary_metrics"]["md_step_count"] == 3
 
 
 def test_geo_opt_analysis_generates_force_and_energy_artifacts(tmp_path: Path) -> None:

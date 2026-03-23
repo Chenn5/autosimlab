@@ -43,7 +43,23 @@ parsers:
     - fatal_count
     - fatal_messages
     - last_scf_status
+    - last_scf_steps
     - near_max_scf_ratio
+    - inner_loop_max_hit_count
+    - last_inner_loop_max_steps
+    - final_total_energy_au
+    - scf_cycles
+    - scf_cycle_count
+    - scf_not_converged_count
+    - scf_iteration_mean
+    - scf_iteration_std
+    - scf_iteration_outlier_steps
+    - scf_mode_counts
+    - last_scf_mode
+    - last_scf_density_change
+    - optimization_steps
+    - optimization_step_count
+    - optimization_latest_all_converged
     - geo_step_if_detectable
     - cell_opt_step_if_detectable
     - timing_summary_if_present
@@ -117,20 +133,26 @@ parsers:
     - beta
     - gamma
     - volume
+    - step_count
   cp2k_stress_table:
     kind: text_table_or_block
     description: 解析 STRESS print 文件，抽取应力张量或压力标量及其范数。
     outputs:
     - step
+    - step_count
     - stress_tensor
     - stress_norm_or_pressure
+    - pressure
   cp2k_dos_text:
     kind: text_spectrum
     description: 解析 DOS 文件，输出能量网格与总 DOS。
     outputs:
     - energy
     - dos
+    - occupation
     - fermi_if_present
+    - dos_at_fermi
+    - roughness_ratio
   cp2k_pdos_text:
     kind: text_spectrum_multi
     description: 解析 PDOS 文件；按 kind / l / m 或 spin 拆分。
@@ -138,34 +160,69 @@ parsers:
     - series_label
     - energy
     - pdos
+    - occupation
     - fermi_if_present
+    - top_pdos_series_near_fermi
   cp2k_bandstructure_text:
     kind: band_text
     description: 解析带结构文件，抽取 kpath distance、band energies 与高对称点标签。
     outputs:
     - kpath_distance
+    - kpoint_index
     - band_index
     - energy
     - labels
     - fermi_if_present
+    - band_gap
+    - gap_kind
+    - flat_band_near_fermi_count
+    - continuity_issue_count
     notes:
     - 不同 CP2K 版本的 .bs 细节可能略有差别；建议 parser 先按块读取，再做版本兼容。
   cp2k_molden_vib:
     kind: molden_text
     description: 解析振动 Molden 文件，主要用于可视化和模式数检查。
     outputs:
+    - exists
     - mode_count
-    - coordinates
-    - mode_vectors_if_parsed
+    - line_count
   cp2k_cartesian_eigs:
     kind: text_or_binary_like
     description: 解析 Cartesian eigs 文件，抽取频率和本征矢。
     outputs:
     - mode_index
     - frequency_cm-1
-    - eigenvector
+    - ir_intensity_km_mol
+    - raman_intensity_a4_amu
+    - mode_count
+    - imaginary_mode_count
+    - quasi_zero_mode_count
+    - max_frequency_cm-1
     notes:
     - 优先实现频率列表提取；本征矢可在 v2 再补更强健的解析。
+  cp2k_vibrational_text:
+    kind: text_log
+    description: 解析 VIBRATIONAL_ANALYSIS 主输出中的位移进度、频率、强度与热力学汇总。
+    outputs:
+    - displacement_rows
+    - completed_displacements
+    - failed_displacements
+    - scf_iteration_mean
+    - scf_iteration_std
+    - scf_iteration_outliers
+    - frequency_rows
+    - imaginary_mode_count
+    - quasi_zero_mode_count
+    - large_imaginary_mode_count
+    - small_imaginary_mode_count
+    - energy_asymmetry_rows
+    - zero_point_energy_kj_mol
+    - entropy_j_mol_k
+    - enthalpy_kj_mol
+    - gibbs_free_energy_kj_mol
+    notes:
+    - 适合在线监控有限差分位移完成度和最终频率物理合理性。
+    - 若 eig 文件同时存在，monitor 可用 eig 频率列表补全 mode_count 与强度信息。
   cp2k_main_out_status:
     kind: text_log
     description: cp2k_main_out 的监控别名；专供 monitoring.metrics 使用。

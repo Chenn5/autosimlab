@@ -19,6 +19,7 @@ from .parsers import (
     parse_extxyz_multiframe,
 )
 from .repository import Cp2kTaskRepository
+from ..system import dumps_json
 
 
 class Cp2kAnalysisService:
@@ -45,7 +46,7 @@ class Cp2kAnalysisService:
         figures_path.mkdir(parents=True, exist_ok=True)
         report_path.mkdir(parents=True, exist_ok=True)
 
-        if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+        if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma", "aimd_nve_gamma"}:
             data = self._analyze_aimd(task_spec.task_id, task_spec.post_analysis, work_path, payload, parsed_path, figures_path)
         elif task_id in {"geo_opt_periodic_gamma_ot", "geo_opt_crystal_kpoints", "geo_opt_slab_xy"}:
             data = self._analyze_geo_opt_family(task_spec.task_id, task_spec.post_analysis, work_path, payload, parsed_path, figures_path)
@@ -69,7 +70,7 @@ class Cp2kAnalysisService:
             "summary_metrics": data["summary_metrics"],
         }
         summary_path = report_path / "summary.json"
-        summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+        summary_path.write_text(dumps_json(summary, pretty=True, sort_keys=True), encoding="utf-8")
         return AnalysisBundle(
             task_id=task_id,
             summary_path=summary_path,
@@ -645,7 +646,7 @@ def _write_csv(path: Path, fieldnames: list[str], rows: Any) -> Path:
 
 def _write_json(path: Path, payload: Any) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    path.write_text(dumps_json(payload, pretty=True, sort_keys=True), encoding="utf-8")
     return path
 
 
