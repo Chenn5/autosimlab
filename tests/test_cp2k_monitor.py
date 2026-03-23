@@ -179,3 +179,43 @@ def test_band_monitor_finishes_when_band_file_is_written(tmp_path: Path) -> None
     assert metric_map["fatal_markers"].status == "continue"
     assert metric_map["scf_convergence"].status == "continue"
     assert metric_map["band_file_written"].values["exists"] is True
+
+
+def test_npt_monitor_computes_volume_fluctuation_signal(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    monitor = Cp2kMonitorService(repo)
+    project = "aimd_npt_i_gamma"
+    (tmp_path / f"{project}.out").write_text("CP2K version\n", encoding="utf-8")
+    (tmp_path / f"{project}.ener").write_text(
+        "\n".join(
+            [
+                "# step time_fs kinetic temperature potential total cpu",
+                *[
+                    f"{step} {step * 0.5:.1f} 10.0 300.0 -50.0 -40.0 1.0"
+                    for step in range(1, 61)
+                ],
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / f"{project}-cell.dat").write_text(
+        "\n".join(
+            [
+                f"{step} 10.0 10.0 10.0 90.0 90.0 90.0 {1000.0 + ((-1) ** step) * 5.0}"
+                for step in range(1, 61)
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / f"{project}.restart").write_text("restart\n", encoding="utf-8")
+
+    report = monitor.evaluate(
+        "aimd_npt_i_gamma",
+        work_dir=tmp_path,
+        context={"PROJECT": project, "MD_STEPS": 100, "TEMPERATURE_K": 300.0},
+    )
+
+    metric_map = {item.metric_id: item for item in report.metric_results}
+    assert metric_map["volume_stability"].values["rolling_rel_fluctuation"] is not None

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 import os
 import re
 import shlex
 import shutil
 import sqlite3
+import statistics
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -21,6 +23,7 @@ from .cp2k import (
     Cp2kRestartService,
     Cp2kTaskRepository,
 )
+from .cp2k.parsers import parse_cp2k_cell_table, parse_cp2k_ener_table, parse_cp2k_stress_table
 from .job_templates import (
     normalize_walltime_for_scheduler,
     render_generated_script,
@@ -833,7 +836,12 @@ class CP2KWorkflowAdapter:
                 monitor_profile=monitor_profile,
                 ensemble=str(monitor_context.get("ensemble") or "unknown"),
                 temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+                pressure_target_bar=_safe_float(monitor_context.get("pressure_target_bar")),
                 timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+                thermo_timecon_fs=_safe_float(monitor_context.get("thermo_timecon_fs")),
+                baro_timecon_fs=_safe_float(monitor_context.get("baro_timecon_fs")),
+                max_scf=_safe_int(monitor_context.get("max_scf")) or None,
+                atom_count=_safe_int(monitor_context.get("atom_count")) or None,
                 monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
                 task_family=str(monitor_context.get("task_family") or "generic"),
                 run_type=str(monitor_context.get("run_type") or ""),
@@ -987,7 +995,12 @@ class CP2KWorkflowAdapter:
                 monitor_profile=monitor_profile,
                 ensemble=str(monitor_context.get("ensemble") or "unknown"),
                 temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+                pressure_target_bar=_safe_float(monitor_context.get("pressure_target_bar")),
                 timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+                thermo_timecon_fs=_safe_float(monitor_context.get("thermo_timecon_fs")),
+                baro_timecon_fs=_safe_float(monitor_context.get("baro_timecon_fs")),
+                max_scf=_safe_int(monitor_context.get("max_scf")) or None,
+                atom_count=_safe_int(monitor_context.get("atom_count")) or None,
                 monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
                 task_family=str(monitor_context.get("task_family") or "generic"),
                 run_type=str(monitor_context.get("run_type") or ""),
@@ -1100,25 +1113,7 @@ class CP2KWorkflowAdapter:
         cp2k_context = _cp2k_context_for_run(run)
         if cp2k_task_id:
             live["cp2k_task_id"] = cp2k_task_id
-        if run.input_file:
-            input_path = Path(run.inputs_dir) / run.input_file
-            if input_path.exists():
-                monitor_context = detect_cp2k_monitor_context(input_path.read_text(encoding="utf-8", errors="replace"))
-                live["monitor_kind"] = str(monitor_context.get("monitor_kind") or live.get("monitor_kind") or "generic")
-                live["task_family"] = str(monitor_context.get("task_family") or live.get("task_family") or "generic")
-                if monitor_context.get("run_type"):
-                    live["run_type"] = str(monitor_context["run_type"])
-                if monitor_context["is_aimd"]:
-                    live["is_aimd"] = True
-                    live["monitor_profile"] = "cp2k_aimd_default"
-                    if live.get("target_steps") is None and monitor_context.get("target_steps") is not None:
-                        live["target_steps"] = monitor_context["target_steps"]
-                    if monitor_context.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
-                        live["temperature_target_k"] = monitor_context["temperature_target_k"]
-                    if monitor_context.get("timestep_fs") is not None and live.get("timestep_fs") is None:
-                        live["timestep_fs"] = monitor_context["timestep_fs"]
-                    if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
-                        live["ensemble"] = monitor_context["ensemble"]
+        self._seed_live_monitor_from_input(run, live)
 
         remote_files = _probe_remote_monitor_files(broker, run, self.download_patterns)
         previous_files = live.get("remote_files") or {}
@@ -1152,6 +1147,7 @@ class CP2KWorkflowAdapter:
             return self._apply_spec_monitor_update(
                 run,
                 repo,
+                broker,
                 live,
                 remote_files,
                 task_id=cp2k_task_id,
@@ -1165,6 +1161,11 @@ class CP2KWorkflowAdapter:
         rules = _resolve_cp2k_aimd_monitoring_rules(broker.config, str(live.get("monitor_profile") or "cp2k_aimd_default"))
         snapshot = _parse_cp2k_live_snapshot(
             Path(run.raw_results_dir),
+            ensemble=str(live.get("ensemble") or "unknown"),
+            temperature_target_k=_safe_float(live.get("temperature_target_k")),
+            pressure_target_bar=_safe_float(live.get("pressure_target_bar")),
+            timestep_fs=_safe_float(live.get("timestep_fs")),
+            atom_count=_safe_int(live.get("atom_count")) or None,
             scf_warn_window_steps=_safe_int(rules["physics"].get("scf_warn_count_window")),
             scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
             fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
@@ -1224,19 +1225,22 @@ class CP2KWorkflowAdapter:
         live["simulated_time_current_fs"] = (current_step_value * timestep_fs) if current_step_value > 0 and timestep_fs else None
         live["simulated_time_target_fs"] = (target_steps_value * timestep_fs) if target_steps_value > 0 and timestep_fs else None
         live["average_step_duration_seconds"] = average_duration
-        live["estimated_remaining_seconds"] = _estimate_remaining_seconds(
-            live.get("target_steps"),
-            live.get("current_step"),
-            average_duration,
-        )
         live["last_output_update_at"] = _remote_files_last_update(remote_files)
         live["energy_file_path"] = snapshot["energy_file_path"]
         live["main_output_path"] = snapshot["main_output_path"]
         live["stdout_path"] = snapshot["stdout_path"]
+        live["trajectory_path"] = snapshot.get("trajectory_path")
         live["temperature_current_k"] = snapshot["temperature_current_k"]
         live["energy_current_au"] = snapshot["energy_current_au"]
         live["total_energy_drift_recent"] = snapshot["total_energy_drift_recent"]
+        live["cpu_time_per_step"] = snapshot.get("cpu_time_per_step")
+        live["cpu_time_per_step_median_recent"] = snapshot.get("cpu_time_per_step_median_recent")
         live["scf_warning_count_recent"] = snapshot["scf_warning_count_recent"]
+        live["latest_volume"] = snapshot.get("latest_volume")
+        live["latest_stress_norm_or_pressure"] = snapshot.get("latest_stress_norm_or_pressure")
+        live["aimd_diagnostics"] = dict(snapshot.get("diagnostics") or {})
+        if not live.get("atom_count"):
+            live["atom_count"] = _safe_int((snapshot.get("diagnostics") or {}).get("atom_count")) or None
         if latest_metric and live.get("last_step_duration_seconds") is None:
             live["last_step_duration_seconds"] = latest_metric.duration_seconds
         previous_health = str(live.get("health_state") or "")
@@ -1250,6 +1254,7 @@ class CP2KWorkflowAdapter:
         live["health_state"] = decision["health_state"]
         live["recommendation"] = decision["recommendation"]
         live["reasons"] = decision["reasons"]
+        live["why_items"] = list(decision.get("why_items") or [])
         live["health_message"] = decision["health_message"]
         live["estimated_remaining_seconds"] = decision["estimated_remaining_seconds"]
         live["estimated_total_runtime_seconds"] = decision["estimated_total_runtime_seconds"]
@@ -1258,6 +1263,7 @@ class CP2KWorkflowAdapter:
         live["energy_current_au"] = decision["energy_current_au"]
         live["total_energy_drift_recent"] = decision["total_energy_drift_recent"]
         live["scf_warning_count_recent"] = decision["scf_warning_count_recent"]
+        live["aimd_diagnostics"] = dict(decision.get("diagnostics") or {})
         run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = now
         repo.update_run(run)
@@ -1283,10 +1289,238 @@ class CP2KWorkflowAdapter:
             pass
         return run
 
+    def backfill_local_detail_monitor(self, run: RunRecord, repo: RunRepository, config: Any) -> RunRecord:
+        live = _normalize_live_monitor(run.live_monitor)
+        live["scheduler_state"] = run.status
+        live["monitor_profile"] = live.get("monitor_profile") or ("cp2k_aimd_default" if live.get("is_aimd") else None)
+        cp2k_task_id = _cp2k_task_id_for_run(run)
+        cp2k_context = _cp2k_context_for_run(run)
+        if cp2k_task_id:
+            live["cp2k_task_id"] = cp2k_task_id
+        self._seed_live_monitor_from_input(run, live)
+        remote_files = live.get("remote_files") if isinstance(live.get("remote_files"), dict) else {}
+        now = _utcnow()
+
+        if cp2k_task_id and cp2k_context:
+            report = _cp2k_monitor_service().evaluate(
+                cp2k_task_id,
+                work_dir=Path(run.raw_results_dir),
+                context=cp2k_context,
+            )
+            live["remote_files"] = remote_files
+            live["cp2k_task_id"] = cp2k_task_id
+            live["cp2k_monitor_status"] = report.status
+            live["cp2k_metric_results"] = [
+                {
+                    "metric_id": item.metric_id,
+                    "what": item.what,
+                    "parser": item.parser,
+                    "status": item.status,
+                    "source_files": list(item.source_files),
+                    "values": dict(item.values),
+                    "reasons": list(item.reasons),
+                }
+                for item in report.metric_results
+            ]
+            self._apply_spec_output_paths(live, report)
+            metric_map = {item.metric_id: item for item in report.metric_results}
+            self._update_spec_live_monitor_fields(
+                run,
+                repo,
+                live,
+                task_id=cp2k_task_id,
+                context=cp2k_context,
+                metric_map=metric_map,
+                changed=False,
+                now=now,
+                persist_step_metrics=False,
+            )
+            if cp2k_task_id.startswith("aimd_"):
+                rules = _resolve_cp2k_aimd_monitoring_rules(
+                    config,
+                    str(live.get("monitor_profile") or "cp2k_aimd_default"),
+                )
+                snapshot = _parse_cp2k_live_snapshot(
+                    Path(run.raw_results_dir),
+                    ensemble=str(live.get("ensemble") or "unknown"),
+                    temperature_target_k=_safe_float(live.get("temperature_target_k")),
+                    pressure_target_bar=_safe_float(live.get("pressure_target_bar")),
+                    timestep_fs=_safe_float(live.get("timestep_fs")),
+                    atom_count=_safe_int(live.get("atom_count")) or None,
+                    scf_warn_window_steps=_safe_int(rules["physics"].get("scf_warn_count_window")),
+                    scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
+                    fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
+                )
+                live["temperature_current_k"] = snapshot.get("temperature_current_k")
+                live["energy_current_au"] = snapshot.get("energy_current_au")
+                live["total_energy_drift_recent"] = snapshot.get("total_energy_drift_recent")
+                live["latest_volume"] = snapshot.get("latest_volume")
+                live["latest_stress_norm_or_pressure"] = snapshot.get("latest_stress_norm_or_pressure")
+                live["trajectory_path"] = snapshot.get("trajectory_path")
+                live["aimd_diagnostics"] = dict(snapshot.get("diagnostics") or {})
+                snapshot["scheduler_state"] = run.status
+                snapshot["ppn"] = int(run.ppn or 0)
+                decision = evaluate_cp2k_aimd_health(
+                    live,
+                    repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                    snapshot,
+                    rules,
+                    now_iso=now,
+                )
+                merged = _merge_spec_and_aimd_health(decision, report_status=report.status, report_reasons=report.reasons)
+                live["health_state"] = merged["health_state"]
+                live["recommendation"] = merged["recommendation"]
+                live["reasons"] = list(merged["reasons"])
+                live["why_items"] = list(merged.get("why_items") or [])
+                live["health_message"] = merged["health_message"]
+                live["scf_warning_count_recent"] = _safe_int(merged.get("scf_warning_count_recent"))
+                live["aimd_diagnostics"] = dict(merged.get("diagnostics") or live.get("aimd_diagnostics") or {})
+            else:
+                mapped = _spec_report_to_live_health(report.status)
+                live["health_state"] = mapped["health_state"]
+                live["recommendation"] = mapped["recommendation"]
+                live["reasons"] = list(report.reasons)
+                live["why_items"] = []
+                live["health_message"] = _spec_health_message(report.status, live.get("recommendation"), live["reasons"], run_status=run.status)
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            run.updated_at = now
+            repo.update_run(run)
+            return run
+
+        if live.get("is_aimd"):
+            rules = _resolve_cp2k_aimd_monitoring_rules(config, str(live.get("monitor_profile") or "cp2k_aimd_default"))
+            snapshot = _parse_cp2k_live_snapshot(
+                Path(run.raw_results_dir),
+                ensemble=str(live.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(live.get("temperature_target_k")),
+                pressure_target_bar=_safe_float(live.get("pressure_target_bar")),
+                timestep_fs=_safe_float(live.get("timestep_fs")),
+                atom_count=_safe_int(live.get("atom_count")) or None,
+                scf_warn_window_steps=_safe_int(rules["physics"].get("scf_warn_count_window")),
+                scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
+                fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
+            )
+            average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+            if _load_cached_live_curves(run) is None:
+                _write_live_curves_cache(
+                    run,
+                    _load_cp2k_live_curves(
+                        run,
+                        energy_path=str(snapshot.get("energy_file_path") or "") or None,
+                    ),
+                )
+            live["remote_files"] = remote_files
+            live["progress_source"] = snapshot.get("progress_source")
+            live["current_step"] = snapshot.get("current_step") or live.get("current_step")
+            live["progress_percent"] = _progress_percent(live.get("current_step"), live.get("target_steps"))
+            timestep_fs = _safe_float(live.get("timestep_fs"))
+            current_step_value = _safe_int(live.get("current_step"))
+            target_steps_value = _safe_int(live.get("target_steps"))
+            live["simulated_time_current_fs"] = (current_step_value * timestep_fs) if current_step_value > 0 and timestep_fs else None
+            live["simulated_time_target_fs"] = (target_steps_value * timestep_fs) if target_steps_value > 0 and timestep_fs else None
+            live["average_step_duration_seconds"] = average_duration
+            live["energy_file_path"] = snapshot.get("energy_file_path")
+            live["main_output_path"] = snapshot.get("main_output_path")
+            live["stdout_path"] = snapshot.get("stdout_path")
+            live["trajectory_path"] = snapshot.get("trajectory_path")
+            live["temperature_current_k"] = snapshot.get("temperature_current_k")
+            live["energy_current_au"] = snapshot.get("energy_current_au")
+            live["total_energy_drift_recent"] = snapshot.get("total_energy_drift_recent")
+            live["cpu_time_per_step"] = snapshot.get("cpu_time_per_step")
+            live["cpu_time_per_step_median_recent"] = snapshot.get("cpu_time_per_step_median_recent")
+            live["scf_warning_count_recent"] = snapshot.get("scf_warning_count_recent")
+            live["latest_volume"] = snapshot.get("latest_volume")
+            live["latest_stress_norm_or_pressure"] = snapshot.get("latest_stress_norm_or_pressure")
+            live["aimd_diagnostics"] = dict(snapshot.get("diagnostics") or {})
+            if latest_metric and live.get("last_step_duration_seconds") is None:
+                live["last_step_duration_seconds"] = latest_metric.duration_seconds
+            snapshot["scheduler_state"] = run.status
+            snapshot["ppn"] = int(run.ppn or 0)
+            decision = evaluate_cp2k_aimd_health(
+                live,
+                repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                snapshot,
+                rules,
+                now_iso=now,
+            )
+            live["health_state"] = decision["health_state"]
+            live["recommendation"] = decision["recommendation"]
+            live["reasons"] = decision["reasons"]
+            live["why_items"] = list(decision.get("why_items") or [])
+            live["health_message"] = decision["health_message"]
+            live["estimated_remaining_seconds"] = decision["estimated_remaining_seconds"]
+            live["estimated_total_runtime_seconds"] = decision["estimated_total_runtime_seconds"]
+            live["estimated_core_hours"] = decision["estimated_core_hours"]
+            live["aimd_diagnostics"] = dict(decision.get("diagnostics") or {})
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            run.updated_at = now
+            repo.update_run(run)
+            return run
+
+        run.live_monitor = _refresh_monitor_contract(run, live)
+        run.updated_at = now
+        repo.update_run(run)
+        return run
+
+    def _seed_live_monitor_from_input(self, run: RunRecord, live: dict[str, Any]) -> None:
+        if not run.input_file:
+            self._seed_live_monitor_from_output(run, live)
+            return
+        input_path = Path(run.inputs_dir) / run.input_file
+        if not input_path.exists():
+            self._seed_live_monitor_from_output(run, live)
+            return
+        monitor_context = detect_cp2k_monitor_context(input_path.read_text(encoding="utf-8", errors="replace"))
+        live["monitor_kind"] = str(monitor_context.get("monitor_kind") or live.get("monitor_kind") or "generic")
+        live["task_family"] = str(monitor_context.get("task_family") or live.get("task_family") or "generic")
+        if monitor_context.get("run_type"):
+            live["run_type"] = str(monitor_context["run_type"])
+        if not monitor_context.get("is_aimd"):
+            return
+        live["is_aimd"] = True
+        live["monitor_profile"] = "cp2k_aimd_default"
+        if live.get("target_steps") is None and monitor_context.get("target_steps") is not None:
+            live["target_steps"] = monitor_context["target_steps"]
+        if monitor_context.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
+            live["temperature_target_k"] = monitor_context["temperature_target_k"]
+        if monitor_context.get("pressure_target_bar") is not None and live.get("pressure_target_bar") is None:
+            live["pressure_target_bar"] = monitor_context["pressure_target_bar"]
+        if monitor_context.get("timestep_fs") is not None and live.get("timestep_fs") is None:
+            live["timestep_fs"] = monitor_context["timestep_fs"]
+        if monitor_context.get("thermo_timecon_fs") is not None and live.get("thermo_timecon_fs") is None:
+            live["thermo_timecon_fs"] = monitor_context["thermo_timecon_fs"]
+        if monitor_context.get("baro_timecon_fs") is not None and live.get("baro_timecon_fs") is None:
+            live["baro_timecon_fs"] = monitor_context["baro_timecon_fs"]
+        if monitor_context.get("max_scf") is not None and not live.get("max_scf"):
+            live["max_scf"] = monitor_context["max_scf"]
+        if monitor_context.get("atom_count") is not None and not live.get("atom_count"):
+            live["atom_count"] = monitor_context["atom_count"]
+        if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
+            live["ensemble"] = monitor_context["ensemble"]
+
+    def _seed_live_monitor_from_output(self, run: RunRecord, live: dict[str, Any]) -> None:
+        if str(run.software or "").lower() != "cp2k":
+            return
+        main_outputs = _cp2k_main_output_files(Path(run.raw_results_dir))
+        if not main_outputs:
+            return
+        monitor_context = _parse_cp2k_output_monitor_context(
+            main_outputs[0].read_text(encoding="utf-8", errors="replace")
+        )
+        if monitor_context.get("run_type"):
+            live["run_type"] = str(monitor_context["run_type"])
+        if monitor_context.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
+            live["temperature_target_k"] = monitor_context["temperature_target_k"]
+        if monitor_context.get("timestep_fs") is not None and live.get("timestep_fs") is None:
+            live["timestep_fs"] = monitor_context["timestep_fs"]
+        if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
+            live["ensemble"] = monitor_context["ensemble"]
+
     def _apply_spec_monitor_update(
         self,
         run: RunRecord,
         repo: RunRepository,
+        broker: AutoSimLabBroker,
         live: dict[str, Any],
         remote_files: dict[str, dict[str, Any]],
         *,
@@ -1326,11 +1560,55 @@ class CP2KWorkflowAdapter:
         previous_message = str(live.get("health_message") or "")
         previous_recommendation = str(live.get("recommendation") or "")
         previous_reasons = list(live.get("reasons") or [])
-        mapped = _spec_report_to_live_health(report.status)
-        live["health_state"] = mapped["health_state"]
-        live["recommendation"] = mapped["recommendation"]
-        live["reasons"] = list(report.reasons)
-        live["health_message"] = _spec_health_message(report.status, live.get("recommendation"), live["reasons"], run_status=run.status)
+        if task_id.startswith("aimd_"):
+            rules = _resolve_cp2k_aimd_monitoring_rules(
+                broker.config,
+                str(live.get("monitor_profile") or "cp2k_aimd_default"),
+            )
+            snapshot = _parse_cp2k_live_snapshot(
+                Path(run.raw_results_dir),
+                ensemble=str(live.get("ensemble") or "unknown"),
+                temperature_target_k=_safe_float(live.get("temperature_target_k")),
+                pressure_target_bar=_safe_float(live.get("pressure_target_bar")),
+                timestep_fs=_safe_float(live.get("timestep_fs")),
+                atom_count=_safe_int(live.get("atom_count")) or None,
+                scf_warn_window_steps=_safe_int(rules["physics"].get("scf_warn_count_window")),
+                scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
+                fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
+            )
+            live["temperature_current_k"] = snapshot.get("temperature_current_k")
+            live["energy_current_au"] = snapshot.get("energy_current_au")
+            live["total_energy_drift_recent"] = snapshot.get("total_energy_drift_recent")
+            live["latest_volume"] = snapshot.get("latest_volume")
+            live["latest_stress_norm_or_pressure"] = snapshot.get("latest_stress_norm_or_pressure")
+            live["trajectory_path"] = snapshot.get("trajectory_path")
+            live["aimd_diagnostics"] = dict(snapshot.get("diagnostics") or {})
+            if not live.get("atom_count"):
+                live["atom_count"] = _safe_int((snapshot.get("diagnostics") or {}).get("atom_count")) or None
+            snapshot["scheduler_state"] = run.status
+            snapshot["ppn"] = int(run.ppn or 0)
+            decision = evaluate_cp2k_aimd_health(
+                live,
+                repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                snapshot,
+                rules,
+                now_iso=now,
+            )
+            merged = _merge_spec_and_aimd_health(decision, report_status=report.status, report_reasons=report.reasons)
+            live["health_state"] = merged["health_state"]
+            live["recommendation"] = merged["recommendation"]
+            live["reasons"] = list(merged["reasons"])
+            live["why_items"] = list(merged.get("why_items") or [])
+            live["health_message"] = merged["health_message"]
+            live["scf_warning_count_recent"] = _safe_int(merged.get("scf_warning_count_recent"))
+            live["aimd_diagnostics"] = dict(merged.get("diagnostics") or live.get("aimd_diagnostics") or {})
+        else:
+            mapped = _spec_report_to_live_health(report.status)
+            live["health_state"] = mapped["health_state"]
+            live["recommendation"] = mapped["recommendation"]
+            live["reasons"] = list(report.reasons)
+            live["why_items"] = []
+            live["health_message"] = _spec_health_message(report.status, live.get("recommendation"), live["reasons"], run_status=run.status)
         run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = now
         repo.update_run(run)
@@ -1394,10 +1672,19 @@ class CP2KWorkflowAdapter:
         metric_map: dict[str, Any],
         changed: bool,
         now: str,
+        persist_step_metrics: bool = True,
     ) -> None:
         self._update_spec_scf_fields(live, metric_map, context)
         if task_id.startswith("aimd_"):
-            self._update_spec_aimd_live_monitor(run, repo, live, metric_map, changed=changed, now=now)
+            self._update_spec_aimd_live_monitor(
+                run,
+                repo,
+                live,
+                metric_map,
+                changed=changed,
+                now=now,
+                persist_step_metrics=persist_step_metrics,
+            )
             return
         if task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_"):
             progress_values = metric_map.get("opt_step_progress")
@@ -1455,6 +1742,7 @@ class CP2KWorkflowAdapter:
         *,
         changed: bool,
         now: str,
+        persist_step_metrics: bool = True,
     ) -> None:
         md_progress = metric_map.get("md_step_progress")
         temperature_metric = metric_map.get("temperature_control")
@@ -1471,18 +1759,19 @@ class CP2KWorkflowAdapter:
                 if elapsed >= 0 and delta > 0:
                     duration = elapsed / delta
             latest_row = rows[-1] if rows else {}
-            for step_index in range(previous_step + 1, current_step + 1):
-                repo.upsert_step_metric(
-                    run.run_id,
-                    step_index=step_index,
-                    observed_at=now,
-                    duration_seconds=duration,
-                    source="cp2k_task_spec",
-                    step_energy=_safe_float(latest_row.get("total_or_conserved_energy")),
-                    step_temperature=_safe_float(latest_row.get("temperature_K")),
-                )
-            live["last_progress_at"] = now
-            live["last_step_duration_seconds"] = duration
+            if persist_step_metrics:
+                for step_index in range(previous_step + 1, current_step + 1):
+                    repo.upsert_step_metric(
+                        run.run_id,
+                        step_index=step_index,
+                        observed_at=now,
+                        duration_seconds=duration,
+                        source="cp2k_task_spec",
+                        step_energy=_safe_float(latest_row.get("total_or_conserved_energy")),
+                        step_temperature=_safe_float(latest_row.get("temperature_K")),
+                    )
+                live["last_progress_at"] = now
+                live["last_step_duration_seconds"] = duration
         average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
         if changed or _load_cached_live_curves(run) is None:
             _write_live_curves_cache(run, _load_cp2k_live_curves(run))
@@ -1495,12 +1784,8 @@ class CP2KWorkflowAdapter:
         live["simulated_time_current_fs"] = (current_step_value * timestep_fs) if current_step_value > 0 and timestep_fs else None
         live["simulated_time_target_fs"] = (target_steps_value * timestep_fs) if target_steps_value > 0 and timestep_fs else None
         live["average_step_duration_seconds"] = average_duration
-        live["estimated_remaining_seconds"] = _estimate_remaining_seconds(
-            live.get("target_steps"),
-            live.get("current_step"),
-            average_duration,
-        )
         latest_row = rows[-1] if rows else {}
+        recent_program_step_seconds = _median_numeric_from_rows(rows, "cpu_time_per_step", window=20)
         live["temperature_current_k"] = (
             temperature_metric.values.get("latest_temperature_K")
             if temperature_metric is not None
@@ -1508,6 +1793,17 @@ class CP2KWorkflowAdapter:
         )
         live["energy_current_au"] = _safe_float(latest_row.get("total_or_conserved_energy"))
         live["cpu_time_per_step"] = _safe_float(latest_row.get("cpu_time_per_step"))
+        live["cpu_time_per_step_median_recent"] = recent_program_step_seconds
+        eta = _estimate_program_eta_values(
+            live.get("target_steps"),
+            live.get("current_step"),
+            recent_program_step_seconds if recent_program_step_seconds is not None else live.get("cpu_time_per_step"),
+            ppn=max(0, _safe_int(run.ppn)),
+            fallback_step_seconds=average_duration,
+        )
+        live["estimated_remaining_seconds"] = eta["estimated_remaining_seconds"]
+        live["estimated_total_runtime_seconds"] = eta["estimated_total_runtime_seconds"]
+        live["estimated_core_hours"] = eta["estimated_core_hours"]
         if latest_metric and live.get("last_step_duration_seconds") is None:
             live["last_step_duration_seconds"] = latest_metric.duration_seconds
 
@@ -1601,6 +1897,7 @@ class CP2KWorkflowAdapter:
             live["health_state"] = "failed"
             live["recommendation"] = "stop_and_debug"
             live["reasons"] = [str(item) for item in fatal_reasons]
+            live["why_items"] = []
             live["health_message"] = _derive_health_message(live["recommendation"], live["reasons"])
         elif snapshot.get("has_parseable_output"):
             preview_artifacts = _monitor_artifacts_for_run(run, live, definition)
@@ -1614,6 +1911,7 @@ class CP2KWorkflowAdapter:
             live["health_state"] = health["health_state"]
             live["recommendation"] = health.get("recommendation")
             live["reasons"] = health.get("reasons") or []
+            live["why_items"] = []
             live["health_message"] = health["health_message"]
         else:
             if str(run.status or "").lower() == "running":
@@ -1627,6 +1925,7 @@ class CP2KWorkflowAdapter:
                 live["health_state"] = health["health_state"]
                 live["recommendation"] = health.get("recommendation")
                 live["reasons"] = health.get("reasons") or []
+                live["why_items"] = []
                 live["health_message"] = health["health_message"]
 
         run.live_monitor = _refresh_monitor_contract(run, live)
@@ -1804,6 +2103,11 @@ class AutomationService:
 
     def get_run_detail(self, run_id: str) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
+        if _needs_cp2k_detail_backfill(run):
+            workflow = self._workflow_for(run.software)
+            backfill = getattr(workflow, "backfill_local_detail_monitor", None)
+            if callable(backfill):
+                run = backfill(run, self.repo, self.broker.config)
         run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         live_curves = _load_cached_live_curves(run)
         if live_curves is None:
@@ -2686,7 +2990,12 @@ def _initial_live_monitor(
     monitor_profile: str | None = None,
     ensemble: str = "unknown",
     temperature_target_k: float | None = None,
+    pressure_target_bar: float | None = None,
     timestep_fs: float | None = None,
+    thermo_timecon_fs: float | None = None,
+    baro_timecon_fs: float | None = None,
+    max_scf: int | None = None,
+    atom_count: int | None = None,
     monitor_kind: str = "generic",
     task_family: str = "generic",
     run_type: str = "",
@@ -2717,27 +3026,40 @@ def _initial_live_monitor(
         "simulated_time_target_fs": (target_steps * timestep_fs) if target_steps and timestep_fs else None,
         "last_step_duration_seconds": None,
         "average_step_duration_seconds": None,
+        "cpu_time_per_step": None,
+        "cpu_time_per_step_median_recent": None,
         "last_progress_at": None,
         "last_output_update_at": None,
         "running_started_at": None,
         "estimated_remaining_seconds": None,
         "estimated_total_runtime_seconds": None,
         "estimated_core_hours": None,
+        "why_items": [],
         "stdout_path": None,
         "main_output_path": None,
         "energy_file_path": None,
         "is_aimd": bool(is_aimd),
         "ensemble": ensemble,
         "temperature_target_k": temperature_target_k,
+        "pressure_target_bar": pressure_target_bar,
+        "thermo_timecon_fs": thermo_timecon_fs,
+        "baro_timecon_fs": baro_timecon_fs,
+        "max_scf": max_scf,
+        "atom_count": atom_count,
         "temperature_current_k": None,
         "energy_current_au": None,
         "total_energy_drift_recent": None,
         "scf_warning_count_recent": 0,
+        "aimd_diagnostics": {},
         "monitor_profile": monitor_profile,
         "run_type": run_type,
         "remote_files": {},
         "key_metrics": [],
         "artifacts": [],
+        "electronic_progress": {},
+        "ionic_progress": {},
+        "artifact_readiness": {},
+        "health_decision": {},
         "task_signals": {},
         "supports_live_curves": monitor_schema(monitor_kind).supports_live_curves,
         "supports_step_metrics": monitor_schema(monitor_kind).supports_step_metrics,
@@ -2760,8 +3082,20 @@ def _normalize_live_monitor(payload: dict[str, Any] | None) -> dict[str, Any]:
         base["key_metrics"] = []
     if not isinstance(base.get("artifacts"), list):
         base["artifacts"] = []
+    if not isinstance(base.get("electronic_progress"), dict):
+        base["electronic_progress"] = {}
+    if not isinstance(base.get("ionic_progress"), dict):
+        base["ionic_progress"] = {}
+    if not isinstance(base.get("artifact_readiness"), dict):
+        base["artifact_readiness"] = {}
+    if not isinstance(base.get("health_decision"), dict):
+        base["health_decision"] = {}
+    if not isinstance(base.get("why_items"), list):
+        base["why_items"] = []
     if not isinstance(base.get("task_signals"), dict):
         base["task_signals"] = {}
+    if not isinstance(base.get("aimd_diagnostics"), dict):
+        base["aimd_diagnostics"] = {}
     return base
 
 
@@ -2771,7 +3105,9 @@ def _parse_cp2k_aimd_metadata(text: str) -> dict[str, Any]:
         "is_aimd": bool(context.get("is_aimd")),
         "target_steps": context.get("target_steps"),
         "temperature_target_k": context.get("temperature_target_k"),
+        "pressure_target_bar": context.get("pressure_target_bar"),
         "timestep_fs": context.get("timestep_fs"),
+        "atom_count": context.get("atom_count"),
         "ensemble": context.get("ensemble"),
     }
 
@@ -2790,6 +3126,11 @@ def _refresh_monitor_contract(run: RunRecord, payload: dict[str, Any] | None) ->
     live["phase"] = phase
     live["phase_label"] = phase_label
     artifacts = _monitor_artifacts_for_run(run, live, schema)
+    live["artifacts"] = artifacts
+    live["electronic_progress"] = _monitor_electronic_progress(live)
+    live["ionic_progress"] = _monitor_ionic_progress(live)
+    live["artifact_readiness"] = _monitor_artifact_readiness(live, artifacts)
+    live["health_decision"] = _monitor_health_decision(live)
     progress = _monitor_progress_for_run(live, schema, artifacts)
     live["progress_kind"] = progress["kind"]
     live["progress_label"] = progress["label"]
@@ -2797,7 +3138,6 @@ def _refresh_monitor_contract(run: RunRecord, payload: dict[str, Any] | None) ->
     live["progress_total"] = progress["total"]
     live["progress_unit"] = progress["unit"]
     live["progress_percent"] = progress["percent"]
-    live["artifacts"] = artifacts
     live["key_metrics"] = _monitor_key_metrics_for_run(live, schema, artifacts)
     live["task_signals"] = _monitor_task_signals(live, schema, artifacts)
     return live
@@ -2836,9 +3176,15 @@ def _monitor_phase_for_run(run: RunRecord, live: dict[str, Any], schema: Any) ->
 
 
 def _monitor_progress_for_run(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
-    if schema.kind == "cp2k_aimd":
-        current = _safe_int(live.get("current_step"))
-        total = _safe_int(live.get("target_steps"))
+    ionic = _monitor_interface_dict(live.get("ionic_progress"))
+    electronic = _monitor_interface_dict(live.get("electronic_progress"))
+    readiness = _monitor_interface_dict(live.get("artifact_readiness"))
+
+    def ionic_progress_payload() -> dict[str, Any] | None:
+        current = _safe_int(_coalesce_present(ionic.get("current_step"), live.get("current_step")))
+        total = _safe_int(_coalesce_present(ionic.get("target_steps"), live.get("target_steps"), live.get("target_optimization_steps")))
+        if current <= 0 and total <= 0:
+            return None
         return {
             "kind": "steps",
             "label": schema.progress_label,
@@ -2847,40 +3193,58 @@ def _monitor_progress_for_run(live: dict[str, Any], schema: Any, artifacts: list
             "unit": schema.progress_unit,
             "percent": _progress_percent(current, total),
         }
-    if schema.kind == "cp2k_geometry_optimization":
-        current = _safe_int(live.get("opt_step") or live.get("current_step"))
-        total = _safe_int(live.get("target_optimization_steps") or live.get("target_steps"))
-        kind = "steps" if current > 0 or total > 0 else "none"
+
+    def electronic_progress_payload() -> dict[str, Any] | None:
+        current = _safe_int(_coalesce_present(electronic.get("scf_iteration"), live.get("scf_iteration")))
+        total = _safe_int(_coalesce_present(electronic.get("scf_iteration_limit"), live.get("scf_iteration_limit")))
+        if current <= 0 and total <= 0:
+            return None
         return {
-            "kind": kind,
+            "kind": "iterations",
             "label": schema.progress_label,
             "current": current if current > 0 else None,
             "total": total if total > 0 else None,
             "unit": schema.progress_unit,
-            "percent": _progress_percent(current, total) if kind != "none" else None,
+            "percent": _progress_percent(current, total),
         }
-    if schema.kind == "cp2k_single_point":
-        current = _safe_int(live.get("scf_iteration"))
-        total = _safe_int(live.get("scf_iteration_limit"))
-        kind = "iterations" if current > 0 or total > 0 else "none"
+
+    def artifact_progress_payload() -> dict[str, Any] | None:
+        ready_count = _safe_int(
+            _coalesce_present(
+                readiness.get("required_ready_count"),
+                readiness.get("ready_count"),
+                live.get("progress_current") if str(live.get("progress_kind") or "") == "artifacts" else None,
+            )
+        )
+        required_count = _safe_int(
+            _coalesce_present(
+                readiness.get("required_count"),
+                live.get("progress_total") if str(live.get("progress_kind") or "") == "artifacts" else None,
+            )
+        )
+        if required_count <= 0:
+            ready_count, required_count = _artifact_ready_counts(artifacts)
+        if required_count <= 0:
+            return None
         return {
-            "kind": kind,
+            "kind": "artifacts",
             "label": schema.progress_label,
-            "current": current if current > 0 else None,
-            "total": total if total > 0 else None,
-            "unit": schema.progress_unit,
-            "percent": _progress_percent(current, total) if kind != "none" else None,
-        }
-    if schema.kind in {"cp2k_dos", "cp2k_band_structure"}:
-        ready_count, required_count = _artifact_ready_counts(artifacts)
-        return {
-            "kind": "artifacts" if required_count > 0 else "none",
-            "label": schema.progress_label,
-            "current": ready_count if required_count > 0 else None,
-            "total": required_count if required_count > 0 else None,
+            "current": ready_count,
+            "total": required_count,
             "unit": schema.progress_unit,
             "percent": round((ready_count / required_count) * 100.0, 2) if required_count > 0 else None,
         }
+
+    preferred_kind = str(schema.progress_kind or "").strip().lower()
+    ordered_builders = {
+        "steps": [ionic_progress_payload, electronic_progress_payload, artifact_progress_payload],
+        "iterations": [electronic_progress_payload, ionic_progress_payload, artifact_progress_payload],
+        "artifacts": [artifact_progress_payload, electronic_progress_payload, ionic_progress_payload],
+    }.get(preferred_kind, [ionic_progress_payload, electronic_progress_payload, artifact_progress_payload])
+    for builder in ordered_builders:
+        payload = builder()
+        if payload is not None:
+            return payload
     return {
         "kind": "none",
         "label": schema.progress_label,
@@ -2952,10 +3316,189 @@ def _artifact_ready_counts(artifacts: list[dict[str, Any]]) -> tuple[int, int]:
     return sum(1 for item in required if item.get("ready")), len(required)
 
 
+def _monitor_interface_dict(value: Any) -> dict[str, Any]:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _coalesce_present(*values: Any) -> Any:
+    for value in values:
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        return value
+    return None
+
+
+def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
+    existing = _monitor_interface_dict(live.get("electronic_progress"))
+    scf_iteration = _safe_int(_coalesce_present(live.get("scf_iteration"), existing.get("scf_iteration")))
+    scf_iteration_limit = _safe_int(_coalesce_present(live.get("scf_iteration_limit"), existing.get("scf_iteration_limit")))
+    last_scf_status = str(_coalesce_present(live.get("last_scf_status"), existing.get("last_scf_status")) or "").strip() or None
+    near_max_scf_ratio = _safe_float(_coalesce_present(live.get("near_max_scf_ratio"), existing.get("near_max_scf_ratio")))
+    energy_current_au = _safe_float(_coalesce_present(live.get("energy_current_au"), existing.get("energy_current_au")))
+    progress_percent = _progress_percent(scf_iteration, scf_iteration_limit) if scf_iteration > 0 or scf_iteration_limit > 0 else None
+    available = any(
+        value is not None
+        for value in (
+            scf_iteration if scf_iteration > 0 else None,
+            scf_iteration_limit if scf_iteration_limit > 0 else None,
+            last_scf_status,
+            near_max_scf_ratio,
+            energy_current_au,
+        )
+    )
+    return {
+        "available": available,
+        "scf_iteration": scf_iteration if scf_iteration > 0 else None,
+        "scf_iteration_limit": scf_iteration_limit if scf_iteration_limit > 0 else None,
+        "last_scf_status": last_scf_status,
+        "near_max_scf_ratio": near_max_scf_ratio,
+        "energy_current_au": energy_current_au,
+        "progress_percent": progress_percent,
+    }
+
+
+def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
+    existing = _monitor_interface_dict(live.get("ionic_progress"))
+    current_step = _safe_int(_coalesce_present(live.get("current_step"), live.get("opt_step"), existing.get("current_step")))
+    target_steps = _safe_int(
+        _coalesce_present(
+            live.get("target_steps"),
+            live.get("target_optimization_steps"),
+            existing.get("target_steps"),
+        )
+    )
+    last_step_duration_seconds = _safe_float(
+        _coalesce_present(live.get("last_step_duration_seconds"), existing.get("last_step_duration_seconds"))
+    )
+    average_step_duration_seconds = _safe_float(
+        _coalesce_present(live.get("average_step_duration_seconds"), existing.get("average_step_duration_seconds"))
+    )
+    timestep_fs = _safe_float(_coalesce_present(live.get("timestep_fs"), existing.get("timestep_fs")))
+    simulated_time_current_fs = _safe_float(
+        _coalesce_present(live.get("simulated_time_current_fs"), existing.get("simulated_time_current_fs"))
+    )
+    simulated_time_target_fs = _safe_float(
+        _coalesce_present(live.get("simulated_time_target_fs"), existing.get("simulated_time_target_fs"))
+    )
+    temperature_current_k = _safe_float(
+        _coalesce_present(live.get("temperature_current_k"), existing.get("temperature_current_k"))
+    )
+    temperature_target_k = _safe_float(
+        _coalesce_present(live.get("temperature_target_k"), existing.get("temperature_target_k"))
+    )
+    max_force = _safe_float(_coalesce_present(live.get("max_force"), existing.get("max_force")))
+    rms_force = _safe_float(_coalesce_present(live.get("rms_force"), existing.get("rms_force")))
+    stress_or_pressure_current = _safe_float(
+        _coalesce_present(
+            live.get("stress_or_pressure_current"),
+            live.get("latest_stress_norm_or_pressure"),
+            live.get("pressure_current"),
+            existing.get("stress_or_pressure_current"),
+        )
+    )
+    volume_current = _safe_float(
+        _coalesce_present(
+            live.get("volume_current"),
+            live.get("current_volume"),
+            live.get("latest_volume"),
+            existing.get("volume_current"),
+        )
+    )
+    progress_percent = _progress_percent(current_step, target_steps) if current_step > 0 or target_steps > 0 else None
+    available = any(
+        value is not None
+        for value in (
+            current_step if current_step > 0 else None,
+            target_steps if target_steps > 0 else None,
+            last_step_duration_seconds,
+            average_step_duration_seconds,
+            temperature_current_k,
+            temperature_target_k,
+            max_force,
+            rms_force,
+            stress_or_pressure_current,
+            volume_current,
+        )
+    )
+    return {
+        "available": available,
+        "current_step": current_step if current_step > 0 else None,
+        "target_steps": target_steps if target_steps > 0 else None,
+        "last_step_duration_seconds": last_step_duration_seconds,
+        "average_step_duration_seconds": average_step_duration_seconds,
+        "progress_percent": progress_percent,
+        "timestep_fs": timestep_fs,
+        "simulated_time_current_fs": simulated_time_current_fs,
+        "simulated_time_target_fs": simulated_time_target_fs,
+        "temperature_current_k": temperature_current_k,
+        "temperature_target_k": temperature_target_k,
+        "max_force": max_force,
+        "rms_force": rms_force,
+        "stress_or_pressure_current": stress_or_pressure_current,
+        "volume_current": volume_current,
+    }
+
+
+def _monitor_artifact_readiness(live: dict[str, Any], artifacts: list[dict[str, Any]]) -> dict[str, Any]:
+    existing = _monitor_interface_dict(live.get("artifact_readiness"))
+    ready_count, required_count = _artifact_ready_counts(artifacts)
+    if required_count <= 0:
+        ready_count = _safe_int(
+            _coalesce_present(existing.get("required_ready_count"), existing.get("ready_count"), live.get("progress_current"))
+        )
+        required_count = _safe_int(_coalesce_present(existing.get("required_count"), live.get("progress_total")))
+    preview_ready_count = sum(1 for item in artifacts if item.get("ready") and item.get("previewable"))
+    previewable_required_count = sum(1 for item in artifacts if item.get("previewable") and not item.get("optional"))
+    progress_percent = round((ready_count / required_count) * 100.0, 2) if required_count > 0 else None
+    available = bool(artifacts) or required_count > 0 or bool(existing.get("available"))
+    return {
+        "available": available,
+        "ready_count": ready_count if available else None,
+        "required_ready_count": ready_count if available else None,
+        "required_count": required_count if available else None,
+        "preview_ready_count": preview_ready_count if available else None,
+        "previewable_required_count": previewable_required_count if available and previewable_required_count > 0 else None,
+        "all_required_ready": (ready_count == required_count) if required_count > 0 else None,
+        "progress_percent": progress_percent,
+    }
+
+
+def _monitor_health_decision(live: dict[str, Any]) -> dict[str, Any]:
+    existing = _monitor_interface_dict(live.get("health_decision"))
+    health_state = str(_coalesce_present(live.get("health_state"), existing.get("health_state")) or "").strip() or None
+    recommendation = str(_coalesce_present(live.get("recommendation"), existing.get("recommendation")) or "").strip() or None
+    health_message = str(_coalesce_present(live.get("health_message"), existing.get("health_message")) or "").strip() or None
+    reasons_source = live.get("reasons")
+    if not isinstance(reasons_source, list):
+        reasons_source = existing.get("reasons")
+    reasons = [str(item) for item in (reasons_source or []) if str(item).strip()]
+    why_source = live.get("why_items")
+    if not isinstance(why_source, list):
+        why_source = existing.get("why_items")
+    why_items = [
+        dict(item)
+        for item in (why_source or [])
+        if isinstance(item, dict) and any(item.get(key) not in (None, "", []) for key in ("title", "measured", "thresholds", "detail"))
+    ]
+    return {
+        "available": bool(health_state or recommendation or health_message or reasons or why_items),
+        "health_state": health_state,
+        "recommendation": recommendation,
+        "health_message": health_message,
+        "reasons": reasons,
+        "why_items": why_items,
+    }
+
+
 def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     metrics: list[dict[str, Any]] = []
     emitted_keys: set[str] = set()
     ready_count, required_count = _artifact_ready_counts(artifacts)
+    electronic = _monitor_interface_dict(live.get("electronic_progress"))
+    ionic = _monitor_interface_dict(live.get("ionic_progress"))
+    readiness = _monitor_interface_dict(live.get("artifact_readiness"))
     monitor_status = str(live.get("cp2k_monitor_status") or "").strip()
     if monitor_status:
         metrics.append(_metric_payload("cp2k_monitor_status", "Monitor Status", monitor_status))
@@ -2969,15 +3512,15 @@ def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: l
         if ensemble and ensemble != "UNKNOWN":
             metrics.append(_metric_payload("ensemble", "Ensemble", ensemble))
             emitted_keys.add("ensemble")
-        simulated = _format_simulated_time(live.get("simulated_time_current_fs"), live.get("simulated_time_target_fs"))
+        simulated = _format_simulated_time(ionic.get("simulated_time_current_fs"), ionic.get("simulated_time_target_fs"))
         if simulated:
             metrics.append(_metric_payload("simulated_time", "Simulated Time", simulated))
             emitted_keys.add("simulated_time")
-        temp_text = _format_temperature_pair(live.get("temperature_current_k"), live.get("temperature_target_k"))
+        temp_text = _format_temperature_pair(ionic.get("temperature_current_k"), ionic.get("temperature_target_k"))
         if temp_text:
             metrics.append(_metric_payload("temperature", "Temperature", temp_text))
             emitted_keys.add("temperature")
-        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        energy_text = _format_float_text(electronic.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
             emitted_keys.add("energy")
@@ -2985,30 +3528,40 @@ def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: l
         if core_hours:
             metrics.append(_metric_payload("estimated_core_hours", "Estimated Core Hours", core_hours))
             emitted_keys.add("estimated_core_hours")
+        pressure_text = _format_float_text(ionic.get("stress_or_pressure_current"), digits=3)
+        if pressure_text:
+            metrics.append(_metric_payload("stress_or_pressure_current", "Pressure / Stress", pressure_text))
+            emitted_keys.add("stress_or_pressure_current")
+        volume_text = _format_float_text(ionic.get("volume_current"), digits=3)
+        if volume_text:
+            metrics.append(_metric_payload("volume_current", "Volume", volume_text))
+            emitted_keys.add("volume_current")
         scf_warns = _safe_int(live.get("scf_warning_count_recent"))
         if scf_warns > 0:
             metrics.append(_metric_payload("scf_warning_count_recent", "SCF Warnings", str(scf_warns), status="warn"))
             emitted_keys.add("scf_warning_count_recent")
     if schema.kind == "cp2k_geometry_optimization":
-        opt_step = _safe_int(live.get("opt_step") or live.get("current_step"))
+        opt_step = _safe_int(_coalesce_present(ionic.get("current_step"), live.get("opt_step"), live.get("current_step")))
         if opt_step > 0:
             metrics.append(_metric_payload("opt_step", "Optimization Step", str(opt_step)))
             emitted_keys.add("opt_step")
-        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        energy_text = _format_float_text(electronic.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
             emitted_keys.add("energy")
     if schema.kind == "cp2k_single_point":
-        scf_iter = _safe_int(live.get("scf_iteration"))
+        scf_iter = _safe_int(_coalesce_present(electronic.get("scf_iteration"), live.get("scf_iteration")))
         if scf_iter > 0:
             metrics.append(_metric_payload("scf_iteration", "SCF Iteration", str(scf_iter)))
             emitted_keys.add("scf_iteration")
-        energy_text = _format_float_text(live.get("energy_current_au"), digits=6)
+        energy_text = _format_float_text(electronic.get("energy_current_au"), digits=6)
         if energy_text:
             metrics.append(_metric_payload("energy", "Energy", energy_text, unit="a.u."))
             emitted_keys.add("energy")
-    if schema.kind in {"cp2k_dos", "cp2k_band_structure"} and required_count > 0:
-        metrics.append(_metric_payload("artifact_readiness", "Artifacts Ready", f"{ready_count} / {required_count}"))
+    readiness_ready = _safe_int(_coalesce_present(readiness.get("required_ready_count"), readiness.get("ready_count"), ready_count))
+    readiness_total = _safe_int(_coalesce_present(readiness.get("required_count"), required_count))
+    if schema.kind in {"cp2k_dos", "cp2k_band_structure"} and readiness_total > 0:
+        metrics.append(_metric_payload("artifact_readiness", "Artifacts Ready", f"{readiness_ready} / {readiness_total}"))
         emitted_keys.add("artifact_readiness")
     if schema.kind == "cp2k_dos":
         fermi = _format_float_text(live.get("fermi_energy_ev"), digits=3)
@@ -3040,28 +3593,42 @@ def _monitor_key_metrics_for_run(live: dict[str, Any], schema: Any, artifacts: l
 
 
 def _monitor_task_signals(live: dict[str, Any], schema: Any, artifacts: list[dict[str, Any]]) -> dict[str, Any]:
+    health_decision = _monitor_interface_dict(live.get("health_decision"))
+    electronic = _monitor_interface_dict(live.get("electronic_progress"))
+    ionic = _monitor_interface_dict(live.get("ionic_progress"))
+    readiness = _monitor_interface_dict(live.get("artifact_readiness"))
     signals = {
         "monitor_kind": schema.kind,
         "task_family": schema.task_family,
+        "scheduler_state": live.get("scheduler_state"),
         "phase": live.get("phase"),
         "run_type": live.get("run_type"),
         "monitor_profile": live.get("monitor_profile"),
         "cp2k_task_id": live.get("cp2k_task_id"),
         "cp2k_monitor_status": live.get("cp2k_monitor_status"),
     }
-    if schema.kind == "cp2k_aimd":
+    if health_decision.get("available"):
+        signals["health_decision"] = health_decision
+    if electronic.get("available"):
+        signals["electronic_progress"] = electronic
+    if ionic.get("available"):
         signals.update(
             {
-                "current_step": live.get("current_step"),
-                "target_steps": live.get("target_steps"),
+                "ionic_progress": ionic,
+                "current_step": ionic.get("current_step"),
+                "target_steps": ionic.get("target_steps"),
                 "ensemble": live.get("ensemble"),
-                "temperature_target_k": live.get("temperature_target_k"),
-                "temperature_current_k": live.get("temperature_current_k"),
-                "energy_current_au": live.get("energy_current_au"),
+                "temperature_target_k": ionic.get("temperature_target_k"),
+                "temperature_current_k": ionic.get("temperature_current_k"),
+                "energy_current_au": electronic.get("energy_current_au"),
                 "total_energy_drift_recent": live.get("total_energy_drift_recent"),
                 "scf_warning_count_recent": live.get("scf_warning_count_recent"),
             }
         )
+    if readiness.get("available"):
+        signals["artifact_readiness"] = readiness
+    if isinstance(live.get("aimd_diagnostics"), dict) and live.get("aimd_diagnostics"):
+        signals["aimd_diagnostics"] = dict(live.get("aimd_diagnostics") or {})
     ready_count, required_count = _artifact_ready_counts(artifacts)
     if required_count > 0:
         signals["artifact_ready_count"] = ready_count
@@ -3158,17 +3725,63 @@ def _default_cp2k_aimd_monitoring_rules() -> dict[str, Any]:
         },
         "physics": {
             "temperature_target_from_input": True,
+            "production_skip_fraction": 0.1,
             "temperature_warn_fraction": 0.1,
             "temperature_warn_abs_floor_k": 25.0,
             "temperature_severe_fraction": 0.2,
             "temperature_severe_abs_floor_k": 50.0,
+            "temperature_watch_sigma_multiplier": 2.0,
+            "temperature_warning_sigma_multiplier": 3.0,
+            "temperature_fluctuation_watch_multiplier": 2.0,
+            "temperature_fluctuation_warning_multiplier": 3.0,
+            "temperature_spike_watch_sigma_multiplier": 6.0,
+            "temperature_spike_warning_sigma_multiplier": 10.0,
+            "temperature_drift_watch_k_per_ps": 5.0,
+            "temperature_drift_warning_k_per_ps": 10.0,
             "scf_warn_count_window": 10,
             "scf_warn_count_threshold": 2,
             "scf_severe_count_window": 10,
             "scf_severe_count_threshold": 5,
+            "scf_iteration_outlier_sigma_multiplier": 3.0,
+            "scf_iteration_trend_watch_per_step": 0.05,
+            "scf_iteration_trend_warning_per_step": 0.2,
+            "outer_scf_watch_fraction": 0.1,
+            "outer_scf_warning_fraction": 0.25,
             "use_total_energy_drift_for_alerts_when": "nve_only",
             "total_energy_drift_warn_per_1000_steps": 0.01,
             "total_energy_drift_severe_per_1000_steps": 0.05,
+            "conserved_energy_drift_watch_au": 0.005,
+            "conserved_energy_drift_warning_au": 0.01,
+            "nve_energy_drift_watch_mev_atom_ps": 0.5,
+            "nve_energy_drift_warning_mev_atom_ps": 2.0,
+            "potential_spike_watch_sigma_multiplier": 6.0,
+            "potential_spike_warning_sigma_multiplier": 10.0,
+            "potential_relaxation_watch_sigma_multiplier": 3.0,
+            "potential_relaxation_warning_sigma_multiplier": 5.0,
+            "walltime_outlier_sigma_multiplier": 5.0,
+            "walltime_trend_watch_s_per_step": 0.05,
+            "walltime_trend_warning_s_per_step": 0.1,
+            "distance_hard_floor_factor": 0.5,
+            "distance_adaptive_sigma": 5.0,
+            "distance_adaptive_min_frames": 50,
+            "distance_adaptive_calibration_fraction": 0.1,
+            "distance_adaptive_calibration_max_frames": 100,
+            "distance_recent_window_min_frames": 60,
+            "distance_recent_window_interval_multiplier": 5,
+            "min_distance_watch_angstrom": 1.2,
+            "min_distance_warning_angstrom": 1.0,
+            "max_displacement_watch_angstrom": 0.3,
+            "max_displacement_warning_angstrom": 0.5,
+            "npt_volume_drift_watch_percent_per_ps": 0.05,
+            "npt_volume_drift_warning_percent_per_ps": 0.1,
+            "npt_volume_spike_watch_sigma_multiplier": 6.0,
+            "npt_volume_spike_warning_sigma_multiplier": 10.0,
+            "npt_pressure_block_watch_sigma_multiplier": 2.0,
+            "npt_pressure_block_warning_sigma_multiplier": 3.0,
+            "npt_lattice_watch_relative": 0.01,
+            "npt_lattice_warning_relative": 0.02,
+            "npt_lattice_watch_angle_deg": 1.0,
+            "npt_lattice_warning_angle_deg": 2.0,
         },
         "cost": {
             "eta_warn_hours": 24.0,
@@ -3289,6 +3902,11 @@ def _remote_files_last_update(remote_files: dict[str, dict[str, Any]]) -> str | 
 def _parse_cp2k_live_snapshot(
     raw_dir: Path,
     *,
+    ensemble: str = "unknown",
+    temperature_target_k: float | None = None,
+    pressure_target_bar: float | None = None,
+    timestep_fs: float | None = None,
+    atom_count: int | None = None,
     scf_warn_window_steps: int,
     scf_severe_window_steps: int,
     fatal_patterns: list[str],
@@ -3296,6 +3914,9 @@ def _parse_cp2k_live_snapshot(
     ener_files = sorted(path for path in raw_dir.rglob("*.ener") if path.is_file() and path.stat().st_size > 0)
     main_outputs = _cp2k_main_output_files(raw_dir)
     stdout_files = _cp2k_stdout_files(raw_dir)
+    trajectory_path = _cp2k_first_match_file(raw_dir, [r"-pos\.extxyz$", r"pos.*\.xyz$", r"\.extxyz$", r"\.xyz$"])
+    cell_path = _cp2k_first_match_file(raw_dir, [r"-cell\.dat$"])
+    stress_path = _cp2k_first_match_file(raw_dir, [r"-stress\.dat$"])
     text_paths = list(dict.fromkeys([*main_outputs, *stdout_files]))
     primary_output = main_outputs[0] if main_outputs else (stdout_files[0] if stdout_files else None)
     current_step: int | None = None
@@ -3304,9 +3925,35 @@ def _parse_cp2k_live_snapshot(
     energy_current_au: float | None = None
     total_energy_drift_recent: float | None = None
     energy_path: str | None = None
+    primary_text = primary_output.read_text(encoding="utf-8", errors="replace") if primary_output is not None else ""
+    cell_summary = _analyze_cp2k_cell_summary(cell_path, timestep_fs=timestep_fs)
+    pressure_summary = _analyze_cp2k_pressure_summary(stress_path, target_pressure_bar=pressure_target_bar)
+    trajectory_summary = _analyze_cp2k_trajectory_summary(
+        trajectory_path,
+        cell_rows=cell_summary.get("rows"),
+        atom_count_hint=atom_count,
+    )
+    inferred_atom_count = _safe_int(atom_count) or _safe_int(trajectory_summary.get("atom_count")) or None
+    ener_summary: dict[str, Any] = {
+        "current_step": None,
+        "temperature_current_k": None,
+        "energy_current_au": None,
+        "cpu_time_per_step": None,
+        "cpu_time_per_step_median_recent": None,
+        "total_energy_drift_recent": None,
+        "total_energy_drift_window_steps": None,
+        "diagnostics": {},
+    }
+    scf_summary = _analyze_cp2k_scf_output(primary_text)
 
     if ener_files:
-        ener_summary = _parse_cp2k_ener_summary(ener_files[0])
+        ener_summary = _parse_cp2k_ener_summary(
+            ener_files[0],
+            ensemble=ensemble,
+            temperature_target_k=temperature_target_k,
+            atom_count=inferred_atom_count,
+            timestep_fs=timestep_fs,
+        )
         current_step = ener_summary["current_step"]
         temperature_current_k = ener_summary["temperature_current_k"]
         energy_current_au = ener_summary["energy_current_au"]
@@ -3314,14 +3961,23 @@ def _parse_cp2k_live_snapshot(
         energy_path = str(ener_files[0])
         progress_source = "ener"
     elif primary_output is not None:
-        text = primary_output.read_text(encoding="utf-8", errors="replace")
-        current_step = _parse_cp2k_output_step(text)
+        current_step = _parse_cp2k_output_step(primary_text)
         progress_source = "main_output" if primary_output.suffix == ".out" else "stdout"
 
     warn_window = max(1, int(scf_warn_window_steps or 1))
     severe_window = max(1, int(scf_severe_window_steps or 1))
     recent_window = max(warn_window, severe_window)
-    primary_text = primary_output.read_text(encoding="utf-8", errors="replace") if primary_output is not None else ""
+    diagnostics = {
+        "atom_count": inferred_atom_count,
+        "ensemble": ensemble,
+        "temperature": dict(ener_summary.get("diagnostics", {}).get("temperature") or {}),
+        "energy": dict(ener_summary.get("diagnostics", {}).get("energy") or {}),
+        "walltime": dict(ener_summary.get("diagnostics", {}).get("walltime") or {}),
+        "scf": scf_summary,
+        "pressure": pressure_summary,
+        "cell": {key: value for key, value in cell_summary.items() if key != "rows"},
+        "trajectory": trajectory_summary,
+    }
 
     return {
         "progress_source": progress_source,
@@ -3330,15 +3986,23 @@ def _parse_cp2k_live_snapshot(
         "step_temperature": temperature_current_k,
         "temperature_current_k": temperature_current_k,
         "energy_current_au": energy_current_au,
+        "cpu_time_per_step": ener_summary["cpu_time_per_step"] if ener_files else None,
+        "cpu_time_per_step_median_recent": ener_summary["cpu_time_per_step_median_recent"] if ener_files else None,
         "total_energy_drift_recent": total_energy_drift_recent,
         "total_energy_drift_window_steps": ener_summary["total_energy_drift_window_steps"] if ener_files else None,
         "energy_file_path": energy_path,
         "main_output_path": str(main_outputs[0]) if main_outputs else None,
         "stdout_path": str(stdout_files[0]) if stdout_files else None,
+        "trajectory_path": str(trajectory_path) if trajectory_path is not None else None,
+        "cell_file_path": str(cell_path) if cell_path is not None else None,
+        "stress_file_path": str(stress_path) if stress_path is not None else None,
+        "latest_volume": cell_summary.get("latest_volume"),
+        "latest_stress_norm_or_pressure": pressure_summary.get("pressure_current"),
         "fatal_reasons": _collect_fatal_messages(text_paths, fatal_patterns),
         "scf_warning_count_warn_window": _count_recent_scf_warnings(primary_text, warn_window),
         "scf_warning_count_severe_window": _count_recent_scf_warnings(primary_text, severe_window),
         "scf_warning_count_recent": _count_recent_scf_warnings(primary_text, recent_window),
+        "diagnostics": diagnostics,
         "has_parseable_output": bool(ener_files or text_paths),
     }
 
@@ -3456,19 +4120,41 @@ def _cp2k_stdout_files(raw_dir: Path) -> list[Path]:
     )
 
 
-def _parse_cp2k_ener_summary(path: Path) -> dict[str, Any]:
+def _cp2k_first_match_file(raw_dir: Path, patterns: list[str]) -> Path | None:
+    for path in sorted(path for path in raw_dir.rglob("*") if path.is_file() and path.stat().st_size > 0):
+        lowered = path.name.lower()
+        if any(re.search(pattern, lowered) for pattern in patterns):
+            return path
+    return None
+
+
+def _parse_cp2k_ener_summary(
+    path: Path,
+    *,
+    ensemble: str = "unknown",
+    temperature_target_k: float | None = None,
+    atom_count: int | None = None,
+    timestep_fs: float | None = None,
+) -> dict[str, Any]:
     series = _parse_cp2k_ener_series(path)
     if not series:
         return {
             "current_step": None,
             "temperature_current_k": None,
             "energy_current_au": None,
+            "cpu_time_per_step": None,
+            "cpu_time_per_step_median_recent": None,
             "total_energy_drift_recent": None,
+            "total_energy_drift_window_steps": None,
+            "diagnostics": {},
         }
     current_step = int(series[-1]["step_index"])
     temperature_current_k = _last_non_nan(series, "temperature")
     energy_current_au = _last_non_nan(series, "energy")
-    energy_window = [item for item in series[-1000:] if item["energy"] == item["energy"]]
+    cpu_time_per_step = _last_non_nan(series, "cpu_time_per_step")
+    cpu_time_per_step_median_recent = _median_non_nan(series, "cpu_time_per_step", window=20)
+    production = _production_rows(series, skip_fraction=0.1)
+    energy_window = [item for item in production[-1000:] if item["energy"] == item["energy"]]
     total_energy_drift_recent: float | None = None
     total_energy_drift_window_steps: int | None = None
     if len(energy_window) >= 2:
@@ -3478,35 +4164,1039 @@ def _parse_cp2k_ener_summary(path: Path) -> dict[str, Any]:
         if span > 0:
             total_energy_drift_window_steps = int(span)
             total_energy_drift_recent = (last["energy"] - first["energy"]) / span * 1000.0
+    temperature_rows = [item for item in production if item["temperature"] == item["temperature"]]
+    potential_rows = [item for item in production if item["potential_energy"] == item["potential_energy"]]
+    total_rows = [item for item in production if item["total_energy"] == item["total_energy"]]
+    walltime_rows = [item for item in series if item["cpu_time_per_step"] == item["cpu_time_per_step"]]
+    current_atom_count = max(0, _safe_int(atom_count))
+    temp_reference_k = None
+    if str(ensemble or "").lower() == "nve":
+        temp_reference_k = statistics.mean([float(item["temperature"]) for item in temperature_rows]) if temperature_rows else None
+    elif temperature_target_k is not None:
+        temp_reference_k = float(temperature_target_k)
+    theoretical_sigma_k = None
+    if temp_reference_k is not None and current_atom_count > 0:
+        theoretical_sigma_k = temp_reference_k * math.sqrt(2.0 / (3.0 * current_atom_count))
+    average_temperature_k = statistics.mean([float(item["temperature"]) for item in temperature_rows]) if temperature_rows else None
+    temperature_std_k = _stable_pstdev([float(item["temperature"]) for item in temperature_rows])
+    temperature_average_delta_k = (
+        abs(average_temperature_k - float(temperature_target_k))
+        if average_temperature_k is not None and temperature_target_k is not None and str(ensemble or "").lower() != "nve"
+        else None
+    )
+    temperature_drift_k_per_ps = _series_slope_per_ps(temperature_rows, value_key="temperature")
+    temperature_spike_k, temperature_spike_step = _series_max_delta(temperature_rows, value_key="temperature")
+    potential_sigma_au = _stable_pstdev([float(item["potential_energy"]) for item in potential_rows])
+    potential_spike_au, potential_spike_step = _series_max_delta(potential_rows, value_key="potential_energy")
+    potential_early_late_delta_au = _window_mean_delta(
+        potential_rows,
+        value_key="potential_energy",
+        window_fraction=0.2,
+    )
+    conserved_energy_total_drift_au = _fit_total_drift(total_rows, value_key="total_energy")
+    nve_energy_drift_mev_atom_ps = None
+    if str(ensemble or "").lower() == "nve" and current_atom_count > 0 and timestep_fs and timestep_fs > 0:
+        slope_au_per_step = _linear_fit_slope(
+            [float(item["step_index"]) for item in total_rows],
+            [float(item["total_energy"]) for item in total_rows],
+        )
+        if slope_au_per_step is not None:
+            nve_energy_drift_mev_atom_ps = abs(slope_au_per_step) * (27211.386 / current_atom_count) * (1000.0 / timestep_fs)
+    walltime_mean_s = statistics.mean([float(item["cpu_time_per_step"]) for item in walltime_rows]) if walltime_rows else None
+    walltime_std_s = _stable_pstdev([float(item["cpu_time_per_step"]) for item in walltime_rows])
+    walltime_slow_step, walltime_slow_value = _find_slowest_step(walltime_rows)
+    walltime_trend_s_per_step = _linear_fit_slope(
+        [float(item["step_index"]) for item in walltime_rows],
+        [float(item["cpu_time_per_step"]) for item in walltime_rows],
+    )
     return {
         "current_step": current_step,
         "temperature_current_k": temperature_current_k,
         "energy_current_au": energy_current_au,
+        "cpu_time_per_step": cpu_time_per_step,
+        "cpu_time_per_step_median_recent": cpu_time_per_step_median_recent,
         "total_energy_drift_recent": total_energy_drift_recent,
         "total_energy_drift_window_steps": total_energy_drift_window_steps,
+        "diagnostics": {
+            "temperature": {
+                "reference_k": temp_reference_k,
+                "theoretical_sigma_k": theoretical_sigma_k,
+                "average_k": average_temperature_k,
+                "std_k": temperature_std_k,
+                "average_delta_k": temperature_average_delta_k,
+                "drift_k_per_ps": temperature_drift_k_per_ps,
+                "spike_k": temperature_spike_k,
+                "spike_step": temperature_spike_step,
+                "production_points": len(temperature_rows),
+            },
+            "energy": {
+                "potential_sigma_au": potential_sigma_au,
+                "potential_spike_au": potential_spike_au,
+                "potential_spike_step": potential_spike_step,
+                "potential_early_late_delta_au": potential_early_late_delta_au,
+                "conserved_energy_total_drift_au": conserved_energy_total_drift_au,
+                "nve_energy_drift_mev_atom_ps": nve_energy_drift_mev_atom_ps,
+                "production_points": len(total_rows),
+            },
+            "walltime": {
+                "mean_s": walltime_mean_s,
+                "std_s": walltime_std_s,
+                "max_s": walltime_slow_value,
+                "max_step": walltime_slow_step,
+                "trend_s_per_step": walltime_trend_s_per_step,
+                "series_kind": series[-1].get("cpu_time_series_kind"),
+                "points": len(walltime_rows),
+            },
+        },
     }
 
 
 def _parse_cp2k_ener_series(path: Path) -> list[dict[str, float]]:
+    payload = parse_cp2k_ener_table([path])
     series: list[dict[str, float]] = []
-    for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        parts = stripped.split()
-        if not parts or not parts[0].lstrip("+-").isdigit():
-            continue
-        step_index = _safe_int(parts[0])
-        temperature = _safe_float(parts[3]) if len(parts) > 3 else None
-        energy = _safe_float(parts[4]) if len(parts) > 4 else None
+    for row in payload.get("rows") or []:
+        step_index = _safe_int(row.get("md_step"))
+        time_fs = _safe_float(row.get("time_fs"))
+        kinetic_energy = _safe_float(row.get("kinetic_energy"))
+        potential_energy = _safe_float(row.get("potential_energy"))
+        total_energy = _safe_float(row.get("total_or_conserved_energy"))
+        temperature = _safe_float(row.get("temperature_K"))
+        cpu_time_per_step = _safe_float(row.get("cpu_time_per_step"))
         series.append(
             {
                 "step_index": float(step_index),
+                "time_fs": time_fs if time_fs is not None else float("nan"),
+                "kinetic_energy": kinetic_energy if kinetic_energy is not None else float("nan"),
+                "potential_energy": potential_energy if potential_energy is not None else float("nan"),
+                "total_energy": total_energy if total_energy is not None else float("nan"),
                 "temperature": temperature if temperature is not None else float("nan"),
-                "energy": energy if energy is not None else float("nan"),
+                "energy": potential_energy if potential_energy is not None else float("nan"),
+                "cpu_time_per_step": cpu_time_per_step if cpu_time_per_step is not None else float("nan"),
+                "cpu_time_series_kind": str(payload.get("cpu_time_series_kind") or "") or None,
             }
         )
     return series
+
+
+def _production_rows(rows: list[dict[str, float]], *, skip_fraction: float) -> list[dict[str, float]]:
+    if not rows:
+        return []
+    start = max(0, int(len(rows) * max(0.0, skip_fraction)))
+    return rows[start:] if start < len(rows) else rows[-1:]
+
+
+def _stable_pstdev(values: list[float]) -> float | None:
+    finite = [float(item) for item in values if math.isfinite(item)]
+    if len(finite) < 2:
+        return 0.0 if finite else None
+    return float(statistics.pstdev(finite))
+
+
+def _series_slope_per_ps(rows: list[dict[str, float]], *, value_key: str) -> float | None:
+    points = [
+        (float(row["time_fs"]) / 1000.0, float(row[value_key]))
+        for row in rows
+        if row.get("time_fs") == row.get("time_fs") and row.get(value_key) == row.get(value_key)
+    ]
+    if len(points) < 2:
+        return None
+    xs = [item[0] for item in points]
+    ys = [item[1] for item in points]
+    return _linear_fit_slope(xs, ys)
+
+
+def _series_max_delta(rows: list[dict[str, float]], *, value_key: str) -> tuple[float | None, int | None]:
+    best_delta = None
+    best_step = None
+    previous = None
+    for row in rows:
+        value = row.get(value_key)
+        if value is None or value != value:
+            continue
+        if previous is not None:
+            delta = abs(float(value) - previous[0])
+            if best_delta is None or delta > best_delta:
+                best_delta = delta
+                best_step = _safe_int(row.get("step_index"))
+        previous = (float(value), _safe_int(row.get("step_index")))
+    return best_delta, best_step
+
+
+def _window_mean_delta(rows: list[dict[str, float]], *, value_key: str, window_fraction: float) -> float | None:
+    values = [float(row[value_key]) for row in rows if row.get(value_key) == row.get(value_key)]
+    if len(values) < 4:
+        return None
+    count = max(1, int(len(values) * max(0.0, window_fraction)))
+    early = values[:count]
+    late = values[-count:]
+    if not early or not late:
+        return None
+    return statistics.mean(late) - statistics.mean(early)
+
+
+def _fit_total_drift(rows: list[dict[str, float]], *, value_key: str) -> float | None:
+    points = [
+        (float(row["step_index"]), float(row[value_key]))
+        for row in rows
+        if row.get(value_key) == row.get(value_key)
+    ]
+    if len(points) < 2:
+        return None
+    slope = _linear_fit_slope([item[0] for item in points], [item[1] for item in points])
+    if slope is None:
+        return None
+    return slope * (points[-1][0] - points[0][0])
+
+
+def _find_slowest_step(rows: list[dict[str, float]]) -> tuple[int | None, float | None]:
+    best_step = None
+    best_value = None
+    for row in rows:
+        value = row.get("cpu_time_per_step")
+        if value is None or value != value:
+            continue
+        if best_value is None or float(value) > best_value:
+            best_value = float(value)
+            best_step = _safe_int(row.get("step_index"))
+    return best_step, best_value
+
+
+def _linear_fit_slope(xs: list[float], ys: list[float]) -> float | None:
+    if len(xs) != len(ys) or len(xs) < 2:
+        return None
+    x_mean = statistics.mean(xs)
+    y_mean = statistics.mean(ys)
+    numerator = sum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys))
+    denominator = sum((x - x_mean) ** 2 for x in xs)
+    if denominator <= 0:
+        return None
+    return numerator / denominator
+
+
+def _analyze_cp2k_scf_output(text: str) -> dict[str, Any]:
+    if not text:
+        return {
+            "points": 0,
+            "not_converged_count": 0,
+            "not_converged_steps": [],
+            "iteration_mean": None,
+            "iteration_std": None,
+            "iteration_trend_per_step": None,
+            "iteration_outlier_steps": [],
+            "outer_scf_total": 0,
+            "outer_scf_fraction": None,
+            "last_scf_iterations": None,
+        }
+    markers = _find_cp2k_step_markers(text)
+    if not markers:
+        last_scf = _last_regex_int(text, r"SCF run converged in\s+(\d+)\s+steps")
+        if last_scf is None:
+            last_scf = _last_regex_int(text, r"SCF run NOT converged(?: after)?\s+(\d+)\s+steps")
+        return {
+            "points": 1 if last_scf is not None else 0,
+            "not_converged_count": text.count("SCF run NOT converged"),
+            "not_converged_steps": [],
+            "iteration_mean": float(last_scf) if last_scf is not None else None,
+            "iteration_std": 0.0 if last_scf is not None else None,
+            "iteration_trend_per_step": None,
+            "iteration_outlier_steps": [],
+            "outer_scf_total": len(re.findall(r"outer\s+scf", text, flags=re.IGNORECASE)),
+            "outer_scf_fraction": None,
+            "last_scf_iterations": last_scf,
+        }
+    events: list[dict[str, Any]] = []
+    for index, (step_index, start) in enumerate(markers):
+        end = markers[index + 1][1] if index + 1 < len(markers) else len(text)
+        block = text[start:end]
+        scf_matches = list(
+            re.finditer(
+                r"SCF run (NOT )?converged(?: after)?\s+(\d+)\s+steps",
+                block,
+                flags=re.IGNORECASE,
+            )
+        )
+        iterations = [int(match.group(2)) for match in scf_matches]
+        outer_mentions = len(re.findall(r"outer\s+scf", block, flags=re.IGNORECASE))
+        outer_scf = max(max(0, len(iterations) - 1), outer_mentions)
+        not_converged = any(match.group(1) for match in scf_matches)
+        events.append(
+            {
+                "step_index": step_index,
+                "iterations": sum(iterations) if iterations else None,
+                "not_converged": not_converged,
+                "outer_scf": outer_scf,
+            }
+        )
+    iteration_pairs = [
+        (float(item["step_index"]), float(item["iterations"]))
+        for item in events
+        if item.get("iterations") is not None
+    ]
+    iteration_values = [item[1] for item in iteration_pairs]
+    iteration_mean = statistics.mean(iteration_values) if iteration_values else None
+    iteration_std = _stable_pstdev(iteration_values)
+    outlier_steps: list[int] = []
+    if iteration_mean is not None and iteration_std is not None:
+        limit = iteration_mean + 3.0 * iteration_std
+        outlier_steps = [int(step) for step, value in iteration_pairs if value > limit]
+    outer_total = sum(int(item.get("outer_scf") or 0) for item in events)
+    return {
+        "points": len(events),
+        "not_converged_count": sum(1 for item in events if item.get("not_converged")),
+        "not_converged_steps": [int(item["step_index"]) for item in events if item.get("not_converged")],
+        "iteration_mean": iteration_mean,
+        "iteration_std": iteration_std,
+        "iteration_trend_per_step": _linear_fit_slope(
+            [item[0] for item in iteration_pairs],
+            [item[1] for item in iteration_pairs],
+        ),
+        "iteration_outlier_steps": outlier_steps,
+        "outer_scf_total": outer_total,
+        "outer_scf_fraction": (outer_total / len(events)) if events else None,
+        "last_scf_iterations": int(iteration_pairs[-1][1]) if iteration_pairs else None,
+    }
+
+
+def _analyze_cp2k_cell_summary(path: Path | None, *, timestep_fs: float | None) -> dict[str, Any]:
+    if path is None:
+        return {
+            "rows": [],
+            "latest_volume": None,
+            "volume_drift_percent_per_ps": None,
+            "volume_sigma": None,
+            "volume_spike": None,
+            "volume_spike_step": None,
+            "cubic_reference": False,
+            "max_length_asymmetry_rel": None,
+            "max_length_asymmetry_step": None,
+            "max_angle_deviation_deg": None,
+            "max_angle_deviation_step": None,
+        }
+    payload = parse_cp2k_cell_table([path])
+    rows = list(payload.get("rows") or [])
+    production = _production_rows(
+        [
+            {
+                "step_index": float(_safe_int(row.get("step"))),
+                "volume": _safe_float(row.get("volume")) or float("nan"),
+                "a": _safe_float(row.get("a")) or float("nan"),
+                "b": _safe_float(row.get("b")) or float("nan"),
+                "c": _safe_float(row.get("c")) or float("nan"),
+                "alpha": _safe_float(row.get("alpha")) or float("nan"),
+                "beta": _safe_float(row.get("beta")) or float("nan"),
+                "gamma": _safe_float(row.get("gamma")) or float("nan"),
+            }
+            for row in rows
+        ],
+        skip_fraction=0.1,
+    )
+    volumes = [float(item["volume"]) for item in production if item.get("volume") == item.get("volume")]
+    volume_mean = statistics.mean(volumes) if volumes else None
+    volume_sigma = _stable_pstdev(volumes)
+    volume_spike, volume_spike_step = _series_max_delta(production, value_key="volume")
+    volume_drift_percent_per_ps = None
+    if volumes and volume_mean not in {None, 0.0} and timestep_fs and timestep_fs > 0:
+        slope_per_step = _linear_fit_slope(
+            [float(item["step_index"]) for item in production if item.get("volume") == item.get("volume")],
+            [float(item["volume"]) for item in production if item.get("volume") == item.get("volume")],
+        )
+        if slope_per_step is not None:
+            volume_drift_percent_per_ps = abs(slope_per_step) / abs(volume_mean) * 100.0 * (1000.0 / timestep_fs)
+    cubic_reference = False
+    max_length_asymmetry_rel = None
+    max_length_asymmetry_step = None
+    max_angle_deviation_deg = None
+    max_angle_deviation_step = None
+    if production:
+        reference = production[0]
+        ref_lengths = [reference["a"], reference["b"], reference["c"]]
+        ref_angles = [reference["alpha"], reference["beta"], reference["gamma"]]
+        if all(item == item for item in ref_lengths + ref_angles):
+            mean_length = statistics.mean(ref_lengths)
+            ref_asym = max(abs(ref_lengths[0] - ref_lengths[1]), abs(ref_lengths[1] - ref_lengths[2]), abs(ref_lengths[0] - ref_lengths[2])) / mean_length if mean_length else 0.0
+            ref_angle_dev = max(abs(angle - 90.0) for angle in ref_angles)
+            cubic_reference = ref_asym <= 0.02 and ref_angle_dev <= 2.0
+        if cubic_reference:
+            for item in production:
+                lengths = [item["a"], item["b"], item["c"]]
+                angles = [item["alpha"], item["beta"], item["gamma"]]
+                if not all(value == value for value in lengths + angles):
+                    continue
+                mean_length = statistics.mean(lengths)
+                asym = max(abs(lengths[0] - lengths[1]), abs(lengths[1] - lengths[2]), abs(lengths[0] - lengths[2])) / mean_length if mean_length else None
+                angle_dev = max(abs(angle - 90.0) for angle in angles)
+                if asym is not None and (max_length_asymmetry_rel is None or asym > max_length_asymmetry_rel):
+                    max_length_asymmetry_rel = asym
+                    max_length_asymmetry_step = _safe_int(item.get("step_index"))
+                if max_angle_deviation_deg is None or angle_dev > max_angle_deviation_deg:
+                    max_angle_deviation_deg = angle_dev
+                    max_angle_deviation_step = _safe_int(item.get("step_index"))
+    return {
+        "rows": rows,
+        "latest_volume": payload.get("latest_volume"),
+        "volume_drift_percent_per_ps": volume_drift_percent_per_ps,
+        "volume_sigma": volume_sigma,
+        "volume_spike": volume_spike,
+        "volume_spike_step": volume_spike_step,
+        "cubic_reference": cubic_reference,
+        "max_length_asymmetry_rel": max_length_asymmetry_rel,
+        "max_length_asymmetry_step": max_length_asymmetry_step,
+        "max_angle_deviation_deg": max_angle_deviation_deg,
+        "max_angle_deviation_step": max_angle_deviation_step,
+    }
+
+
+def _analyze_cp2k_pressure_summary(path: Path | None, *, target_pressure_bar: float | None) -> dict[str, Any]:
+    if path is None:
+        return {
+            "pressure_current": None,
+            "block_size": None,
+            "block_mean": None,
+            "block_std": None,
+            "target_delta": None,
+            "block_count": 0,
+            "unit_hint": None,
+            "comparison_ready": False,
+        }
+    payload = parse_cp2k_stress_table([path])
+    rows = list(payload.get("rows") or [])
+    unit_hint = str(payload.get("unit_hint") or "").strip().lower() or None
+    unit_scale_to_bar = {"bar": 1.0, "mpa": 10.0, "gpa": 10000.0}.get(unit_hint or "", None)
+    production = [
+        row
+        for row in _production_rows(
+            [
+                {
+                    "step_index": float(_safe_int(item.get("step"))),
+                    "pressure": (
+                        (_safe_float(item.get("stress_norm_or_pressure")) or float("nan")) * unit_scale_to_bar
+                        if unit_scale_to_bar is not None
+                        else float("nan")
+                    ),
+                }
+                for item in rows
+            ],
+            skip_fraction=0.1,
+        )
+        if row.get("pressure") == row.get("pressure")
+    ]
+    values = [float(item["pressure"]) for item in production]
+    if len(values) < 4:
+        return {
+            "pressure_current": payload.get("latest_stress_norm_or_pressure"),
+            "block_size": None,
+            "block_mean": None,
+            "block_std": None,
+            "target_delta": None,
+            "block_count": 0,
+            "unit_hint": unit_hint,
+            "comparison_ready": False,
+        }
+    block_size = 100 if len(values) >= 100 else max(4, len(values) // 4)
+    block_averages = [
+        statistics.mean(values[start : start + block_size])
+        for start in range(0, len(values), block_size)
+        if len(values[start : start + block_size]) >= max(3, block_size // 2)
+    ]
+    block_mean = statistics.mean(block_averages) if block_averages else None
+    block_std = _stable_pstdev([float(item) for item in block_averages])
+    return {
+        "pressure_current": payload.get("latest_stress_norm_or_pressure"),
+        "block_size": block_size,
+        "block_mean": block_mean,
+        "block_std": block_std,
+        "target_delta": (abs(block_mean - target_pressure_bar) if block_mean is not None and target_pressure_bar is not None else None),
+        "block_count": len(block_averages),
+        "unit_hint": unit_hint,
+        "comparison_ready": bool(unit_scale_to_bar is not None),
+    }
+
+
+def _analyze_cp2k_trajectory_summary(
+    path: Path | None,
+    *,
+    cell_rows: list[dict[str, Any]],
+    atom_count_hint: int | None,
+    rules: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    physics = dict((rules or {}).get("physics") or {})
+    if path is None:
+        return {
+            "frame_count": 0,
+            "window_frame_count": 0,
+            "atom_count": atom_count_hint,
+            "check_interval": None,
+            "calibration_frame_count": 0,
+            "adaptive_threshold_count": 0,
+            "hard_floor_threshold_count": 0,
+            "threshold_source_summary": {},
+            "distance_anomaly_count": 0,
+            "distance_anomaly_frame_count": 0,
+            "worst_distance_pair": None,
+            "worst_distance_anomaly_angstrom": None,
+            "worst_distance_threshold_angstrom": None,
+            "worst_distance_hard_floor_angstrom": None,
+            "worst_distance_step": None,
+            "worst_distance_atoms": None,
+            "min_distance_angstrom": None,
+            "min_distance_step": None,
+            "max_displacement_angstrom": None,
+            "max_displacement_step": None,
+        }
+    frames = _parse_cp2k_extxyz_frames(path)
+    if not frames:
+        return {
+            "frame_count": 0,
+            "window_frame_count": 0,
+            "atom_count": atom_count_hint,
+            "check_interval": None,
+            "calibration_frame_count": 0,
+            "adaptive_threshold_count": 0,
+            "hard_floor_threshold_count": 0,
+            "threshold_source_summary": {},
+            "distance_anomaly_count": 0,
+            "distance_anomaly_frame_count": 0,
+            "worst_distance_pair": None,
+            "worst_distance_anomaly_angstrom": None,
+            "worst_distance_threshold_angstrom": None,
+            "worst_distance_hard_floor_angstrom": None,
+            "worst_distance_step": None,
+            "worst_distance_atoms": None,
+            "min_distance_angstrom": None,
+            "min_distance_step": None,
+            "max_displacement_angstrom": None,
+            "max_displacement_step": None,
+        }
+    first_elements = list(frames[0].get("elements") or [])
+    thresholds_payload = _build_distance_thresholds(
+        frames,
+        cell_rows=cell_rows,
+        atom_count_hint=atom_count_hint,
+        rules=rules,
+    )
+    thresholds = dict(thresholds_payload.get("thresholds") or {})
+    threshold_meta = dict(thresholds_payload.get("meta") or {})
+    total_frames = len(frames)
+    check_interval = _trajectory_check_interval(total_frames)
+    recent_window = min(
+        total_frames,
+        max(
+            _safe_int(physics.get("distance_recent_window_min_frames")) or 60,
+            check_interval * max(1, _safe_int(physics.get("distance_recent_window_interval_multiplier")) or 5),
+        ),
+    )
+    window_start = max(0, total_frames - recent_window)
+    window = frames[window_start:]
+    scan_indices = _trajectory_scan_indices(total_frames, recent_window=recent_window)
+    min_distance = None
+    min_distance_step = None
+    max_displacement = None
+    max_displacement_step = None
+    distance_anomalies: list[dict[str, Any]] = []
+    previous = None
+    for local_index, frame in enumerate(window):
+        frame_index = window_start + local_index
+        matrix = frame.get("cell_matrix") or _cell_matrix_for_step(cell_rows, frame.get("frame_index"))
+        positions = list(frame.get("positions") or [])
+        should_check_distances = frame_index in scan_indices
+        if len(positions) >= 2 and should_check_distances:
+            max_threshold = max([float(item) for item in thresholds.values()], default=0.0)
+            neighbor_cutoff = max_threshold * 1.2 if max_threshold > 0 else None
+            for i, j, distance in _neighbor_pairs_for_frame(
+                frame,
+                cell_matrix=matrix,
+                cutoff=neighbor_cutoff,
+            ):
+                if min_distance is None or distance < min_distance:
+                    min_distance = distance
+                    min_distance_step = _safe_int(frame.get("step_index"))
+                pair = _pair_key((frame.get("elements") or [])[i], (frame.get("elements") or [])[j])
+                threshold = _safe_float(thresholds.get(pair))
+                if threshold is None or distance >= threshold:
+                    continue
+                meta = threshold_meta.get(pair) or {}
+                distance_anomalies.append(
+                    {
+                        "frame_idx": frame_index,
+                        "step_index": _safe_int(frame.get("step_index")),
+                        "pair": pair,
+                        "distance": distance,
+                        "threshold": threshold,
+                        "hard_floor": _safe_float(meta.get("hard_floor")),
+                        "source": str(meta.get("source") or "hard_floor"),
+                        "atom_i": i,
+                        "atom_j": j,
+                    }
+                )
+        if previous and len(previous.get("positions") or []) == len(positions):
+            current_max = 0.0
+            for current_pos, previous_pos in zip(positions, previous.get("positions") or []):
+                diff = _minimum_image_delta(_vector_delta(current_pos, previous_pos), matrix)
+                current_max = max(current_max, math.sqrt(sum(component * component for component in diff)))
+            if max_displacement is None or current_max > max_displacement:
+                max_displacement = current_max
+                max_displacement_step = _safe_int(frame.get("step_index"))
+        previous = frame
+    worst_anomaly = None
+    if distance_anomalies:
+        worst_anomaly = max(
+            distance_anomalies,
+            key=lambda item: (
+                ((_safe_float(item.get("threshold")) or 0.0) - (_safe_float(item.get("distance")) or 0.0)),
+                -(_safe_float(item.get("distance")) or 0.0),
+            ),
+        )
+    threshold_sources = [str((threshold_meta.get(pair) or {}).get("source") or "hard_floor") for pair in thresholds]
+    source_summary = {
+        "adaptive": threshold_sources.count("adaptive"),
+        "hard_floor": threshold_sources.count("hard_floor"),
+        "user": threshold_sources.count("user"),
+        "default_user": threshold_sources.count("default_user"),
+    }
+    return {
+        "frame_count": len(frames),
+        "window_frame_count": len(window),
+        "atom_count": _safe_int(window[-1].get("atom_count")) or atom_count_hint,
+        "check_interval": check_interval,
+        "calibration_frame_count": _safe_int(thresholds_payload.get("calibration_frame_count")),
+        "adaptive_threshold_count": _safe_int(source_summary.get("adaptive")),
+        "hard_floor_threshold_count": _safe_int(source_summary.get("hard_floor")),
+        "threshold_source_summary": source_summary,
+        "distance_anomaly_count": len(distance_anomalies),
+        "distance_anomaly_frame_count": len({int(item["frame_idx"]) for item in distance_anomalies}),
+        "worst_distance_pair": "-".join(worst_anomaly["pair"]) if worst_anomaly else None,
+        "worst_distance_anomaly_angstrom": _safe_float(worst_anomaly.get("distance")) if worst_anomaly else None,
+        "worst_distance_threshold_angstrom": _safe_float(worst_anomaly.get("threshold")) if worst_anomaly else None,
+        "worst_distance_hard_floor_angstrom": _safe_float(worst_anomaly.get("hard_floor")) if worst_anomaly else None,
+        "worst_distance_step": _safe_int(worst_anomaly.get("step_index")) if worst_anomaly else None,
+        "worst_distance_atoms": (
+            [_safe_int(worst_anomaly.get("atom_i")), _safe_int(worst_anomaly.get("atom_j"))]
+            if worst_anomaly
+            else None
+        ),
+        "min_distance_angstrom": min_distance,
+        "min_distance_step": min_distance_step,
+        "max_displacement_angstrom": max_displacement,
+        "max_displacement_step": max_displacement_step,
+        "distance_thresholds": {
+            "-".join(pair): {
+                "threshold": _safe_float(value),
+                "source": str((threshold_meta.get(pair) or {}).get("source") or "hard_floor"),
+                "hard_floor": _safe_float((threshold_meta.get(pair) or {}).get("hard_floor")),
+            }
+            for pair, value in sorted(thresholds.items())
+        },
+    }
+
+
+def _parse_cp2k_extxyz_frames(path: Path) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    index = 0
+    frame_index = 0
+    while index < len(lines):
+        line = lines[index].strip()
+        if not line:
+            index += 1
+            continue
+        if not line.lstrip("+-").isdigit():
+            break
+        atom_count = int(line)
+        if index + 1 >= len(lines):
+            break
+        comment = lines[index + 1]
+        atom_lines = lines[index + 2 : index + 2 + atom_count]
+        positions: list[tuple[float, float, float]] = []
+        elements: list[str] = []
+        for atom_line in atom_lines:
+            parts = atom_line.split()
+            if len(parts) < 4:
+                continue
+            x = _safe_float(parts[1])
+            y = _safe_float(parts[2])
+            z = _safe_float(parts[3])
+            if x is None or y is None or z is None:
+                continue
+            elements.append(parts[0])
+            positions.append((x, y, z))
+        frame_index += 1
+        frames.append(
+            {
+                "frame_index": frame_index,
+                "step_index": _extract_cp2k_extxyz_step(comment, fallback=frame_index),
+                "atom_count": atom_count,
+                "elements": elements,
+                "positions": positions,
+                "cell_matrix": _extract_lattice_from_comment(comment),
+            }
+        )
+        index += atom_count + 2
+    return frames
+
+
+@lru_cache(maxsize=1)
+def _covalent_radii_map() -> dict[str, float]:
+    try:
+        from ase.data import chemical_symbols, covalent_radii
+
+        return {
+            str(chemical_symbols[index]): float(covalent_radii[index])
+            for index in range(1, min(len(chemical_symbols), 87))
+            if index < len(covalent_radii) and chemical_symbols[index]
+        }
+    except Exception:
+        return {
+            "H": 0.31,
+            "Li": 1.28,
+            "B": 0.84,
+            "C": 0.76,
+            "N": 0.71,
+            "O": 0.66,
+            "F": 0.57,
+            "Na": 1.66,
+            "Mg": 1.41,
+            "Al": 1.21,
+            "Si": 1.11,
+            "P": 1.07,
+            "S": 1.05,
+            "Cl": 1.02,
+            "K": 2.03,
+            "Ca": 1.76,
+            "Ti": 1.60,
+            "Zr": 1.75,
+            "La": 2.07,
+            "Ta": 1.70,
+        }
+
+
+def _pair_key(left: Any, right: Any) -> tuple[str, str]:
+    return tuple(sorted((str(left or "").strip(), str(right or "").strip())))
+
+
+def _covalent_radius(symbol: str) -> float:
+    return float(_covalent_radii_map().get(str(symbol or "").strip(), 1.0))
+
+
+def _hard_floor_distance(pair: tuple[str, str], *, factor: float) -> float:
+    return (_covalent_radius(pair[0]) + _covalent_radius(pair[1])) * factor
+
+
+def _resolve_distance_threshold_overrides(raw: Any) -> tuple[dict[tuple[str, str], float], float | None]:
+    if not raw:
+        return {}, None
+    pair_overrides: dict[tuple[str, str], float] = {}
+    default_override = None
+    items = raw.items() if isinstance(raw, dict) else []
+    for key, value in items:
+        threshold = _safe_float(value)
+        if threshold is None or threshold <= 0:
+            continue
+        key_text = str(key or "").strip()
+        if not key_text:
+            continue
+        if key_text.lower() == "default":
+            default_override = threshold
+            continue
+        if "-" in key_text:
+            left, right = [part.strip() for part in key_text.split("-", 1)]
+        elif ":" in key_text:
+            left, right = [part.strip() for part in key_text.split(":", 1)]
+        else:
+            continue
+        pair = _pair_key(left, right)
+        if all(pair):
+            pair_overrides[pair] = threshold
+    return pair_overrides, default_override
+
+
+def _trajectory_check_interval(total_frames: int) -> int:
+    if total_frames < 200:
+        return 1
+    if total_frames < 2000:
+        return 5
+    if total_frames < 20000:
+        return 20
+    return 50
+
+
+def _trajectory_scan_indices(total_frames: int, *, recent_window: int) -> set[int]:
+    if total_frames <= 0:
+        return set()
+    interval = _trajectory_check_interval(total_frames)
+    start = max(0, total_frames - max(1, recent_window))
+    return set(range(start, total_frames, max(1, interval))) | {total_frames - 1}
+
+
+def _neighbor_pairs_for_frame(
+    frame: dict[str, Any],
+    *,
+    cell_matrix: list[list[float]] | None,
+    cutoff: float | None,
+) -> list[tuple[int, int, float]]:
+    positions = list(frame.get("positions") or [])
+    elements = list(frame.get("elements") or [])
+    if cutoff is None or cutoff <= 0 or len(positions) < 2 or len(elements) != len(positions):
+        return []
+    try:
+        from ase import Atoms
+        from ase.neighborlist import neighbor_list
+
+        atoms = Atoms(
+            symbols=elements,
+            positions=positions,
+            cell=cell_matrix if cell_matrix is not None else None,
+            pbc=bool(cell_matrix is not None),
+        )
+        i_idx, j_idx, distances = neighbor_list("ijd", atoms, cutoff)
+        pairs: list[tuple[int, int, float]] = []
+        seen: set[tuple[int, int]] = set()
+        for i, j, distance in zip(i_idx.tolist(), j_idx.tolist(), distances.tolist()):
+            if i == j:
+                continue
+            pair_index = (i, j) if i < j else (j, i)
+            if pair_index in seen:
+                continue
+            seen.add(pair_index)
+            pairs.append((pair_index[0], pair_index[1], float(distance)))
+        return pairs
+    except Exception:
+        pairs = []
+        for i in range(len(positions)):
+            for j in range(i + 1, len(positions)):
+                diff = _minimum_image_delta(_vector_delta(positions[j], positions[i]), cell_matrix)
+                distance = math.sqrt(sum(component * component for component in diff))
+                if distance <= cutoff:
+                    pairs.append((i, j, distance))
+        return pairs
+
+
+def _frame_pair_min_distances(
+    frame: dict[str, Any],
+    *,
+    cell_matrix: list[list[float]] | None,
+    cutoff: float,
+) -> dict[tuple[str, str], float]:
+    minima: dict[tuple[str, str], float] = {}
+    for i, j, distance in _neighbor_pairs_for_frame(frame, cell_matrix=cell_matrix, cutoff=cutoff):
+        pair = _pair_key((frame.get("elements") or [])[i], (frame.get("elements") or [])[j])
+        if not all(pair):
+            continue
+        if pair not in minima or distance < minima[pair]:
+            minima[pair] = distance
+    return minima
+
+
+def _compute_adaptive_distance_thresholds(
+    frames: list[dict[str, Any]],
+    *,
+    cell_rows: list[dict[str, Any]],
+    atom_count_hint: int | None,
+    rules: dict[str, Any] | None,
+) -> dict[str, Any]:
+    physics = dict((rules or {}).get("physics") or {})
+    min_samples = max(1, _safe_int(physics.get("distance_adaptive_min_frames")) or 50)
+    if len(frames) < min_samples or not frames:
+        return {"thresholds": {}, "calibration_frame_count": 0}
+    first_elements = list(frames[0].get("elements") or [])
+    unique_elements = sorted({str(item).strip() for item in first_elements if str(item).strip()})
+    if not unique_elements:
+        return {"thresholds": {}, "calibration_frame_count": 0}
+    floor_factor = _safe_float(physics.get("distance_hard_floor_factor")) or 0.5
+    sigma_factor = _safe_float(physics.get("distance_adaptive_sigma")) or 5.0
+    calibration_fraction = min(1.0, max(0.0, _safe_float(physics.get("distance_adaptive_calibration_fraction")) or 0.1))
+    calibration_max = max(1, _safe_int(physics.get("distance_adaptive_calibration_max_frames")) or 100)
+    calibration_frame_count = min(len(frames), calibration_max, max(1, int(len(frames) * calibration_fraction)))
+    calibration_frames = frames[:calibration_frame_count]
+    max_cov_sum = 0.0
+    hard_floors: dict[tuple[str, str], float] = {}
+    for index, left in enumerate(unique_elements):
+        for right in unique_elements[index:]:
+            pair = _pair_key(left, right)
+            floor = _hard_floor_distance(pair, factor=floor_factor)
+            hard_floors[pair] = floor
+            max_cov_sum = max(max_cov_sum, _covalent_radius(left) + _covalent_radius(right))
+    cutoff = max_cov_sum * 1.5 if max_cov_sum > 0 else 0.0
+    pair_samples: dict[tuple[str, str], list[float]] = {}
+    for frame in calibration_frames:
+        matrix = frame.get("cell_matrix") or _cell_matrix_for_step(cell_rows, frame.get("frame_index"))
+        minima = _frame_pair_min_distances(frame, cell_matrix=matrix, cutoff=cutoff)
+        for pair, distance in minima.items():
+            pair_samples.setdefault(pair, []).append(distance)
+    thresholds: dict[tuple[str, str], float] = {}
+    for pair, samples in pair_samples.items():
+        if not samples:
+            continue
+        mu = statistics.mean(samples)
+        sigma = statistics.pstdev(samples) if len(samples) >= 2 else 0.0
+        stat_threshold = mu * 0.8 if sigma < 1.0e-6 else mu - sigma_factor * sigma
+        thresholds[pair] = max(stat_threshold, hard_floors[pair])
+    return {"thresholds": thresholds, "calibration_frame_count": calibration_frame_count}
+
+
+def _build_distance_thresholds(
+    frames: list[dict[str, Any]],
+    *,
+    cell_rows: list[dict[str, Any]],
+    atom_count_hint: int | None,
+    rules: dict[str, Any] | None,
+) -> dict[str, Any]:
+    physics = dict((rules or {}).get("physics") or {})
+    first_elements = list(frames[0].get("elements") or []) if frames else []
+    unique_elements = sorted({str(item).strip() for item in first_elements if str(item).strip()})
+    floor_factor = _safe_float(physics.get("distance_hard_floor_factor")) or 0.5
+    thresholds: dict[tuple[str, str], float] = {}
+    meta: dict[tuple[str, str], dict[str, Any]] = {}
+    for index, left in enumerate(unique_elements):
+        for right in unique_elements[index:]:
+            pair = _pair_key(left, right)
+            floor = _hard_floor_distance(pair, factor=floor_factor)
+            thresholds[pair] = floor
+            meta[pair] = {"source": "hard_floor", "hard_floor": floor}
+    adaptive = _compute_adaptive_distance_thresholds(
+        frames,
+        cell_rows=cell_rows,
+        atom_count_hint=atom_count_hint,
+        rules=rules,
+    )
+    for pair, threshold in (adaptive.get("thresholds") or {}).items():
+        floor = _hard_floor_distance(pair, factor=floor_factor)
+        thresholds[pair] = max(threshold, floor)
+        meta[pair] = {"source": "adaptive", "hard_floor": floor}
+    pair_overrides, default_override = _resolve_distance_threshold_overrides(physics.get("distance_threshold_overrides"))
+    if default_override is not None:
+        for pair in list(thresholds.keys()):
+            if pair in pair_overrides:
+                continue
+            thresholds[pair] = default_override
+            meta[pair] = {"source": "default_user", "hard_floor": meta.get(pair, {}).get("hard_floor")}
+    for pair, threshold in pair_overrides.items():
+        floor = _hard_floor_distance(pair, factor=floor_factor)
+        thresholds[pair] = threshold
+        meta[pair] = {"source": "user", "hard_floor": floor}
+    return {
+        "thresholds": thresholds,
+        "meta": meta,
+        "calibration_frame_count": adaptive.get("calibration_frame_count"),
+    }
+
+
+def _extract_cp2k_extxyz_step(comment: str, *, fallback: int) -> int:
+    patterns = [
+        r"\bstep(?:_index)?[=: ]+(\d+)",
+        r"\bmd_step[=: ]+(\d+)",
+        r"\bi\s*=\s*(\d+)",
+    ]
+    for pattern in patterns:
+        match = re.search(pattern, comment, flags=re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return fallback
+
+
+def _extract_lattice_from_comment(comment: str) -> list[list[float]] | None:
+    match = re.search(r'Lattice="([^"]+)"', comment)
+    if not match:
+        match = re.search(r"Lattice='([^']+)'", comment)
+    if not match:
+        return None
+    values = [_safe_float(item) for item in match.group(1).split()]
+    if len(values) != 9 or any(item is None for item in values):
+        return None
+    numbers = [float(item) for item in values if item is not None]
+    return [numbers[0:3], numbers[3:6], numbers[6:9]]
+
+
+def _cell_matrix_for_step(rows: list[dict[str, Any]], frame_index: Any) -> list[list[float]] | None:
+    if not rows:
+        return None
+    index = min(max(_safe_int(frame_index) - 1, 0), len(rows) - 1)
+    return _cell_row_to_matrix(rows[index])
+
+
+def _cell_row_to_matrix(row: dict[str, Any]) -> list[list[float]] | None:
+    a = _safe_float(row.get("a"))
+    b = _safe_float(row.get("b"))
+    c = _safe_float(row.get("c"))
+    alpha = _safe_float(row.get("alpha"))
+    beta = _safe_float(row.get("beta"))
+    gamma = _safe_float(row.get("gamma"))
+    if None in {a, b, c, alpha, beta, gamma}:
+        return None
+    return _lattice_from_lengths_angles(a or 0.0, b or 0.0, c or 0.0, alpha or 0.0, beta or 0.0, gamma or 0.0)
+
+
+def _lattice_from_lengths_angles(
+    a: float,
+    b: float,
+    c: float,
+    alpha_deg: float,
+    beta_deg: float,
+    gamma_deg: float,
+) -> list[list[float]] | None:
+    alpha = math.radians(alpha_deg)
+    beta = math.radians(beta_deg)
+    gamma = math.radians(gamma_deg)
+    sin_gamma = math.sin(gamma)
+    if abs(sin_gamma) < 1.0e-8:
+        return None
+    ax, ay, az = a, 0.0, 0.0
+    bx, by, bz = b * math.cos(gamma), b * sin_gamma, 0.0
+    cx = c * math.cos(beta)
+    cy = c * (math.cos(alpha) - math.cos(beta) * math.cos(gamma)) / sin_gamma
+    cz_sq = c * c - cx * cx - cy * cy
+    cz = math.sqrt(max(cz_sq, 0.0))
+    return [[ax, ay, az], [bx, by, bz], [cx, cy, cz]]
+
+
+def _vector_delta(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def _minimum_image_delta(delta: tuple[float, float, float], matrix: list[list[float]] | None) -> tuple[float, float, float]:
+    if matrix is None:
+        return delta
+    inverse = _invert_3x3(matrix)
+    if inverse is None:
+        return delta
+    fractional = [
+        delta[0] * inverse[0][0] + delta[1] * inverse[1][0] + delta[2] * inverse[2][0],
+        delta[0] * inverse[0][1] + delta[1] * inverse[1][1] + delta[2] * inverse[2][1],
+        delta[0] * inverse[0][2] + delta[1] * inverse[1][2] + delta[2] * inverse[2][2],
+    ]
+    fractional = [value - round(value) for value in fractional]
+    return (
+        fractional[0] * matrix[0][0] + fractional[1] * matrix[1][0] + fractional[2] * matrix[2][0],
+        fractional[0] * matrix[0][1] + fractional[1] * matrix[1][1] + fractional[2] * matrix[2][1],
+        fractional[0] * matrix[0][2] + fractional[1] * matrix[1][2] + fractional[2] * matrix[2][2],
+    )
+
+
+def _invert_3x3(matrix: list[list[float]]) -> list[list[float]] | None:
+    a = matrix
+    det = (
+        a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
+        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
+        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0])
+    )
+    if abs(det) < 1.0e-12:
+        return None
+    return [
+        [
+            (a[1][1] * a[2][2] - a[1][2] * a[2][1]) / det,
+            (a[0][2] * a[2][1] - a[0][1] * a[2][2]) / det,
+            (a[0][1] * a[1][2] - a[0][2] * a[1][1]) / det,
+        ],
+        [
+            (a[1][2] * a[2][0] - a[1][0] * a[2][2]) / det,
+            (a[0][0] * a[2][2] - a[0][2] * a[2][0]) / det,
+            (a[0][2] * a[1][0] - a[0][0] * a[1][2]) / det,
+        ],
+        [
+            (a[1][0] * a[2][1] - a[1][1] * a[2][0]) / det,
+            (a[0][1] * a[2][0] - a[0][0] * a[2][1]) / det,
+            (a[0][0] * a[1][1] - a[0][1] * a[1][0]) / det,
+        ],
+    ]
 
 
 def _last_non_nan(series: list[dict[str, float]], key: str) -> float | None:
@@ -3515,6 +5205,28 @@ def _last_non_nan(series: list[dict[str, float]], key: str) -> float | None:
         if value is not None and value == value:
             return float(value)
     return None
+
+
+def _median_non_nan(series: list[dict[str, float]], key: str, *, window: int) -> float | None:
+    values = [
+        float(point[key])
+        for point in series[-max(1, int(window)) :]
+        if point.get(key) is not None and point.get(key) == point.get(key)
+    ]
+    if not values:
+        return None
+    return float(statistics.median(values))
+
+
+def _median_numeric_from_rows(rows: list[dict[str, Any]], key: str, *, window: int) -> float | None:
+    values = [
+        numeric
+        for numeric in (_safe_float((row or {}).get(key)) for row in rows[-max(1, int(window)) :])
+        if numeric is not None
+    ]
+    if not values:
+        return None
+    return float(statistics.median(values))
 
 
 def _live_curves_cache_path(run: RunRecord) -> Path:
@@ -3657,6 +5369,31 @@ def _collect_fatal_messages(paths: list[Path], fatal_patterns: list[str]) -> lis
     return reasons
 
 
+def _parse_cp2k_output_monitor_context(text: str) -> dict[str, Any]:
+    ensemble_raw = _find_first_match(text, r"^\s*MD_PAR\|\s+Ensemble type\s+([A-Za-z0-9_]+)\s*$")
+    ensemble = "unknown"
+    if ensemble_raw:
+        upper = ensemble_raw.strip().upper()
+        if "NPT" in upper:
+            ensemble = "npt"
+        elif "NVT" in upper:
+            ensemble = "nvt"
+        elif "NVE" in upper:
+            ensemble = "nve"
+    temperature_target_k = _safe_float(
+        _find_first_match(text, r"^\s*MD_PAR\|\s+Temperature\s+\[K\]\s+([+-]?\d+(?:\.\d+)?)\s*$")
+    )
+    timestep_fs = _safe_float(
+        _find_first_match(text, r"^\s*MD_PAR\|\s+(?:Time step|Timestep)\s+\[fs\]\s+([+-]?\d+(?:\.\d+)?)\s*$")
+    )
+    return {
+        "run_type": "MD" if ensemble != "unknown" else "",
+        "ensemble": ensemble,
+        "temperature_target_k": temperature_target_k,
+        "timestep_fs": timestep_fs,
+    }
+
+
 def _fatal_pattern_reason(pattern: str) -> str:
     if "shared librar" in pattern:
         return "CP2K binary failed to load required shared libraries."
@@ -3686,6 +5423,94 @@ def _estimate_remaining_seconds(target_steps: Any, current_step: Any, average_st
     return remaining_steps * average_step_duration
 
 
+def _estimate_program_eta_values(
+    target_steps: Any,
+    current_step: Any,
+    program_step_seconds: Any,
+    *,
+    ppn: int,
+    fallback_step_seconds: float | None = None,
+) -> dict[str, float | None]:
+    total = _safe_int(target_steps)
+    current = _safe_int(current_step)
+    step_seconds = _safe_float(program_step_seconds)
+    if step_seconds is None or step_seconds <= 0:
+        step_seconds = fallback_step_seconds
+    if step_seconds is None or step_seconds <= 0 or total <= 0:
+        return {
+            "estimated_remaining_seconds": None,
+            "estimated_total_runtime_seconds": None,
+            "estimated_core_hours": None,
+        }
+    estimated_total_runtime_seconds = step_seconds * total
+    estimated_remaining_seconds = max(total - max(current, 0), 0) * step_seconds
+    estimated_core_hours = estimated_total_runtime_seconds * ppn / 3600.0 if ppn > 0 else None
+    return {
+        "estimated_remaining_seconds": estimated_remaining_seconds,
+        "estimated_total_runtime_seconds": estimated_total_runtime_seconds,
+        "estimated_core_hours": estimated_core_hours,
+    }
+
+
+def _why_item(
+    title: str,
+    *,
+    measured: str | None = None,
+    thresholds: str | None = None,
+    detail: str | None = None,
+    suggestion: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"title": title}
+    if measured:
+        payload["measured"] = measured
+    if thresholds:
+        payload["thresholds"] = thresholds
+    if detail:
+        payload["detail"] = detail
+    if suggestion:
+        payload["suggestion"] = suggestion
+    if status:
+        payload["status"] = status
+    return payload
+
+
+def _sort_aimd_why_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    order = {
+        "SCF Not Converged": 0,
+        "SCF Iterations": 1,
+        "OUTER_SCF Activity": 2,
+        "Walltime Outlier": 3,
+        "Walltime Trend": 4,
+        "Step Duration": 5,
+        "Minimum Distance": 6,
+        "Single-Step Displacement": 7,
+        "Potential Energy Spike": 8,
+        "NVE Energy Drift": 9,
+        "Conserved Quantity Drift": 10,
+        "Temperature Mean": 11,
+        "Temperature Fluctuation": 12,
+        "Temperature Drift": 13,
+        "Temperature Spike": 14,
+        "Pressure Block Average": 15,
+        "Volume Drift": 16,
+        "Volume Spike": 17,
+        "Lattice Distortion": 18,
+        "Potential Relaxation": 19,
+        "Energy Drift": 20,
+        "Program ETA": 30,
+    }
+    severity = {"warning": 0, "watch": 1, "healthy": 2}
+    return sorted(
+        items,
+        key=lambda item: (
+            order.get(str(item.get("title") or ""), 100),
+            severity.get(str(item.get("status") or "healthy"), 3),
+            str(item.get("title") or ""),
+        ),
+    )
+
+
 def evaluate_cp2k_aimd_health(
     live_monitor: dict[str, Any],
     recent_steps: list[RunStepMetric],
@@ -3699,23 +5524,51 @@ def evaluate_cp2k_aimd_health(
     physics = rules.get("physics", {})
     cost = rules.get("cost", {})
     live = _normalize_live_monitor(live_monitor)
+    diagnostics = dict(output_snapshot.get("diagnostics") or {})
+    temperature_diag = dict(diagnostics.get("temperature") or {})
+    energy_diag = dict(diagnostics.get("energy") or {})
+    walltime_diag = dict(diagnostics.get("walltime") or {})
+    scf_diag = dict(diagnostics.get("scf") or {})
+    pressure_diag = dict(diagnostics.get("pressure") or {})
+    cell_diag = dict(diagnostics.get("cell") or {})
+    trajectory_diag = dict(diagnostics.get("trajectory") or {})
 
     current_step = _safe_int(output_snapshot.get("current_step") or live.get("current_step"))
     average_step_duration = _safe_float(live.get("average_step_duration_seconds"))
     last_step_duration = _safe_float(live.get("last_step_duration_seconds"))
     target_steps = _safe_int(live.get("target_steps"))
-    estimated_remaining_seconds = _estimate_remaining_seconds(target_steps, current_step, average_step_duration)
-    estimated_total_runtime_seconds = (
-        average_step_duration * target_steps if average_step_duration is not None and target_steps > 0 else None
-    )
+    timestep_fs = _safe_float(live.get("timestep_fs"))
+    thermo_timecon_fs = _safe_float(live.get("thermo_timecon_fs"))
+    baro_timecon_fs = _safe_float(live.get("baro_timecon_fs"))
+    max_scf = _safe_int(live.get("max_scf"))
     ppn = max(0, _safe_int(output_snapshot.get("ppn")))
-    estimated_core_hours = (
-        estimated_total_runtime_seconds * ppn / 3600.0 if estimated_total_runtime_seconds is not None and ppn > 0 else None
+    eta = _estimate_program_eta_values(
+        target_steps,
+        current_step,
+        _coalesce_present(
+            output_snapshot.get("cpu_time_per_step_median_recent"),
+            output_snapshot.get("cpu_time_per_step"),
+            live.get("cpu_time_per_step_median_recent"),
+            live.get("cpu_time_per_step"),
+        ),
+        ppn=ppn,
+        fallback_step_seconds=average_step_duration,
     )
+    estimated_remaining_seconds = eta["estimated_remaining_seconds"]
+    estimated_total_runtime_seconds = eta["estimated_total_runtime_seconds"]
+    estimated_core_hours = eta["estimated_core_hours"]
 
     reasons: list[str] = []
     issue_levels: list[str] = []
     issue_categories: set[str] = set()
+    why_items: list[dict[str, Any]] = []
+    signal_levels: dict[str, str] = {}
+
+    def mark_signal(name: str, level: str) -> None:
+        ranking = {"healthy": 0, "watch": 1, "warning": 2}
+        current = signal_levels.get(name, "healthy")
+        if ranking.get(level, 0) >= ranking.get(current, 0):
+            signal_levels[name] = level
 
     def add_issue(level: str, reason: str, *, category: str) -> None:
         if reason in reasons:
@@ -3782,15 +5635,616 @@ def evaluate_cp2k_aimd_health(
             and last_step_duration > 0
         ):
             ratio = last_step_duration / average_step_duration
+            why_items.append(
+                _why_item(
+                    "Step Duration",
+                    measured=f"{ratio:.2f}x recent average",
+                    thresholds=(
+                        f"watch >= {warn_ratio:.2f}x"
+                        + (f" · severe >= {severe_ratio:.2f}x" if severe_ratio > 0 else "")
+                    ),
+                    detail=f"latest {last_step_duration:.1f} s vs recent average {average_step_duration:.1f} s",
+                    suggestion=(
+                        f"Reduce TIMESTEP_FS {timestep_fs:.2f} -> {max(timestep_fs / 2.0, 0.1):.2f} fs and rerun."
+                        if timestep_fs is not None and timestep_fs > 0.1
+                        else (f"Increase MAX_SCF {max_scf} -> {max(max_scf + 40, 120)} and rerun." if max_scf > 0 else None)
+                    ),
+                    status="warning" if severe_ratio > 0 and ratio >= severe_ratio else ("watch" if warn_ratio > 0 and ratio >= warn_ratio else "healthy"),
+                )
+            )
             if severe_ratio > 0 and ratio >= severe_ratio:
                 add_issue("warning", "The latest ionic step is much slower than the recent average.", category="progress")
             elif warn_ratio > 0 and ratio >= warn_ratio:
                 add_issue("watch", "The latest ionic step is slower than the recent average.", category="progress")
 
+        ensemble = str(live.get("ensemble") or diagnostics.get("ensemble") or "unknown").lower()
         temperature_target_k = _safe_float(live.get("temperature_target_k"))
         temperature_current_k = _safe_float(output_snapshot.get("temperature_current_k"))
-        if bool(physics.get("temperature_target_from_input", True)) and temperature_target_k is not None and temperature_current_k is not None:
-            delta = abs(temperature_current_k - temperature_target_k)
+        temperature_reference_k = _safe_float(temperature_diag.get("reference_k"))
+        temperature_sigma_k = _safe_float(temperature_diag.get("theoretical_sigma_k"))
+        temperature_average_delta_k = _safe_float(temperature_diag.get("average_delta_k"))
+        temperature_std_k = _safe_float(temperature_diag.get("std_k"))
+        temperature_drift_k_per_ps = _safe_float(temperature_diag.get("drift_k_per_ps"))
+        temperature_spike_k = _safe_float(temperature_diag.get("spike_k"))
+        temperature_spike_step = _safe_int(temperature_diag.get("spike_step"))
+        temperature_watch_limit = (_safe_float(physics.get("temperature_watch_sigma_multiplier")) or 2.0) * (temperature_sigma_k or 0.0)
+        temperature_warning_limit = (_safe_float(physics.get("temperature_warning_sigma_multiplier")) or 3.0) * (temperature_sigma_k or 0.0)
+        temperature_fluctuation_watch = (_safe_float(physics.get("temperature_fluctuation_watch_multiplier")) or 2.0) * (temperature_sigma_k or 0.0)
+        temperature_fluctuation_warning = (_safe_float(physics.get("temperature_fluctuation_warning_multiplier")) or 3.0) * (temperature_sigma_k or 0.0)
+        temperature_spike_watch = (_safe_float(physics.get("temperature_spike_watch_sigma_multiplier")) or 6.0) * (temperature_sigma_k or 0.0)
+        temperature_spike_warning = (_safe_float(physics.get("temperature_spike_warning_sigma_multiplier")) or 10.0) * (temperature_sigma_k or 0.0)
+        temperature_mean_status = "healthy"
+        if ensemble in {"nvt", "npt"} and temperature_average_delta_k is not None and temperature_sigma_k not in {None, 0.0}:
+            if temperature_average_delta_k >= temperature_warning_limit > 0:
+                temperature_mean_status = "warning"
+            elif temperature_average_delta_k >= temperature_watch_limit > 0:
+                temperature_mean_status = "watch"
+            mark_signal("temperature_mean", temperature_mean_status)
+            if temperature_mean_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Temperature Mean",
+                        measured=f"{temperature_current_k:.1f} K current; production mean delta {temperature_average_delta_k:.1f} K",
+                        thresholds=f"watch >= {temperature_watch_limit:.1f} K · severe >= {temperature_warning_limit:.1f} K",
+                        detail="Compared against the target temperature using the theoretical sigma from 3N kinetic degrees of freedom.",
+                        suggestion=(
+                            f"Set THERMO_TIMECON_FS {thermo_timecon_fs:.1f} -> {max(thermo_timecon_fs / 2.0, 20.0):.1f} fs and rerun; if the offset persists, reduce TIMESTEP_FS {timestep_fs:.2f} -> {max((timestep_fs or 0.5) / 2.0, 0.1):.2f} fs."
+                            if thermo_timecon_fs is not None and timestep_fs is not None
+                            else "Retune the thermostat coupling and, if needed, reduce the MD time step."
+                        ),
+                        status=temperature_mean_status,
+                    )
+                )
+        temperature_fluctuation_status = "healthy"
+        if temperature_std_k is not None and temperature_sigma_k not in {None, 0.0} and temperature_reference_k is not None:
+            if temperature_std_k >= temperature_fluctuation_warning > 0:
+                temperature_fluctuation_status = "warning"
+            elif temperature_std_k >= temperature_fluctuation_watch > 0:
+                temperature_fluctuation_status = "watch"
+            mark_signal("temperature_fluctuation", temperature_fluctuation_status)
+            if temperature_fluctuation_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Temperature Fluctuation",
+                        measured=f"observed sigma {temperature_std_k:.1f} K around {temperature_reference_k:.1f} K",
+                        thresholds=f"watch >= {temperature_fluctuation_watch:.1f} K · severe >= {temperature_fluctuation_warning:.1f} K",
+                        detail="Production-window fluctuations are compared against the canonical 3N result.",
+                        suggestion="Large temperature fluctuations usually mean the time step is too large or the forces are noisy from marginal SCF convergence.",
+                        status=temperature_fluctuation_status,
+                    )
+                )
+        temperature_drift_status = "healthy"
+        if temperature_drift_k_per_ps is not None and ensemble in {"nvt", "npt"}:
+            if abs(temperature_drift_k_per_ps) >= (_safe_float(physics.get("temperature_drift_warning_k_per_ps")) or 10.0):
+                temperature_drift_status = "warning"
+            elif abs(temperature_drift_k_per_ps) >= (_safe_float(physics.get("temperature_drift_watch_k_per_ps")) or 5.0):
+                temperature_drift_status = "watch"
+            mark_signal("temperature_drift", temperature_drift_status)
+            if temperature_drift_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Temperature Drift",
+                        measured=f"{temperature_drift_k_per_ps:.2f} K/ps",
+                        thresholds=(
+                            f"watch >= {_safe_float(physics.get('temperature_drift_watch_k_per_ps')) or 5.0:.2f} K/ps"
+                            f" · severe >= {_safe_float(physics.get('temperature_drift_warning_k_per_ps')) or 10.0:.2f} K/ps"
+                        ),
+                        detail="A non-zero production-stage slope suggests the run is not yet stationary.",
+                        suggestion=(
+                            f"Reduce THERMO_TIMECON_FS {thermo_timecon_fs:.1f} fs or extend equilibration before collecting statistics."
+                            if thermo_timecon_fs is not None
+                            else "Extend equilibration and retune the thermostat coupling if the drift persists."
+                        ),
+                        status=temperature_drift_status,
+                    )
+                )
+        temperature_spike_status = "healthy"
+        if temperature_spike_k is not None and temperature_sigma_k not in {None, 0.0}:
+            if temperature_spike_k >= temperature_spike_warning > 0:
+                temperature_spike_status = "warning"
+            elif temperature_spike_k >= temperature_spike_watch > 0:
+                temperature_spike_status = "watch"
+            mark_signal("temperature_spike", temperature_spike_status)
+            if temperature_spike_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Temperature Spike",
+                        measured=f"max ΔT {temperature_spike_k:.1f} K at step {temperature_spike_step or '-'}",
+                        thresholds=f"watch >= {temperature_spike_watch:.1f} K · severe >= {temperature_spike_warning:.1f} K",
+                        detail="Single-step temperature jumps usually follow a bad force evaluation.",
+                        suggestion="Check the matching MD step in the CP2K main output for SCF failures or restart corruption.",
+                        status=temperature_spike_status,
+                    )
+                )
+
+        scf_warn_count = _safe_int(output_snapshot.get("scf_warning_count_warn_window"))
+        scf_severe_count = _safe_int(output_snapshot.get("scf_warning_count_severe_window"))
+        scf_warn_threshold = _safe_int(physics.get("scf_warn_count_threshold"))
+        scf_severe_threshold = _safe_int(physics.get("scf_severe_count_threshold"))
+        scf_not_converged_count = _safe_int(scf_diag.get("not_converged_count"))
+        scf_outlier_steps = [int(item) for item in scf_diag.get("iteration_outlier_steps") or []]
+        scf_iteration_trend = _safe_float(scf_diag.get("iteration_trend_per_step"))
+        scf_iteration_mean = _safe_float(scf_diag.get("iteration_mean"))
+        scf_iteration_std = _safe_float(scf_diag.get("iteration_std"))
+        outer_scf_fraction = _safe_float(scf_diag.get("outer_scf_fraction"))
+        if scf_not_converged_count > 0:
+            mark_signal("scf_not_converged", "warning")
+            why_items.append(
+                _why_item(
+                    "SCF Not Converged",
+                    measured=f"{scf_not_converged_count} unconverged MD step(s)",
+                    thresholds="any occurrence is severe",
+                    detail="Once an AIMD step fails SCF, the forces from that step are no longer trustworthy.",
+                    suggestion="Inspect the offending structure, tighten OT/PRECONDITIONER settings, and reduce TIMESTEP_FS before retrying.",
+                    status="warning",
+                )
+            )
+        scf_iteration_status = "healthy"
+        if scf_outlier_steps:
+            scf_iteration_status = "warning"
+        elif scf_warn_count >= scf_warn_threshold > 0 or scf_severe_count >= scf_severe_threshold > 0:
+            scf_iteration_status = "watch"
+        if scf_iteration_trend is not None:
+            if scf_iteration_trend >= (_safe_float(physics.get("scf_iteration_trend_warning_per_step")) or 0.2):
+                scf_iteration_status = "warning"
+            elif scf_iteration_trend >= (_safe_float(physics.get("scf_iteration_trend_watch_per_step")) or 0.05):
+                scf_iteration_status = "watch"
+        mark_signal("scf_iterations", scf_iteration_status)
+        if scf_iteration_status != "healthy":
+            why_items.append(
+                _why_item(
+                    "SCF Iterations",
+                    measured=(
+                        f"mean {scf_iteration_mean:.1f}, sigma {scf_iteration_std or 0.0:.1f}, "
+                        f"trend {scf_iteration_trend or 0.0:.3f} iter/step"
+                    ),
+                    thresholds="outlier > μ+3σ; positive trend means the solve is getting harder",
+                    detail="SCF deterioration is usually the earliest live warning that the ionic trajectory is heading toward bad geometries.",
+                    suggestion=(
+                        f"Increase MAX_SCF {max_scf} -> {max(max_scf + 40, 120)} and, if needed, reduce TIMESTEP_FS {timestep_fs:.2f} -> {max((timestep_fs or 0.5) / 2.0, 0.1):.2f} fs."
+                        if max_scf > 0 and timestep_fs is not None
+                        else "Tighten the SCF setup and consider a smaller MD time step."
+                    ),
+                    status=scf_iteration_status,
+                )
+            )
+        outer_scf_status = "healthy"
+        if outer_scf_fraction is not None:
+            if outer_scf_fraction >= (_safe_float(physics.get("outer_scf_warning_fraction")) or 0.25):
+                outer_scf_status = "warning"
+            elif outer_scf_fraction >= (_safe_float(physics.get("outer_scf_watch_fraction")) or 0.1):
+                outer_scf_status = "watch"
+            mark_signal("outer_scf", outer_scf_status)
+            if outer_scf_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "OUTER_SCF Activity",
+                        measured=f"{outer_scf_fraction * 100.0:.1f}% of parsed MD steps",
+                        thresholds=(
+                            f"watch >= {((_safe_float(physics.get('outer_scf_watch_fraction')) or 0.1) * 100.0):.1f}%"
+                            f" · severe >= {((_safe_float(physics.get('outer_scf_warning_fraction')) or 0.25) * 100.0):.1f}%"
+                        ),
+                        detail="Frequent OUTER_SCF use usually means the inner OT configuration is no longer sufficient.",
+                        suggestion="Adjust the OT minimizer or preconditioner before the trajectory deteriorates further.",
+                        status=outer_scf_status,
+                    )
+                )
+
+        walltime_mean_s = _safe_float(walltime_diag.get("mean_s"))
+        walltime_std_s = _safe_float(walltime_diag.get("std_s"))
+        walltime_max_s = _safe_float(walltime_diag.get("max_s"))
+        walltime_max_step = _safe_int(walltime_diag.get("max_step"))
+        walltime_trend_s_per_step = _safe_float(walltime_diag.get("trend_s_per_step"))
+        walltime_outlier_status = "healthy"
+        if walltime_max_s is not None and walltime_mean_s is not None and walltime_std_s is not None:
+            outlier_limit = walltime_mean_s + (_safe_float(physics.get("walltime_outlier_sigma_multiplier")) or 5.0) * walltime_std_s
+            if walltime_max_s > outlier_limit and walltime_std_s > 0:
+                walltime_outlier_status = "warning"
+                mark_signal("walltime_outlier", walltime_outlier_status)
+                why_items.append(
+                    _why_item(
+                        "Walltime Outlier",
+                        measured=f"step {walltime_max_step or '-'} took {walltime_max_s:.2f} s",
+                        thresholds=f"severe > μ + {(_safe_float(physics.get('walltime_outlier_sigma_multiplier')) or 5.0):.1f}σ",
+                        detail="Walltime spikes usually mirror difficult SCF steps or transient node issues.",
+                        suggestion="Inspect the matching SCF block and compare with the recent trajectory around that MD step.",
+                        status=walltime_outlier_status,
+                    )
+                )
+        walltime_trend_status = "healthy"
+        if walltime_trend_s_per_step is not None:
+            if walltime_trend_s_per_step >= (_safe_float(physics.get("walltime_trend_warning_s_per_step")) or 0.1):
+                walltime_trend_status = "warning"
+            elif walltime_trend_s_per_step >= (_safe_float(physics.get("walltime_trend_watch_s_per_step")) or 0.05):
+                walltime_trend_status = "watch"
+            mark_signal("walltime_trend", walltime_trend_status)
+            if walltime_trend_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Walltime Trend",
+                        measured=f"{walltime_trend_s_per_step:.3f} s/step",
+                        thresholds=(
+                            f"watch >= {_safe_float(physics.get('walltime_trend_watch_s_per_step')) or 0.05:.3f} s/step"
+                            f" · severe >= {_safe_float(physics.get('walltime_trend_warning_s_per_step')) or 0.1:.3f} s/step"
+                        ),
+                        detail="A steadily rising per-step walltime is usually an early divergence signal.",
+                        suggestion="If the SCF trend is rising at the same time, stop early and inspect the trajectory before the run collapses.",
+                        status=walltime_trend_status,
+                    )
+                )
+
+        potential_sigma_au = _safe_float(energy_diag.get("potential_sigma_au"))
+        potential_spike_au = _safe_float(energy_diag.get("potential_spike_au"))
+        potential_spike_step = _safe_int(energy_diag.get("potential_spike_step"))
+        potential_early_late_delta_au = _safe_float(energy_diag.get("potential_early_late_delta_au"))
+        conserved_energy_total_drift_au = _safe_float(energy_diag.get("conserved_energy_total_drift_au"))
+        nve_energy_drift_mev_atom_ps = _safe_float(energy_diag.get("nve_energy_drift_mev_atom_ps"))
+        potential_spike_status = "healthy"
+        if potential_spike_au is not None and potential_sigma_au not in {None, 0.0}:
+            potential_spike_watch = (_safe_float(physics.get("potential_spike_watch_sigma_multiplier")) or 6.0) * potential_sigma_au
+            potential_spike_warning = (_safe_float(physics.get("potential_spike_warning_sigma_multiplier")) or 10.0) * potential_sigma_au
+            if potential_spike_au >= potential_spike_warning > 0:
+                potential_spike_status = "warning"
+            elif potential_spike_au >= potential_spike_watch > 0:
+                potential_spike_status = "watch"
+            mark_signal("potential_spike", potential_spike_status)
+            if potential_spike_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Potential Energy Spike",
+                        measured=f"max ΔE_pot {potential_spike_au:.6f} a.u. at step {potential_spike_step or '-'}",
+                        thresholds=f"watch >= {potential_spike_watch:.6f} a.u. · severe >= {potential_spike_warning:.6f} a.u.",
+                        detail="Large one-step potential jumps usually coincide with unstable structures or bad SCF forces.",
+                        suggestion="Check the same MD step in the main output and inspect the neighboring structures in the trajectory.",
+                        status=potential_spike_status,
+                    )
+                )
+        conserved_drift_status = "healthy"
+        if ensemble == "nve" and nve_energy_drift_mev_atom_ps is not None:
+            if nve_energy_drift_mev_atom_ps >= (_safe_float(physics.get("nve_energy_drift_warning_mev_atom_ps")) or 2.0):
+                conserved_drift_status = "warning"
+            elif nve_energy_drift_mev_atom_ps >= (_safe_float(physics.get("nve_energy_drift_watch_mev_atom_ps")) or 0.5):
+                conserved_drift_status = "watch"
+            mark_signal("nve_energy_drift", conserved_drift_status)
+            if conserved_drift_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "NVE Energy Drift",
+                        measured=f"{nve_energy_drift_mev_atom_ps:.3f} meV/atom/ps",
+                        thresholds=(
+                            f"watch >= {_safe_float(physics.get('nve_energy_drift_watch_mev_atom_ps')) or 0.5:.3f}"
+                            f" · severe >= {_safe_float(physics.get('nve_energy_drift_warning_mev_atom_ps')) or 2.0:.3f}"
+                        ),
+                        detail="This is the gold-standard NVE quality metric.",
+                        suggestion="Tighten EPS_SCF first, then increase CUTOFF, then reduce TIMESTEP_FS if the drift remains high.",
+                        status=conserved_drift_status,
+                    )
+                )
+                if temperature_drift_k_per_ps is not None:
+                    why_items.append(
+                        _why_item(
+                            "Temperature Drift",
+                            measured=f"{temperature_drift_k_per_ps:.2f} K/ps",
+                            thresholds="auxiliary evidence only in NVE",
+                            detail="In NVE, temperature drift is shown only as supporting evidence for total-energy drift.",
+                            suggestion="Use the NVE energy-drift metric as the primary quality criterion for intervention.",
+                            status=conserved_drift_status,
+                        )
+                    )
+        elif ensemble in {"nvt", "npt"} and conserved_energy_total_drift_au is not None:
+            if abs(conserved_energy_total_drift_au) >= (_safe_float(physics.get("conserved_energy_drift_warning_au")) or 0.01):
+                conserved_drift_status = "warning"
+            elif abs(conserved_energy_total_drift_au) >= (_safe_float(physics.get("conserved_energy_drift_watch_au")) or 0.005):
+                conserved_drift_status = "watch"
+            mark_signal("conserved_energy_drift", conserved_drift_status)
+            if conserved_drift_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Conserved Quantity Drift",
+                        measured=f"{conserved_energy_total_drift_au:.6f} a.u. total drift",
+                        thresholds=(
+                            f"watch >= {_safe_float(physics.get('conserved_energy_drift_watch_au')) or 0.005:.6f} a.u."
+                            f" · severe >= {_safe_float(physics.get('conserved_energy_drift_warning_au')) or 0.01:.6f} a.u."
+                        ),
+                        detail="For thermostat/barostat runs the extended-system conserved quantity should remain nearly constant.",
+                        suggestion="Tighten EPS_SCF, increase CUTOFF, and only then consider reducing the MD time step.",
+                        status=conserved_drift_status,
+                    )
+                )
+        potential_relaxation_status = "healthy"
+        if potential_early_late_delta_au is not None and potential_sigma_au not in {None, 0.0}:
+            relaxation_watch = (_safe_float(physics.get("potential_relaxation_watch_sigma_multiplier")) or 3.0) * potential_sigma_au
+            relaxation_warning = (_safe_float(physics.get("potential_relaxation_warning_sigma_multiplier")) or 5.0) * potential_sigma_au
+            if abs(potential_early_late_delta_au) >= relaxation_warning > 0:
+                potential_relaxation_status = "warning"
+            elif abs(potential_early_late_delta_au) >= relaxation_watch > 0:
+                potential_relaxation_status = "watch"
+            mark_signal("potential_relaxation", potential_relaxation_status)
+            if potential_relaxation_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Potential Relaxation",
+                        measured=f"early/late mean shift {potential_early_late_delta_au:.6f} a.u.",
+                        thresholds=f"watch >= {relaxation_watch:.6f} a.u. · severe >= {relaxation_warning:.6f} a.u.",
+                        detail="A long-lived shift between early and late production windows means the run is still equilibrating.",
+                        suggestion="Treat this segment as equilibration and do not use it for statistics yet.",
+                        status=potential_relaxation_status,
+                    )
+                )
+
+        if ensemble == "npt":
+            pressure_block_mean = _safe_float(pressure_diag.get("block_mean"))
+            pressure_block_std = _safe_float(pressure_diag.get("block_std"))
+            pressure_target_delta = _safe_float(pressure_diag.get("target_delta"))
+            pressure_status = "healthy"
+            if pressure_target_delta is not None and pressure_block_std not in {None, 0.0} and _safe_int(pressure_diag.get("block_count")) >= 2:
+                if pressure_target_delta >= (_safe_float(physics.get("npt_pressure_block_warning_sigma_multiplier")) or 3.0) * pressure_block_std:
+                    pressure_status = "warning"
+                elif pressure_target_delta >= (_safe_float(physics.get("npt_pressure_block_watch_sigma_multiplier")) or 2.0) * pressure_block_std:
+                    pressure_status = "watch"
+                mark_signal("pressure_block", pressure_status)
+                if pressure_status != "healthy":
+                    why_items.append(
+                        _why_item(
+                            "Pressure Block Average",
+                            measured=f"block mean {pressure_block_mean:.3f}, target delta {pressure_target_delta:.3f}",
+                            thresholds=(
+                                f"watch >= {(_safe_float(physics.get('npt_pressure_block_watch_sigma_multiplier')) or 2.0):.1f}σ_block"
+                                f" · severe >= {(_safe_float(physics.get('npt_pressure_block_warning_sigma_multiplier')) or 3.0):.1f}σ_block"
+                            ),
+                            detail="Instantaneous pressure is noisy in NPT, so only block averages are compared to the target.",
+                            suggestion="If block averages stay biased, revisit the initial density or barostat settings.",
+                            status=pressure_status,
+                        )
+                    )
+            volume_drift_percent_per_ps = _safe_float(cell_diag.get("volume_drift_percent_per_ps"))
+            volume_sigma = _safe_float(cell_diag.get("volume_sigma"))
+            volume_spike = _safe_float(cell_diag.get("volume_spike"))
+            volume_spike_step = _safe_int(cell_diag.get("volume_spike_step"))
+            volume_drift_status = "healthy"
+            if volume_drift_percent_per_ps is not None:
+                if volume_drift_percent_per_ps >= (_safe_float(physics.get("npt_volume_drift_warning_percent_per_ps")) or 0.1):
+                    volume_drift_status = "warning"
+                elif volume_drift_percent_per_ps >= (_safe_float(physics.get("npt_volume_drift_watch_percent_per_ps")) or 0.05):
+                    volume_drift_status = "watch"
+                mark_signal("volume_drift", volume_drift_status)
+                if volume_drift_status != "healthy":
+                    why_items.append(
+                        _why_item(
+                            "Volume Drift",
+                            measured=f"{volume_drift_percent_per_ps:.3f}%/ps",
+                            thresholds=(
+                                f"watch >= {_safe_float(physics.get('npt_volume_drift_watch_percent_per_ps')) or 0.05:.3f}%/ps"
+                                f" · severe >= {_safe_float(physics.get('npt_volume_drift_warning_percent_per_ps')) or 0.1:.3f}%/ps"
+                            ),
+                            detail="A persistent NPT volume slope usually means the cell is still equilibrating.",
+                            suggestion="Keep running until the cell stabilizes, or revisit the initial cell volume if the drift persists.",
+                            status=volume_drift_status,
+                        )
+                    )
+            volume_spike_status = "healthy"
+            if volume_spike is not None and volume_sigma not in {None, 0.0}:
+                volume_spike_watch = (_safe_float(physics.get("npt_volume_spike_watch_sigma_multiplier")) or 6.0) * volume_sigma
+                volume_spike_warning = (_safe_float(physics.get("npt_volume_spike_warning_sigma_multiplier")) or 10.0) * volume_sigma
+                if volume_spike >= volume_spike_warning > 0:
+                    volume_spike_status = "warning"
+                elif volume_spike >= volume_spike_watch > 0:
+                    volume_spike_status = "watch"
+                mark_signal("volume_spike", volume_spike_status)
+                if volume_spike_status != "healthy":
+                    why_items.append(
+                        _why_item(
+                            "Volume Spike",
+                            measured=f"max ΔV {volume_spike:.6f} at step {volume_spike_step or '-'}",
+                            thresholds=f"watch >= {volume_spike_watch:.6f} · severe >= {volume_spike_warning:.6f}",
+                            detail="Large one-step volume jumps usually point to over-aggressive barostat settings or noisy stress.",
+                            suggestion=(
+                                f"Increase BARO_TIMECON_FS {baro_timecon_fs:.1f} fs or inspect the matching stress/SCF step."
+                                if baro_timecon_fs is not None
+                                else "Inspect the matching stress/SCF step and consider a gentler barostat."
+                            ),
+                            status=volume_spike_status,
+                        )
+                    )
+            lattice_status = "healthy"
+            max_length_asymmetry_rel = _safe_float(cell_diag.get("max_length_asymmetry_rel"))
+            max_angle_deviation_deg = _safe_float(cell_diag.get("max_angle_deviation_deg"))
+            if cell_diag.get("cubic_reference"):
+                if (
+                    max_length_asymmetry_rel is not None
+                    and max_length_asymmetry_rel >= (_safe_float(physics.get("npt_lattice_warning_relative")) or 0.02)
+                ) or (
+                    max_angle_deviation_deg is not None
+                    and max_angle_deviation_deg >= (_safe_float(physics.get("npt_lattice_warning_angle_deg")) or 2.0)
+                ):
+                    lattice_status = "warning"
+                elif (
+                    max_length_asymmetry_rel is not None
+                    and max_length_asymmetry_rel >= (_safe_float(physics.get("npt_lattice_watch_relative")) or 0.01)
+                ) or (
+                    max_angle_deviation_deg is not None
+                    and max_angle_deviation_deg >= (_safe_float(physics.get("npt_lattice_watch_angle_deg")) or 1.0)
+                ):
+                    lattice_status = "watch"
+                mark_signal("lattice_distortion", lattice_status)
+                if lattice_status != "healthy":
+                    why_items.append(
+                        _why_item(
+                            "Lattice Distortion",
+                            measured=(
+                                f"max length asymmetry {((max_length_asymmetry_rel or 0.0) * 100.0):.2f}%"
+                                f"; max angle deviation {max_angle_deviation_deg or 0.0:.2f}°"
+                            ),
+                            thresholds=(
+                                f"watch >= {((_safe_float(physics.get('npt_lattice_watch_relative')) or 0.01) * 100.0):.2f}% / "
+                                f"{_safe_float(physics.get('npt_lattice_watch_angle_deg')) or 1.0:.2f}°"
+                                f" · severe >= {((_safe_float(physics.get('npt_lattice_warning_relative')) or 0.02) * 100.0):.2f}% / "
+                                f"{_safe_float(physics.get('npt_lattice_warning_angle_deg')) or 2.0:.2f}°"
+                            ),
+                            detail="The initial cell looked near-cubic, so large anisotropic distortion is suspicious.",
+                            suggestion="If the system should stay isotropic, prefer NPT_I or a larger supercell before retrying.",
+                            status=lattice_status,
+                        )
+                    )
+
+        min_distance = _safe_float(trajectory_diag.get("min_distance_angstrom"))
+        min_distance_step = _safe_int(trajectory_diag.get("min_distance_step"))
+        distance_anomaly_count = _safe_int(trajectory_diag.get("distance_anomaly_count"))
+        worst_distance_pair = str(trajectory_diag.get("worst_distance_pair") or "").strip() or None
+        worst_distance = _safe_float(trajectory_diag.get("worst_distance_anomaly_angstrom"))
+        worst_distance_threshold = _safe_float(trajectory_diag.get("worst_distance_threshold_angstrom"))
+        worst_distance_hard_floor = _safe_float(trajectory_diag.get("worst_distance_hard_floor_angstrom"))
+        worst_distance_atoms = list(trajectory_diag.get("worst_distance_atoms") or []) if trajectory_diag.get("worst_distance_atoms") is not None else None
+        check_interval = _safe_int(trajectory_diag.get("check_interval"))
+        scanned_frames = _safe_int(trajectory_diag.get("window_frame_count"))
+        displacement = _safe_float(trajectory_diag.get("max_displacement_angstrom"))
+        displacement_step = _safe_int(trajectory_diag.get("max_displacement_step"))
+        structure_status = "healthy"
+        if distance_anomaly_count > 0:
+            if worst_distance_hard_floor is not None and worst_distance is not None and worst_distance < worst_distance_hard_floor:
+                structure_status = "warning"
+            else:
+                structure_status = "watch"
+            mark_signal("min_distance", structure_status)
+            if structure_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Minimum Distance",
+                        measured=(
+                            f"{worst_distance_pair or 'pair'} {worst_distance:.3f} Å < {worst_distance_threshold:.3f} Å"
+                            f" at step {trajectory_diag.get('worst_distance_step') or '-'}"
+                        ),
+                        thresholds="adaptive/user threshold with hard-floor fallback",
+                        detail=(
+                            f"Recent-window scan over {scanned_frames} frame(s)"
+                            + (f", sampled every {check_interval} frame(s)" if check_interval > 1 else "")
+                            + (f". Worst atoms: {worst_distance_atoms[0]}-{worst_distance_atoms[1]}." if isinstance(worst_distance_atoms, list) and len(worst_distance_atoms) == 2 else ".")
+                        ),
+                        suggestion="Inspect the trajectory immediately; a pair-specific minimum-distance threshold has already been breached.",
+                        status=structure_status,
+                    )
+                )
+        displacement_status = "healthy"
+        if displacement is not None:
+            if displacement >= (_safe_float(physics.get("max_displacement_warning_angstrom")) or 0.5):
+                displacement_status = "warning"
+            elif displacement >= (_safe_float(physics.get("max_displacement_watch_angstrom")) or 0.3):
+                displacement_status = "watch"
+            mark_signal("max_displacement", displacement_status)
+            if displacement_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Single-Step Displacement",
+                        measured=f"{displacement:.3f} Å at step {displacement_step or '-'}",
+                        thresholds=(
+                            f"watch >= {_safe_float(physics.get('max_displacement_watch_angstrom')) or 0.3:.3f} Å"
+                            f" · severe >= {_safe_float(physics.get('max_displacement_warning_angstrom')) or 0.5:.3f} Å"
+                        ),
+                        detail="Large one-step displacements usually mean the time step is too large or the force was wrong.",
+                        suggestion="Reduce TIMESTEP_FS and inspect the corresponding SCF/energy spike step before retrying.",
+                        status=displacement_status,
+                    )
+                )
+
+        scf_and_walltime_bad = signal_levels.get("walltime_trend") in {"watch", "warning"} and (
+            signal_levels.get("scf_iterations") in {"watch", "warning"}
+            or signal_levels.get("outer_scf") in {"watch", "warning"}
+        )
+        coupled_spike = (
+            signal_levels.get("potential_spike") in {"watch", "warning"}
+            and signal_levels.get("temperature_spike") in {"watch", "warning"}
+            and potential_spike_step > 0
+            and temperature_spike_step > 0
+            and abs(potential_spike_step - temperature_spike_step) <= 1
+        )
+        only_precision_drift = (
+            ensemble == "nve"
+            and signal_levels.get("nve_energy_drift") in {"watch", "warning"}
+            and signal_levels.get("potential_spike") == "healthy"
+            and signal_levels.get("temperature_spike") == "healthy"
+        )
+        only_conserved_drift = (
+            ensemble in {"nvt", "npt"}
+            and signal_levels.get("conserved_energy_drift") in {"watch", "warning"}
+            and signal_levels.get("potential_spike") == "healthy"
+            and signal_levels.get("temperature_spike") == "healthy"
+        )
+        only_relaxation = (
+            signal_levels.get("potential_relaxation") in {"watch", "warning"}
+            and all(
+                signal_levels.get(name, "healthy") == "healthy"
+                for name in (
+                    "scf_not_converged",
+                    "scf_iterations",
+                    "outer_scf",
+                    "walltime_trend",
+                    "temperature_spike",
+                    "potential_spike",
+                    "nve_energy_drift",
+                    "conserved_energy_drift",
+                )
+            )
+        )
+        only_volume_drift = (
+            ensemble == "npt"
+            and signal_levels.get("volume_drift") in {"watch", "warning"}
+            and all(
+                signal_levels.get(name, "healthy") == "healthy"
+                for name in (
+                    "temperature_mean",
+                    "temperature_fluctuation",
+                    "temperature_spike",
+                    "potential_spike",
+                    "conserved_energy_drift",
+                    "nve_energy_drift",
+                    "lattice_distortion",
+                )
+            )
+        )
+
+        if signal_levels.get("scf_not_converged") == "warning":
+            add_issue("warning", "At least one AIMD step has unconverged SCF; the corresponding forces are unreliable.", category="physics")
+        if scf_and_walltime_bad:
+            add_issue("warning", "SCF iterations and walltime are both worsening, which is an early sign that the trajectory is drifting toward unstable structures.", category="physics")
+        elif signal_levels.get("scf_iterations") in {"watch", "warning"} or signal_levels.get("outer_scf") in {"watch", "warning"}:
+            add_issue("watch", "SCF iterations are becoming irregular before thermodynamic observables fully fail, so the electronic solve is already under stress.", category="physics")
+        if signal_levels.get("min_distance") in {"watch", "warning"} or signal_levels.get("max_displacement") in {"watch", "warning"}:
+            add_issue("warning" if "warning" in {signal_levels.get("min_distance"), signal_levels.get("max_displacement")} else "watch", "Recent trajectory frames show atoms moving too close or too far in a single step, which is consistent with an unstable geometry or bad forces.", category="physics")
+        if coupled_spike:
+            add_issue("warning", "Potential-energy and temperature spikes coincide, which usually means one MD step received a badly converged force.", category="physics")
+        elif signal_levels.get("potential_spike") in {"watch", "warning"}:
+            add_issue(signal_levels.get("potential_spike") or "watch", "Potential energy contains an abnormal one-step jump, so the trajectory should be checked around that MD step.", category="physics")
+        if only_precision_drift:
+            add_issue(signal_levels.get("nve_energy_drift") or "watch", "NVE total-energy drift is too large without a matching spike, pointing to systematic numerical precision error.", category="precision")
+        elif only_conserved_drift:
+            add_issue(signal_levels.get("conserved_energy_drift") or "watch", "The conserved quantity is drifting even without a dominant spike, which points to insufficient numerical precision.", category="precision")
+        if only_relaxation:
+            add_issue("watch", "Potential energy is still relaxing between early and late windows, so this segment is not yet equilibrated.", category="equilibration")
+        if only_volume_drift:
+            add_issue("watch", "Cell volume is still drifting under NPT, so the cell has likely not equilibrated yet.", category="equilibration")
+        if signal_levels.get("lattice_distortion") in {"watch", "warning"}:
+            add_issue(signal_levels.get("lattice_distortion") or "watch", "The cell shape is distorting away from the initial near-cubic reference under NPT.", category="physics")
+        if (
+            ensemble in {"nvt", "npt"}
+            and any(signal_levels.get(name) in {"watch", "warning"} for name in ("temperature_mean", "temperature_fluctuation", "temperature_drift", "temperature_spike"))
+            and not coupled_spike
+        ):
+            add_issue(
+                "warning" if any(signal_levels.get(name) == "warning" for name in ("temperature_mean", "temperature_fluctuation", "temperature_drift", "temperature_spike")) else "watch",
+                "Temperature statistics are outside ensemble expectations for this run.",
+                category="physics",
+            )
+        if ensemble == "npt" and signal_levels.get("pressure_block") in {"watch", "warning"} and not only_volume_drift:
+            add_issue(signal_levels.get("pressure_block") or "watch", "Block-averaged pressure remains far from the target pressure.", category="physics")
+
+        legacy_temperature_current_k = _safe_float(output_snapshot.get("temperature_current_k"))
+        if (
+            bool(physics.get("temperature_target_from_input", True))
+            and temperature_target_k is not None
+            and legacy_temperature_current_k is not None
+            and not any(item.get("title") == "Temperature Drift" for item in why_items)
+        ):
+            delta = abs(legacy_temperature_current_k - temperature_target_k)
             warn_limit = max(
                 temperature_target_k * (_safe_float(physics.get("temperature_warn_fraction")) or 0.0),
                 _safe_float(physics.get("temperature_warn_abs_floor_k")) or 0.0,
@@ -3799,36 +6253,94 @@ def evaluate_cp2k_aimd_health(
                 temperature_target_k * (_safe_float(physics.get("temperature_severe_fraction")) or 0.0),
                 _safe_float(physics.get("temperature_severe_abs_floor_k")) or 0.0,
             )
+            legacy_status = "healthy"
             if severe_limit > 0 and delta >= severe_limit:
-                add_issue("warning", "The current temperature deviates strongly from the target temperature.", category="physics")
+                legacy_status = "warning"
             elif warn_limit > 0 and delta >= warn_limit:
-                add_issue("watch", "The current temperature is drifting away from the target temperature.", category="physics")
-
-        scf_warn_count = _safe_int(output_snapshot.get("scf_warning_count_warn_window"))
-        scf_severe_count = _safe_int(output_snapshot.get("scf_warning_count_severe_window"))
-        if scf_severe_count >= _safe_int(physics.get("scf_severe_count_threshold")) > 0:
-            add_issue("warning", "Recent ionic steps contain too many SCF convergence warnings.", category="physics")
-        elif scf_warn_count >= _safe_int(physics.get("scf_warn_count_threshold")) > 0:
-            add_issue("watch", "Recent ionic steps contain repeated SCF convergence warnings.", category="physics")
+                legacy_status = "watch"
+            if legacy_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Temperature Drift",
+                        measured=f"{legacy_temperature_current_k:.1f} K vs {temperature_target_k:.1f} K target (delta {delta:.1f} K)",
+                        thresholds=f"watch >= {warn_limit:.1f} K · severe >= {severe_limit:.1f} K",
+                        detail="Compared against target temperature from input.",
+                        suggestion=(
+                            f"Set THERMO_TIMECON_FS {thermo_timecon_fs:.1f} -> {max(thermo_timecon_fs / 2.0, 20.0):.1f} fs and rerun; if drift remains, reduce TIMESTEP_FS {timestep_fs:.2f} -> {max((timestep_fs or 0.5) / 2.0, 0.1):.2f} fs."
+                            if thermo_timecon_fs is not None and thermo_timecon_fs > 20.0
+                            else (
+                                f"Set THERMO_TIMECON_FS to 50.0 fs and rerun; if drift remains, reduce TIMESTEP_FS {timestep_fs:.2f} -> {max((timestep_fs or 0.5) / 2.0, 0.1):.2f} fs."
+                                if timestep_fs is not None
+                                else "Set THERMO_TIMECON_FS to 50.0 fs and rerun."
+                            )
+                        ),
+                        status=legacy_status,
+                    )
+                )
+                add_issue(
+                    legacy_status,
+                    "The current temperature deviates strongly from the target temperature." if legacy_status == "warning" else "The current temperature is drifting away from the target temperature.",
+                    category="physics",
+                )
 
         energy_drift_recent = _safe_float(output_snapshot.get("total_energy_drift_recent"))
         energy_drift_window_steps = _safe_int(output_snapshot.get("total_energy_drift_window_steps"))
-        ensemble = str(live.get("ensemble") or "unknown").lower()
         drift_mode = str(physics.get("use_total_energy_drift_for_alerts_when") or "nve_only").lower()
         drift_enabled = drift_mode == "always" or (drift_mode == "nve_only" and ensemble == "nve")
-        if drift_enabled and energy_drift_recent is not None and energy_drift_window_steps >= 10:
+        drift_warn = _safe_float(physics.get("total_energy_drift_warn_per_1000_steps"))
+        drift_severe = _safe_float(physics.get("total_energy_drift_severe_per_1000_steps"))
+        if (
+            drift_enabled
+            and energy_drift_recent is not None
+            and energy_drift_window_steps >= 10
+            and signal_levels.get("nve_energy_drift", "healthy") == "healthy"
+            and signal_levels.get("conserved_energy_drift", "healthy") == "healthy"
+        ):
             drift_abs = abs(energy_drift_recent)
-            if drift_abs >= (_safe_float(physics.get("total_energy_drift_severe_per_1000_steps")) or float("inf")):
-                add_issue("warning", "Recent total energy drift is too large for this run.", category="physics")
-            elif drift_abs >= (_safe_float(physics.get("total_energy_drift_warn_per_1000_steps")) or float("inf")):
-                add_issue("watch", "Recent total energy drift is increasing.", category="physics")
+            legacy_drift_status = "healthy"
+            if drift_abs >= (drift_severe or float("inf")):
+                legacy_drift_status = "warning"
+            elif drift_abs >= (drift_warn or float("inf")):
+                legacy_drift_status = "watch"
+            if legacy_drift_status != "healthy":
+                why_items.append(
+                    _why_item(
+                        "Energy Drift",
+                        measured=f"{drift_abs:.6f} a.u./1000 steps",
+                        thresholds=f"watch >= {drift_warn:.6f} · severe >= {drift_severe:.6f}",
+                        detail=f"{ensemble.upper()} mode, window {energy_drift_window_steps} steps",
+                        suggestion=(
+                            f"Reduce TIMESTEP_FS {timestep_fs:.2f} -> {max((timestep_fs or 0.5) / 2.0, 0.1):.2f} fs and rerun from the last stable structure."
+                            if timestep_fs is not None
+                            else "Reduce TIMESTEP_FS to 0.25 fs and rerun from the last stable structure."
+                        ),
+                        status=legacy_drift_status,
+                    )
+                )
+                add_issue(
+                    legacy_drift_status,
+                    "Recent total energy drift is too large for this run." if legacy_drift_status == "warning" else "Recent total energy drift is increasing.",
+                    category="physics",
+                )
 
         eta_hours = (estimated_remaining_seconds / 3600.0) if estimated_remaining_seconds is not None else None
         total_runtime_hours = (estimated_total_runtime_seconds / 3600.0) if estimated_total_runtime_seconds is not None else None
+        eta_warn_hours = _safe_float(cost.get("eta_warn_hours"))
+        eta_severe_hours = _safe_float(cost.get("eta_severe_hours"))
         if eta_hours is not None:
-            if eta_hours >= (_safe_float(cost.get("eta_severe_hours")) or float("inf")):
+            why_items.append(
+                _why_item(
+                    "Program ETA",
+                    measured=f"{eta_hours:.2f} h remaining",
+                    thresholds=f"watch >= {eta_warn_hours:.2f} h · severe >= {eta_severe_hours:.2f} h",
+                    detail="Computed from recent median program cpu_time_per_step.",
+                    status="warning" if eta_hours >= (eta_severe_hours or float('inf')) else ("watch" if eta_hours >= (eta_warn_hours or float('inf')) else "healthy"),
+                )
+            )
+        if eta_hours is not None:
+            if eta_hours >= (eta_severe_hours or float("inf")):
                 add_issue("warning", "The remaining ETA is in the severe cost range.", category="cost")
-            elif eta_hours >= (_safe_float(cost.get("eta_warn_hours")) or float("inf")):
+            elif eta_hours >= (eta_warn_hours or float("inf")):
                 add_issue("watch", "The remaining ETA is in the warning cost range.", category="cost")
         if total_runtime_hours is not None:
             if total_runtime_hours >= (_safe_float(cost.get("total_walltime_severe_hours")) or float("inf")):
@@ -3859,8 +6371,43 @@ def evaluate_cp2k_aimd_health(
         "estimated_remaining_seconds": estimated_remaining_seconds,
         "estimated_total_runtime_seconds": estimated_total_runtime_seconds,
         "estimated_core_hours": estimated_core_hours,
+        "why_items": _sort_aimd_why_items(why_items),
+        "diagnostics": diagnostics,
         "health_message": _derive_health_message(recommendation, reasons),
     }
+
+
+def _merge_spec_and_aimd_health(
+    decision: dict[str, Any],
+    *,
+    report_status: str,
+    report_reasons: list[str],
+) -> dict[str, Any]:
+    merged = dict(decision)
+    reasons = [str(item) for item in merged.get("reasons") or [] if str(item).strip()]
+    reasons.extend(str(item) for item in report_reasons if str(item).strip())
+    deduped_reasons: list[str] = []
+    for item in reasons:
+        if item not in deduped_reasons:
+            deduped_reasons.append(item)
+    merged["reasons"] = deduped_reasons
+    status = str(report_status or "").strip().upper()
+    if status == "FAILED":
+        merged["health_state"] = "failed"
+        merged["recommendation"] = "stop_and_debug"
+    elif status == "STALLED_HARD":
+        merged["health_state"] = "stalled"
+        merged["recommendation"] = "inspect_or_stop"
+    elif status == "STOP_RECOMMENDED":
+        if str(merged.get("health_state") or "") not in {"failed", "stalled", "warning"}:
+            merged["health_state"] = "warning"
+        merged["recommendation"] = "inspect_or_stop"
+    elif status == "RUNNING_WARN":
+        if str(merged.get("health_state") or "") == "healthy":
+            merged["health_state"] = "watch"
+        merged["recommendation"] = merged.get("recommendation") or "continue_watch"
+    merged["health_message"] = _derive_health_message(merged.get("recommendation"), merged.get("reasons") or [])
+    return merged
 
 
 def _recommendation_for_health_state(health_state: str, issue_categories: set[str]) -> str:
@@ -3893,7 +6440,7 @@ def _first_path_str(items) -> str | None:
 
 def _safe_int(value: Any) -> int:
     try:
-        return int(str(value).strip())
+        return int(float(str(value).strip()))
     except Exception:
         return 0
 
@@ -4040,6 +6587,23 @@ def _cp2k_context_for_run(run: RunRecord) -> dict[str, Any] | None:
     context_path = Path(run.inputs_dir) / context_file
     payload = _load_json_mapping(context_path)
     return payload or None
+
+
+def _needs_cp2k_detail_backfill(run: RunRecord) -> bool:
+    if str(run.software or "").lower() != "cp2k":
+        return False
+    if str(run.status or "").lower() not in {"completed", "cancelled"}:
+        return False
+    live = _normalize_live_monitor(run.live_monitor)
+    health_decision = live.get("health_decision") if isinstance(live.get("health_decision"), dict) else {}
+    task_id = _cp2k_task_id_for_run(run)
+    is_aimd = bool(live.get("is_aimd")) or bool(task_id and task_id.startswith("aimd_"))
+    if is_aimd:
+        if live.get("temperature_target_k") is None:
+            return True
+        if not isinstance(live.get("aimd_diagnostics"), dict) or not live.get("aimd_diagnostics"):
+            return True
+    return not bool(health_decision)
 
 
 def _load_json_mapping(path: Path) -> dict[str, Any]:

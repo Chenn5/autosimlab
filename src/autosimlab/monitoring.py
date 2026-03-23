@@ -572,7 +572,12 @@ def _normalize_kind(value: Any) -> str:
 def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
     target_steps: int | None = None
     temperature_target_k: float | None = None
+    pressure_target_bar: float | None = None
     timestep_fs: float | None = None
+    thermo_timecon_fs: float | None = None
+    baro_timecon_fs: float | None = None
+    max_scf: int | None = None
+    atom_count = 0
     explicit_ensemble: str | None = None
     thermostat_hint = False
     barostat_hint = False
@@ -610,8 +615,17 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
                 if section in {"BAROSTAT", "BAROSTAT_THERMOSTAT", "FLEXIBLE_CELL", "CELL", "CELL_REF"}:
                     barostat_hint = True
             continue
+        if "COORD" in section_stack:
+            parts = line.split()
+            if len(parts) >= 4 and re.match(r"^[A-Za-z][A-Za-z0-9_+-]*$", parts[0]):
+                atom_count += 1
+            continue
         if upper.startswith("RUN_TYPE") and "GLOBAL" in section_stack:
             run_type = upper.split(None, 1)[1] if " " in upper else ""
+        if upper.startswith("MAX_SCF") and "SCF" in section_stack:
+            match = re.search(r"\bMAX_SCF\s+([+-]?\d+)", upper)
+            if match:
+                max_scf = int(match.group(1))
         in_md = "MOTION" in section_stack and "MD" in section_stack
         if not in_md:
             continue
@@ -622,12 +636,44 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
                 target_steps = int(match.group(1))
             continue
         if upper.startswith("TEMPERATURE"):
-            match = re.search(r"\bTEMPERATURE\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
+            match = re.search(r"\bTEMPERATURE(?:\s+\[([A-Z]+)\])?\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
             if match:
-                temperature_target_k = _safe_float(match.group(1).replace("D", "E"))
+                temperature_target_k = _safe_float(match.group(2).replace("D", "E"))
+            continue
+        if upper.startswith("PRESSURE"):
+            match = re.search(r"\bPRESSURE(?:\s+\[([A-Z]+)\])?\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
+            if match:
+                value = _safe_float(match.group(2).replace("D", "E"))
+                unit = (match.group(1) or "BAR").strip().upper()
+                if value is not None:
+                    factors = {
+                        "BAR": 1.0,
+                        "BARS": 1.0,
+                        "KBAR": 1000.0,
+                        "MBAR": 0.001,
+                        "PA": 1.0e-5,
+                        "KPA": 0.01,
+                        "MPA": 10.0,
+                        "GPA": 10000.0,
+                        "ATM": 1.01325,
+                    }
+                    pressure_target_bar = value * factors.get(unit, 1.0)
             continue
         if upper.startswith("TIMESTEP"):
             timestep_fs = _parse_cp2k_timestep_fs(upper)
+            continue
+        if upper.startswith("TIMECON"):
+            match = re.search(r"\bTIMECON(?:\s+\[([A-Z]+)\])?\s+([-+]?\d+(?:\.\d+)?(?:[ED][-+]?\d+)?)", upper)
+            if match:
+                value = _safe_float(match.group(2).replace("D", "E"))
+                unit = (match.group(1) or "FS").strip().upper()
+                if value is not None:
+                    scale = 1000.0 if unit in {"PS", "PICOSECONDS"} else 1.0
+                    converted = value * scale
+                    if any(section in section_stack for section in {"CSVR", "NOSE", "THERMOSTAT", "TEMP_CONTROL"}):
+                        thermo_timecon_fs = converted
+                    elif any(section in section_stack for section in {"BAROSTAT", "BAROSTAT_THERMOSTAT"}):
+                        baro_timecon_fs = converted
             continue
         if upper.startswith("ENSEMBLE"):
             explicit_ensemble = upper.split(None, 1)[1] if " " in upper else ""
@@ -653,7 +699,12 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
         "is_aimd": is_aimd or bool(re.search(r"(?is)&MOTION\b.*&MD\b", text)),
         "target_steps": target_steps,
         "temperature_target_k": temperature_target_k,
+        "pressure_target_bar": pressure_target_bar,
         "timestep_fs": timestep_fs,
+        "thermo_timecon_fs": thermo_timecon_fs,
+        "baro_timecon_fs": baro_timecon_fs,
+        "max_scf": max_scf,
+        "atom_count": atom_count or None,
         "ensemble": ensemble,
         "raw_text": text,
     }
@@ -668,7 +719,12 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
         "is_aimd": facts["is_aimd"],
         "target_steps": target_steps,
         "temperature_target_k": temperature_target_k,
+        "pressure_target_bar": pressure_target_bar,
         "timestep_fs": timestep_fs,
+        "thermo_timecon_fs": thermo_timecon_fs,
+        "baro_timecon_fs": baro_timecon_fs,
+        "max_scf": max_scf,
+        "atom_count": atom_count or None,
         "ensemble": ensemble,
     }
 

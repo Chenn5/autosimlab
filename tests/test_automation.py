@@ -222,11 +222,17 @@ def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
     nvt = automation_module._parse_cp2k_aimd_metadata(
         "\n".join(
             [
+                "&SUBSYS",
+                "  &COORD",
+                "    H 0.0 0.0 0.0",
+                "    H 0.7 0.0 0.0",
+                "  &END COORD",
+                "&END SUBSYS",
                 "&MOTION",
                 "  &MD",
                 "    STEPS 100",
                 "    TIMESTEP [fs] 0.5",
-                "    TEMPERATURE 450",
+                "    TEMPERATURE [K] 450",
                 "    &THERMOSTAT",
                 "    &END THERMOSTAT",
                 "  &END MD",
@@ -262,9 +268,11 @@ def test_parse_cp2k_aimd_metadata_extracts_temperature_and_ensemble() -> None:
     assert nvt["is_aimd"] is True
     assert nvt["target_steps"] == 100
     assert nvt["temperature_target_k"] == 450.0
+    assert nvt["atom_count"] == 2
     assert nvt["timestep_fs"] == 0.5
     assert nvt["ensemble"] == "nvt"
     assert npt["ensemble"] == "npt"
+    assert npt["pressure_target_bar"] == 1.0
     assert nve["ensemble"] == "nve"
     assert unknown["is_aimd"] is False
     assert unknown["ensemble"] == "unknown"
@@ -514,6 +522,455 @@ def test_evaluate_cp2k_aimd_health_uses_cost_only_warning_and_nve_drift() -> Non
     assert nve_drift["health_state"] == "warning"
     assert nve_drift["recommendation"] == "inspect_or_stop"
     assert nvt_same_drift["health_state"] == "healthy"
+
+
+def test_evaluate_cp2k_aimd_health_records_actionable_temperature_adjustment_hint() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nvt",
+        temperature_target_k=300.0,
+        timestep_fs=0.5,
+        thermo_timecon_fs=100.0,
+    )
+    live["current_step"] = 40
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 60.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+
+    decision = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 40,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "temperature_current_k": 360.0,
+            "scf_warning_count_warn_window": 0,
+            "scf_warning_count_severe_window": 0,
+            "scf_warning_count_recent": 0,
+            "ppn": 64,
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    temp_item = next(item for item in decision["why_items"] if item["title"] == "Temperature Drift")
+    assert decision["health_state"] == "warning"
+    assert "THERMO_TIMECON_FS 100.0 -> 50.0 fs" in temp_item["suggestion"]
+    assert "TIMESTEP_FS 0.50 -> 0.25 fs" in temp_item["suggestion"]
+
+
+def test_parse_cp2k_live_snapshot_normalizes_cumulative_used_time(tmp_path: Path) -> None:
+    (tmp_path / "SiC.ener").write_text(
+        "\n".join(
+            [
+                "# header",
+                "1 1.0 0.1 300.0 -10.0 0.0 60.0",
+                "2 2.0 0.1 301.0 -10.1 0.0 120.0",
+                "3 3.0 0.1 302.0 -10.2 0.0 180.0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    snapshot = automation_module._parse_cp2k_live_snapshot(
+        tmp_path,
+        ensemble="nve",
+        timestep_fs=1.0,
+        atom_count=8,
+        scf_warn_window_steps=10,
+        scf_severe_window_steps=10,
+        fatal_patterns=[],
+    )
+
+    assert snapshot["current_step"] == 3
+    assert snapshot["cpu_time_per_step"] == 60.0
+    assert snapshot["cpu_time_per_step_median_recent"] == 60.0
+    assert snapshot["diagnostics"]["walltime"]["series_kind"] == "cumulative"
+
+
+def test_evaluate_cp2k_aimd_health_prioritizes_scf_before_late_energy_signals() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nvt",
+        temperature_target_k=300.0,
+        timestep_fs=0.5,
+        atom_count=64,
+    )
+    live["current_step"] = 50
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 60.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+
+    decision = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 50,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "temperature_current_k": 420.0,
+            "scf_warning_count_warn_window": 3,
+            "scf_warning_count_severe_window": 3,
+            "scf_warning_count_recent": 3,
+            "ppn": 64,
+            "diagnostics": {
+                "atom_count": 64,
+                "ensemble": "nvt",
+                "temperature": {
+                    "reference_k": 300.0,
+                    "theoretical_sigma_k": 26.516504294495533,
+                    "average_delta_k": 95.0,
+                    "std_k": 100.0,
+                    "drift_k_per_ps": 18.0,
+                    "spike_k": 320.0,
+                    "spike_step": 48,
+                },
+                "energy": {
+                    "potential_sigma_au": 0.01,
+                    "potential_spike_au": 0.25,
+                    "potential_spike_step": 48,
+                    "potential_early_late_delta_au": 0.0,
+                    "conserved_energy_total_drift_au": 0.0,
+                    "nve_energy_drift_mev_atom_ps": None,
+                },
+                "walltime": {
+                    "mean_s": 60.0,
+                    "std_s": 5.0,
+                    "max_s": 110.0,
+                    "max_step": 47,
+                    "trend_s_per_step": 0.2,
+                    "series_kind": "per_step",
+                    "points": 50,
+                },
+                "scf": {
+                    "points": 50,
+                    "not_converged_count": 0,
+                    "not_converged_steps": [],
+                    "iteration_mean": 10.0,
+                    "iteration_std": 2.0,
+                    "iteration_trend_per_step": 0.25,
+                    "iteration_outlier_steps": [47, 48],
+                    "outer_scf_total": 8,
+                    "outer_scf_fraction": 0.16,
+                    "last_scf_iterations": 22,
+                },
+                "pressure": {},
+                "cell": {},
+                "trajectory": {},
+            },
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    assert decision["health_state"] == "warning"
+    assert "SCF iterations and walltime are both worsening" in decision["reasons"][0]
+    assert any("Potential-energy and temperature spikes coincide" in item for item in decision["reasons"][1:])
+    why_titles = [item["title"] for item in decision["why_items"]]
+    assert why_titles.index("SCF Iterations") < why_titles.index("Temperature Mean")
+    assert why_titles.index("Walltime Trend") < why_titles.index("Potential Energy Spike")
+
+
+def test_evaluate_cp2k_aimd_health_does_not_raise_standalone_nve_temperature_drift() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nve",
+        timestep_fs=0.5,
+        atom_count=64,
+    )
+    live["current_step"] = 40
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 60.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+
+    decision = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 40,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "ppn": 64,
+            "diagnostics": {
+                "atom_count": 64,
+                "ensemble": "nve",
+                "temperature": {
+                    "reference_k": 300.0,
+                    "theoretical_sigma_k": 26.5,
+                    "drift_k_per_ps": 18.0,
+                },
+                "energy": {
+                    "nve_energy_drift_mev_atom_ps": None,
+                },
+                "walltime": {},
+                "scf": {},
+                "pressure": {},
+                "cell": {},
+                "trajectory": {},
+            },
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    assert decision["health_state"] == "healthy"
+    assert all(item["title"] != "Temperature Drift" for item in decision["why_items"])
+
+
+def test_pressure_comparison_is_disabled_when_stress_unit_is_unknown(tmp_path: Path) -> None:
+    (tmp_path / "SiC-stress.dat").write_text("1 1.5\n2 1.2\n3 1.1\n4 1.0\n", encoding="utf-8")
+
+    summary = automation_module._analyze_cp2k_pressure_summary(tmp_path / "SiC-stress.dat", target_pressure_bar=1.0)
+
+    assert summary["comparison_ready"] is False
+    assert summary["target_delta"] is None
+
+
+def test_build_distance_thresholds_uses_adaptive_pair_thresholds() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    frames = []
+    for index in range(60):
+        distance = 1.95 + (0.01 if index % 2 else -0.01)
+        frames.append(
+            {
+                "frame_index": index + 1,
+                "step_index": index + 1,
+                "atom_count": 2,
+                "elements": ["Li", "O"],
+                "positions": [(0.0, 0.0, 0.0), (distance, 0.0, 0.0)],
+                "cell_matrix": None,
+            }
+        )
+
+    payload = automation_module._build_distance_thresholds(frames, cell_rows=[], atom_count_hint=2, rules=rules)
+    pair = ("Li", "O")
+
+    assert payload["thresholds"][pair] > automation_module._hard_floor_distance(pair, factor=0.5)
+    assert payload["meta"][pair]["source"] == "adaptive"
+
+
+def test_analyze_cp2k_trajectory_summary_flags_pair_specific_distance_anomaly(tmp_path: Path) -> None:
+    lines = []
+    for index in range(70):
+        distance = 1.95 + (0.01 if index % 2 else -0.01)
+        if index >= 68:
+            distance = 0.80
+        lines.extend(
+            [
+                "2",
+                f"step {index + 1}",
+                "Li 0.0 0.0 0.0",
+                f"O {distance:.3f} 0.0 0.0",
+            ]
+        )
+    path = tmp_path / "traj.extxyz"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    summary = automation_module._analyze_cp2k_trajectory_summary(
+        path,
+        cell_rows=[],
+        atom_count_hint=2,
+        rules=rules,
+    )
+
+    assert summary["adaptive_threshold_count"] >= 1
+    assert summary["distance_anomaly_count"] >= 1
+    assert summary["worst_distance_pair"] == "Li-O"
+    assert summary["worst_distance_anomaly_angstrom"] == 0.8
+    assert summary["worst_distance_threshold_angstrom"] > 0.8
+
+
+def test_cp2k_spec_aimd_monitor_uses_advanced_health_reasoning(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "MD| Step number 1",
+                "SCF run converged in 8 steps",
+                "MD| Step number 2",
+                "SCF run converged in 11 steps",
+                "MD| Step number 3",
+                "SCF run NOT converged after 80 steps",
+            ]
+        )
+        + "\n",
+        f"{project}.ener": "# header\n1 0.5 0.1 300.0 -10.0 0.0 60.0\n2 1.0 0.1 301.0 -10.1 0.0 62.0\n3 1.5 0.1 420.0 -8.5 0.0 140.0\n",
+        f"{project}.restart": "restart\n",
+        f"{project}-pos.extxyz": "\n".join(
+            [
+                "2",
+                "step 1",
+                "H 0.0 0.0 0.0",
+                "H 0.7 0.0 0.0",
+                "2",
+                "step 2",
+                "H 0.0 0.0 0.0",
+                "H 0.7 0.0 0.0",
+                "2",
+                "step 3",
+                "H 0.0 0.0 0.0",
+                "H 0.6 0.0 0.0",
+            ]
+        )
+        + "\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 240, "mtime": 10},
+        f"{project}.ener": {"size": 180, "mtime": 10},
+        f"{project}.restart": {"size": 20, "mtime": 10},
+        f"{project}-pos.extxyz": {"size": 180, "mtime": 10},
+    }
+
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["cp2k_task_id"] == "aimd_nvt_gamma"
+    assert run.live_monitor["health_state"] == "failed"
+    assert "unconverged SCF" in run.live_monitor["reasons"][0]
+    assert run.live_monitor["health_decision"]["why_items"]
+
+
+def test_get_run_detail_backfills_completed_cp2k_aimd_monitor_from_local_outputs(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.out").write_text("MD| Step number 3\nSCF run converged in 9 steps\nPROGRAM ENDED AT\n", encoding="utf-8")
+    (raw_dir / f"{project}.ener").write_text(
+        "# header\n1 0.5 0.1 300.0 -10.0 0.0 60.0\n2 1.0 0.1 301.0 -10.1 0.0 62.0\n3 1.5 0.1 302.0 -10.2 0.0 61.0\n",
+        encoding="utf-8",
+    )
+    (raw_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
+    (raw_dir / f"{project}-pos.extxyz").write_text(
+        "2\nstep 1\nH 0 0 0\nH 0.7 0 0\n2\nstep 2\nH 0 0 0\nH 0.71 0 0\n2\nstep 3\nH 0 0 0\nH 0.72 0 0\n",
+        encoding="utf-8",
+    )
+    run.status = "completed"
+    run.live_monitor = {
+        "monitor_kind": "cp2k_aimd",
+        "task_family": "aimd",
+        "is_aimd": True,
+        "ensemble": "nvt",
+    }
+    repo.update_run(run)
+
+    detail = service.get_run_detail(run.run_id)
+
+    assert detail["live_monitor"]["temperature_target_k"] == 300.0
+    assert detail["live_monitor"]["health_decision"]["available"] is True
+    assert detail["live_monitor"]["aimd_diagnostics"]["temperature"]["reference_k"] == 300.0
+    assert detail["live_monitor"]["current_step"] == 3
+
+
+def test_get_run_detail_backfills_temperature_target_from_cp2k_output_when_inputs_are_missing(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.out").write_text(
+        "\n".join(
+            [
+                " MD_PAR| Ensemble type                                                       NVT",
+                " MD_PAR| Temperature [K]                                              300.000000",
+                " MD_PAR| Time step [fs]                                                 0.500000",
+                " MD| Step number 3",
+                " SCF run converged in 9 steps",
+                " PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (raw_dir / f"{project}.ener").write_text(
+        "# header\n1 0.5 0.1 300.0 -10.0 0.0 60.0\n2 1.0 0.1 301.0 -10.1 0.0 62.0\n3 1.5 0.1 302.0 -10.2 0.0 61.0\n",
+        encoding="utf-8",
+    )
+    inputs_dir = Path(run.inputs_dir)
+    if inputs_dir.exists():
+        for child in sorted(inputs_dir.rglob("*"), reverse=True):
+            if child.is_file():
+                child.unlink()
+            elif child.is_dir():
+                child.rmdir()
+        inputs_dir.rmdir()
+    run.status = "completed"
+    run.live_monitor = {
+        "monitor_kind": "cp2k_aimd",
+        "task_family": "aimd",
+        "is_aimd": True,
+        "ensemble": "nvt",
+    }
+    repo.update_run(run)
+
+    detail = service.get_run_detail(run.run_id)
+
+    assert detail["live_monitor"]["temperature_target_k"] == 300.0
+    assert detail["live_monitor"]["timestep_fs"] == 0.5
 
 
 def test_cp2k_automation_flow_completes_without_postprocessing(tmp_path: Path) -> None:
@@ -805,7 +1262,7 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     broker.runner.job_state = "R"
     [run] = service.poll_runs(run.run_id)
     broker.runner.fetch_payloads = {
-        "SiC.ener": "# header\n1 1.0 0.1 300.0 -10.0 0.0 0.0\n2 2.0 0.1 301.0 -10.5 0.0 0.0\n3 3.0 0.1 302.0 -11.0 0.0 0.0\n",
+        "SiC.ener": "# header\n1 1.0 0.1 300.0 -10.0 0.0 60.0\n2 2.0 0.1 301.0 -10.5 0.0 60.0\n3 3.0 0.1 302.0 -11.0 0.0 60.0\n",
         "job.pbs": "#!/bin/bash\n",
     }
     broker.runner.monitor_files = {"SiC.ener": {"size": 120, "mtime": 10}}
@@ -818,11 +1275,19 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert run.live_monitor["simulated_time_current_fs"] == 1.5
     assert run.live_monitor["simulated_time_target_fs"] == 5.0
     assert run.live_monitor["progress_percent"] == 30.0
+    assert run.live_monitor["health_decision"]["health_state"] == "healthy"
+    assert run.live_monitor["health_decision"]["recommendation"] == "continue"
+    assert run.live_monitor["ionic_progress"]["current_step"] == 3
+    assert run.live_monitor["ionic_progress"]["target_steps"] == 10
+    assert run.live_monitor["ionic_progress"]["temperature_current_k"] == 302.0
+    assert run.live_monitor["electronic_progress"]["energy_current_au"] == -11.0
+    assert run.live_monitor["cpu_time_per_step"] == 60.0
+    assert run.live_monitor["cpu_time_per_step_median_recent"] == 60.0
 
     run.live_monitor["last_progress_at"] = "2026-03-15T00:01:00+00:00"
     repo.update_run(run)
     monkeypatch.setattr(automation_module, "_utcnow", lambda: "2026-03-15T00:03:00+00:00")
-    broker.runner.fetch_payloads["SiC.ener"] = "# header\n1 1.0 0.1 300.0 -10.0 0.0 0.0\n2 2.0 0.1 301.0 -10.5 0.0 0.0\n3 3.0 0.1 302.0 -11.0 0.0 0.0\n4 4.0 0.1 303.0 -11.5 0.0 0.0\n5 5.0 0.1 304.0 -12.0 0.0 0.0\n"
+    broker.runner.fetch_payloads["SiC.ener"] = "# header\n1 1.0 0.1 300.0 -10.0 0.0 60.0\n2 2.0 0.1 301.0 -10.5 0.0 60.0\n3 3.0 0.1 302.0 -11.0 0.0 60.0\n4 4.0 0.1 303.0 -11.5 0.0 60.0\n5 5.0 0.1 304.0 -12.0 0.0 60.0\n"
     broker.runner.monitor_files = {"SiC.ener": {"size": 220, "mtime": 20}}
     [run] = service.monitor_live_runs(run.run_id)
     assert run.live_monitor["current_step"] == 5
@@ -844,6 +1309,12 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert detail["step_metrics"][1]["step_index"] == 4
     assert detail["live_monitor"]["recommendation"] == "continue"
     assert detail["live_monitor"]["reasons"] == ["AIMD ionic steps are progressing normally."]
+    assert detail["live_monitor"]["health_decision"]["health_state"] == "healthy"
+    why_titles = {item["title"] for item in detail["live_monitor"]["health_decision"]["why_items"]}
+    assert "Program ETA" in why_titles
+    assert "Step Duration" in why_titles
+    assert detail["live_monitor"]["ionic_progress"]["average_step_duration_seconds"] == 60.0
+    assert detail["live_monitor"]["electronic_progress"]["energy_current_au"] == -12.0
 
 
 def test_cp2k_live_monitor_prefers_spec_monitor_when_task_metadata_is_present(tmp_path: Path) -> None:
@@ -883,6 +1354,12 @@ def test_cp2k_live_monitor_prefers_spec_monitor_when_task_metadata_is_present(tm
     assert str(run.live_monitor["main_output_path"]).endswith(f"{project}.out")
     assert str(run.live_monitor["band_path"]).endswith(f"{project}.bs")
     assert run.live_monitor["cp2k_monitor_status"] == "FINISHED_OK"
+    assert run.live_monitor["health_decision"]["health_state"] == "healthy"
+    assert run.live_monitor["health_decision"]["recommendation"] == "continue"
+    assert run.live_monitor["health_decision"]["why_items"] == []
+    assert run.live_monitor["electronic_progress"]["scf_iteration"] == 12
+    assert run.live_monitor["artifact_readiness"]["required_ready_count"] == run.live_monitor["progress_current"]
+    assert run.live_monitor["artifact_readiness"]["required_count"] == run.live_monitor["progress_total"]
     event_types = [item.event_type for item in repo.list_events(run.run_id)]
     assert "run.monitor_status" in event_types
 

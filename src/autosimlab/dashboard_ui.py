@@ -804,6 +804,104 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 16px;
     }
 
+    .run-detail-tabs {
+      display: grid;
+      gap: 12px;
+    }
+
+    .run-detail-tab-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .run-detail-tab {
+      appearance: none;
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 999px;
+      background: rgba(255,255,255,0.03);
+      color: var(--text-main);
+      padding: 8px 12px;
+      font-size: 13px;
+      line-height: 1.2;
+      cursor: pointer;
+    }
+
+    .run-detail-tab:hover {
+      background: rgba(255,255,255,0.06);
+    }
+
+    .run-detail-tab.active {
+      background: rgba(15, 118, 110, 0.2);
+      border-color: rgba(45, 212, 191, 0.35);
+      color: #d8fff7;
+    }
+
+    .run-detail-tab-panel {
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: var(--radius-sm);
+      background: rgba(15, 23, 42, 0.22);
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .run-detail-columns {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+
+    .run-detail-column {
+      display: grid;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .run-inline-details,
+    .run-detail-subgroup {
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: var(--radius-sm);
+      background: rgba(15, 23, 42, 0.24);
+      overflow: hidden;
+    }
+
+    .run-inline-details summary,
+    .run-detail-subgroup summary {
+      cursor: pointer;
+      list-style: none;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .run-inline-details summary::-webkit-details-marker,
+    .run-detail-subgroup summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .run-inline-details[open] summary,
+    .run-detail-subgroup[open] summary {
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+
+    .run-inline-details-body,
+    .run-detail-subgroup-body {
+      padding: 12px 14px 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .run-detail-subgroup-summary {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+
     .run-key-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -883,7 +981,8 @@ DASHBOARD_HTML = """<!doctype html>
       .mobile-nav-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .run-detail-header { flex-direction: column; align-items: stretch; }
       .run-summary-grid,
-      .run-key-grid { grid-template-columns: 1fr; }
+      .run-key-grid,
+      .run-detail-columns { grid-template-columns: 1fr; }
       .run-detail-action-group { justify-content: flex-start; }
     }
   </style>
@@ -961,9 +1060,8 @@ DASHBOARD_HTML = """<!doctype html>
                     <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
                     <button id="runLocalDataOpenButton" class="button">Open Local Runs Folder</button>
                   </div>
-                  <div class="muted" style="font-size: 13px;">Delete actions remove only local tracking and local downloaded/generated files.</div>
                 </div>
-                <div id="runLocalDataMeta" class="muted" style="font-size: 12px; margin-bottom: 14px;">Local runs data: -</div>
+                <div id="runLocalDataMeta" class="muted" style="display:none"></div>
                 <div id="runImportForm" class="form-grid-inner hidden">
                   <div class="run-import-grid">
                     <div class="form-group">
@@ -1390,8 +1488,11 @@ DASHBOARD_HTML = """<!doctype html>
       localRunsDataDir: "",
       localRunsDbPath: "",
       selectedRunId: null,
+      selectedRunDetail: null,
       mobileRunView: "list",
       runDetailSections: {},
+      runDetailTab: null,
+      runDiagnosticsTab: null,
       snapshotRetryTimer: null,
       mobileMode: false,
       mobileFocus: "runs",
@@ -1870,6 +1971,26 @@ DASHBOARD_HTML = """<!doctype html>
     function setRunDetailSectionOpen(sectionId, open) {
       state.runDetailSections[sectionId] = Boolean(open);
     }
+
+    function getRunDetailTab(defaultTab, availableTabs) {
+      const available = new Set((availableTabs || []).map(item => item.id));
+      if (state.runDetailTab && available.has(state.runDetailTab)) return state.runDetailTab;
+      return available.has(defaultTab) ? defaultTab : ((availableTabs || [])[0]?.id || null);
+    }
+
+    function setRunDetailTab(tabId) {
+      state.runDetailTab = tabId || null;
+    }
+
+    function getRunDiagnosticsTab(defaultTab, availableTabs) {
+      const available = new Set((availableTabs || []).map(item => item.id));
+      if (state.runDiagnosticsTab && available.has(state.runDiagnosticsTab)) return state.runDiagnosticsTab;
+      return available.has(defaultTab) ? defaultTab : ((availableTabs || [])[0]?.id || null);
+    }
+
+    function setRunDiagnosticsTab(tabId) {
+      state.runDiagnosticsTab = tabId || null;
+    }
     function renderRunDetailEmpty(message) {
       updateElementHTML(
         els.runDetail,
@@ -1883,12 +2004,6 @@ DASHBOARD_HTML = """<!doctype html>
       );
     }
     function renderRunLocalDataMeta() {
-      const dir = state.localRunsDataDir || "-";
-      const db = state.localRunsDbPath || "-";
-      updateElementHTML(
-        els.runLocalDataMeta,
-        `Local runs data: <code>${escapeHtml(dir)}</code><br>DB: <code>${escapeHtml(db)}</code>`,
-      );
       if (els.runLocalDataOpenButton) {
         els.runLocalDataOpenButton.disabled = !state.localRunsDataDir;
       }
@@ -2772,7 +2887,6 @@ DASHBOARD_HTML = """<!doctype html>
       const html = state.runGroups.map(group => {
         const importedChip = group.is_imported ? `<span class="template-chip">imported</span>` : "";
         const attemptsChip = `<span class="template-chip">${escapeHtml(`${group.attempt_count} attempt${group.attempt_count === 1 ? "" : "s"}`)}</span>`;
-        const targetChips = (group.targets || []).map(renderTargetChip).join("");
         const headerActions = `
           <div class="run-card-actions">
             <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
@@ -2786,7 +2900,6 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="run-attempt-row${active}" data-run-action="select-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">
               <div>
                 <div class="target-name" style="font-size:14px; margin-bottom:6px">${escapeHtml(run.job_name || run.run_id)}</div>
-                <div class="template-chip-row" style="margin-top:0; margin-bottom:6px;">${renderTargetChip(run.target || "-")}</div>
                 <div class="target-meta">${escapeHtml(displayRunStatus(run.status))} • queue ${escapeHtml(run.queue || "-")}</div>
                 <div class="target-meta">Run ${escapeHtml(run.run_id)} • job ${escapeHtml(run.job_id || "-")}</div>
                 <div class="target-meta">Created ${escapeHtml(createdAt)}${run.is_imported ? " • imported" : ""}</div>
@@ -2803,8 +2916,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div>
                 <div class="target-name">${escapeHtml(group.project_name)}</div>
                 <div class="target-meta">${escapeHtml(String(group.software || "-").toUpperCase())}</div>
-                <div class="target-meta">Project source: ${escapeHtml(group.project_source || "-")}</div>
-                <div class="template-chip-row">${attemptsChip}${targetChips}${importedChip}</div>
+                <div class="template-chip-row">${attemptsChip}${importedChip}</div>
               </div>
               ${headerActions}
             </div>
@@ -2822,8 +2934,10 @@ DASHBOARD_HTML = """<!doctype html>
         const detail = await res.json();
         if (!res.ok) throw new Error(detail.error || `Failed to load run ${runId}`);
         if (runId !== state.selectedRunId) return;
+        state.selectedRunDetail = detail;
         renderRunDetail(detail);
       } catch (err) {
+        state.selectedRunDetail = null;
         renderRunDetailEmpty(String(err));
       }
     }
@@ -2901,6 +3015,25 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function hasDisplayValue(value) {
+      if (value === null || value === undefined) return false;
+      if (typeof value === "number") return !Number.isNaN(value);
+      if (typeof value === "boolean") return true;
+      if (Array.isArray(value)) return value.length > 0;
+      if (typeof value === "object") return Object.keys(value).length > 0;
+      const text = String(value).trim();
+      return Boolean(text && text !== "-" && text !== "- / -" && text !== "undefined" && text !== "null");
+    }
+
+    function renderRunKeyGridFromEntries(entries, emptyText = "No structured data yet.") {
+      const items = (entries || [])
+        .filter((entry) => Array.isArray(entry) && entry.length >= 2 && hasDisplayValue(entry[1]))
+        .map(([label, value]) => renderRunKeyItem(label, String(value)));
+      return items.length
+        ? `<div class="run-key-grid">${items.join("")}</div>`
+        : `<div class="muted">${escapeHtml(emptyText)}</div>`;
+    }
+
     function renderMonitorMetricItem(metric) {
       const label = metric?.label || metric?.key || "Metric";
       const unit = metric?.unit ? ` ${metric.unit}` : "";
@@ -2911,6 +3044,124 @@ DASHBOARD_HTML = """<!doctype html>
       const status = artifact?.ready ? "Ready" : (artifact?.optional ? "Optional" : "Waiting");
       const path = artifact?.path ? `\n${artifact.path}` : "";
       return renderRunKeyItem(artifact?.label || artifact?.kind || "Artifact", `${status}${path}`);
+    }
+
+    function renderWhyItem(item) {
+      const title = item?.title || "Rule";
+      const measured = item?.measured || "-";
+      const thresholds = item?.thresholds ? `<div class="muted" style="font-size:12px;">Thresholds: ${escapeHtml(String(item.thresholds))}</div>` : "";
+      const detail = item?.detail ? `<div class="muted" style="font-size:12px;">${escapeHtml(String(item.detail))}</div>` : "";
+      const suggestion = item?.suggestion ? `<div class="muted" style="font-size:12px;"><strong>Suggested change:</strong> ${escapeHtml(String(item.suggestion))}</div>` : "";
+      const status = item?.status ? `<div class="run-summary-kicker" style="font-size:11px;">${escapeHtml(String(item.status))}</div>` : "";
+      return `
+        <div class="run-key-item">
+          ${status}
+          <span class="form-label">${escapeHtml(String(title))}</span>
+          <div class="run-key-value">${escapeHtml(String(measured))}</div>
+          ${thresholds}
+          ${detail}
+          ${suggestion}
+        </div>
+      `;
+    }
+
+    function renderAimdDiagnostics(diag) {
+      if (!diag || typeof diag !== "object" || !Object.keys(diag).length) return "";
+      const sections = [];
+      const addSection = (id, title, entries) => {
+        const visible = entries.filter(([, value]) => hasDisplayValue(value));
+        if (!visible.length) return;
+        const preview = visible.slice(0, 3).map(([label, value]) => `${label}: ${String(value)}`).join(" · ");
+        sections.push({
+          id,
+          label: title,
+          summary: preview,
+          content: renderRunKeyGridFromEntries(visible, ""),
+        });
+      };
+      const fmtList = (value) => Array.isArray(value) && value.length ? value.join(", ") : null;
+      addSection("temperature", "Temperature", [
+        ["Reference (K)", formatNumeric(diag.temperature?.reference_k, 3)],
+        ["Theory Sigma (K)", formatNumeric(diag.temperature?.theoretical_sigma_k, 3)],
+        ["Mean Delta (K)", formatNumeric(diag.temperature?.average_delta_k, 3)],
+        ["Observed Sigma (K)", formatNumeric(diag.temperature?.std_k, 3)],
+        ["Drift (K/ps)", formatNumeric(diag.temperature?.drift_k_per_ps, 3)],
+        ["Spike (K)", formatNumeric(diag.temperature?.spike_k, 3)],
+        ["Spike Step", diag.temperature?.spike_step],
+        ["Production Points", diag.temperature?.production_points],
+      ]);
+      addSection("energy", "Energy", [
+        ["Pot Sigma (a.u.)", formatNumeric(diag.energy?.potential_sigma_au, 6)],
+        ["Pot Spike (a.u.)", formatNumeric(diag.energy?.potential_spike_au, 6)],
+        ["Pot Spike Step", diag.energy?.potential_spike_step],
+        ["Early/Late Delta (a.u.)", formatNumeric(diag.energy?.potential_early_late_delta_au, 6)],
+        ["Conserved Drift (a.u.)", formatNumeric(diag.energy?.conserved_energy_total_drift_au, 6)],
+        ["NVE Drift (meV/atom/ps)", formatNumeric(diag.energy?.nve_energy_drift_mev_atom_ps, 6)],
+        ["Production Points", diag.energy?.production_points],
+      ]);
+      addSection("scf", "SCF", [
+        ["Parsed Steps", diag.scf?.points],
+        ["Not Converged", diag.scf?.not_converged_count],
+        ["Not Converged Steps", fmtList(diag.scf?.not_converged_steps)],
+        ["Iteration Mean", formatNumeric(diag.scf?.iteration_mean, 3)],
+        ["Iteration Sigma", formatNumeric(diag.scf?.iteration_std, 3)],
+        ["Trend (iter/step)", formatNumeric(diag.scf?.iteration_trend_per_step, 4)],
+        ["Outlier Steps", fmtList(diag.scf?.iteration_outlier_steps)],
+        ["OUTER_SCF Total", diag.scf?.outer_scf_total],
+        ["OUTER_SCF Fraction", formatNumeric(diag.scf?.outer_scf_fraction, 3)],
+        ["Last Iterations", diag.scf?.last_scf_iterations],
+      ]);
+      addSection("walltime", "Walltime", [
+        ["Series Kind", diag.walltime?.series_kind],
+        ["Mean (s)", formatNumeric(diag.walltime?.mean_s, 3)],
+        ["Sigma (s)", formatNumeric(diag.walltime?.std_s, 3)],
+        ["Max Step Time (s)", formatNumeric(diag.walltime?.max_s, 3)],
+        ["Max Step", diag.walltime?.max_step],
+        ["Trend (s/step)", formatNumeric(diag.walltime?.trend_s_per_step, 4)],
+        ["Points", diag.walltime?.points],
+      ]);
+      addSection("pressure", "Pressure", [
+        ["Current", formatNumeric(diag.pressure?.pressure_current, 6)],
+        ["Block Size", diag.pressure?.block_size],
+        ["Block Mean", formatNumeric(diag.pressure?.block_mean, 6)],
+        ["Block Sigma", formatNumeric(diag.pressure?.block_std, 6)],
+        ["Target Delta", formatNumeric(diag.pressure?.target_delta, 6)],
+        ["Blocks", diag.pressure?.block_count],
+        ["Unit Hint", diag.pressure?.unit_hint],
+        ["Target Compare", diag.pressure?.comparison_ready === false ? "unavailable (unknown stress unit)" : (diag.pressure?.comparison_ready === true ? "ready" : null)],
+      ]);
+      addSection("cell", "Cell", [
+        ["Volume Drift (%/ps)", formatNumeric(diag.cell?.volume_drift_percent_per_ps, 6)],
+        ["Volume Sigma", formatNumeric(diag.cell?.volume_sigma, 6)],
+        ["Volume Spike", formatNumeric(diag.cell?.volume_spike, 6)],
+        ["Volume Spike Step", diag.cell?.volume_spike_step],
+        ["Cubic Reference", diag.cell?.cubic_reference === true ? "yes" : (diag.cell?.cubic_reference === false ? "no" : null)],
+        ["Length Asymmetry (%)", hasDisplayValue(diag.cell?.max_length_asymmetry_rel) ? formatNumeric((Number(diag.cell.max_length_asymmetry_rel) || 0) * 100, 4) : null],
+        ["Length Asymmetry Step", diag.cell?.max_length_asymmetry_step],
+        ["Angle Deviation (deg)", formatNumeric(diag.cell?.max_angle_deviation_deg, 4)],
+        ["Angle Deviation Step", diag.cell?.max_angle_deviation_step],
+      ]);
+      addSection("trajectory", "Trajectory", [
+        ["Atom Count", diag.trajectory?.atom_count],
+        ["Frames Scanned", diag.trajectory?.window_frame_count],
+        ["Total Frames", diag.trajectory?.frame_count],
+        ["Check Interval", diag.trajectory?.check_interval],
+        ["Calibration Frames", diag.trajectory?.calibration_frame_count],
+        ["Adaptive Threshold Pairs", diag.trajectory?.adaptive_threshold_count],
+        ["Hard-Floor Pairs", diag.trajectory?.hard_floor_threshold_count],
+        ["Distance Anomalies", diag.trajectory?.distance_anomaly_count],
+        ["Anomaly Frames", diag.trajectory?.distance_anomaly_frame_count],
+        ["Worst Pair", diag.trajectory?.worst_distance_pair],
+        ["Worst Distance (Å)", formatNumeric(diag.trajectory?.worst_distance_anomaly_angstrom, 4)],
+        ["Worst Threshold (Å)", formatNumeric(diag.trajectory?.worst_distance_threshold_angstrom, 4)],
+        ["Worst Hard Floor (Å)", formatNumeric(diag.trajectory?.worst_distance_hard_floor_angstrom, 4)],
+        ["Min Distance (Å)", formatNumeric(diag.trajectory?.min_distance_angstrom, 4)],
+        ["Min Distance Step", diag.trajectory?.min_distance_step],
+        ["Max Displacement (Å)", formatNumeric(diag.trajectory?.max_displacement_angstrom, 4)],
+        ["Max Displacement Step", diag.trajectory?.max_displacement_step],
+      ]);
+      const activeTab = getRunDiagnosticsTab("temperature", sections);
+      return renderDiagnosticsTabs(sections, activeTab);
     }
 
     function analysisFileUrl(runId, kind, name) {
@@ -2982,6 +3233,52 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function renderRunDetailTabs(tabs, activeTabId) {
+      if (!Array.isArray(tabs) || !tabs.length) return "";
+      const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const buttons = tabs.map((item) => `
+        <button
+          class="run-detail-tab${item.id === active.id ? " active" : ""}"
+          type="button"
+          data-run-detail-action="select-detail-tab"
+          data-tab-id="${escapeHtml(item.id)}"
+        >${escapeHtml(item.label)}</button>
+      `).join("");
+      return `
+        <div class="run-detail-tabs">
+          <div class="run-detail-tab-bar">${buttons}</div>
+          <div class="run-detail-tab-panel">
+            <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
+            <div class="run-summary-meta">${escapeHtml(active.summary || "")}</div>
+            ${active.content}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderDiagnosticsTabs(tabs, activeTabId) {
+      if (!Array.isArray(tabs) || !tabs.length) return "";
+      const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const buttons = tabs.map((item) => `
+        <button
+          class="run-detail-tab${item.id === active.id ? " active" : ""}"
+          type="button"
+          data-run-detail-action="select-diagnostics-tab"
+          data-tab-id="${escapeHtml(item.id)}"
+        >${escapeHtml(item.label)}</button>
+      `).join("");
+      return `
+        <div class="run-detail-tabs">
+          <div class="run-detail-tab-bar">${buttons}</div>
+          <div class="run-detail-tab-panel">
+            <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
+            <div class="run-summary-meta">${escapeHtml(active.summary || "")}</div>
+            ${active.content}
+          </div>
+        </div>
+      `;
+    }
+
     function renderRunDetail(detail) {
       const run = detail.run || {};
       const analysis = run.analysis || {};
@@ -3001,35 +3298,100 @@ DASHBOARD_HTML = """<!doctype html>
         actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "Refresh Analysis" : "Analyze Run"}</button>`);
       }
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
-      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Local Attempt</button>`);
+      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Attempt</button>`);
       const energyChart = renderTrendChart(curves.energy_points || [], {title: "Energy vs Step", color: "#0f766e", unit: "a.u."});
       const tempChart = renderTrendChart(curves.temperature_points || [], {title: "Temperature vs Step", color: "#c2551a", unit: "K"});
-      const reasons = Array.isArray(live.reasons) ? live.reasons : [];
+      const healthDecision = live.health_decision && typeof live.health_decision === "object" ? live.health_decision : {};
+      const electronicProgress = live.electronic_progress && typeof live.electronic_progress === "object" ? live.electronic_progress : {};
+      const ionicProgress = live.ionic_progress && typeof live.ionic_progress === "object" ? live.ionic_progress : {};
+      const artifactReadiness = live.artifact_readiness && typeof live.artifact_readiness === "object" ? live.artifact_readiness : {};
+      const whyItems = Array.isArray(healthDecision.why_items) ? healthDecision.why_items : [];
+      const reasons = Array.isArray(healthDecision.reasons) && healthDecision.reasons.length
+        ? healthDecision.reasons
+        : (Array.isArray(live.reasons) ? live.reasons : []);
       const structuredMetrics = Array.isArray(live.key_metrics) ? live.key_metrics : [];
+      const diagnosticMetricExclusions = new Set([
+        "artifact_readiness",
+        "cp2k_monitor_status",
+        "energy",
+        "ensemble",
+        "estimated_core_hours",
+        "last_output_update_at",
+        "opt_step",
+        "run_type",
+        "scf_iteration",
+        "scf_warning_count_recent",
+        "simulated_time",
+        "temperature",
+      ]);
+      const diagnosticMetrics = structuredMetrics.filter((metric) => !diagnosticMetricExclusions.has(String(metric?.key || "").trim()));
       const artifacts = Array.isArray(live.artifacts) ? live.artifacts : [];
       const supportsLiveCurves = Boolean(live.supports_live_curves);
       const supportsStepMetrics = Boolean(live.supports_step_metrics);
-      const bannerStyle = decisionBannerStyle(live.health_state);
-      const recommendationText = hasLive ? recommendationLabel(live.recommendation) : "暂无实时监测数据";
+      const liveHealthState = healthDecision.health_state || live.health_state;
+      const liveRecommendation = healthDecision.recommendation || live.recommendation;
+      const liveHealthMessage = healthDecision.health_message || live.health_message;
+      const bannerStyle = decisionBannerStyle(liveHealthState);
+      const recommendationText = hasLive ? recommendationLabel(liveRecommendation) : "暂无实时监测数据";
       const healthText = hasLive
-        ? `${live.health_state || "-"}${live.health_message ? ` · ${live.health_message}` : ""}`
+        ? `${liveHealthState || "-"}${liveHealthMessage ? ` · ${liveHealthMessage}` : ""}`
         : "当前只显示任务元数据和操作。";
       const reasonsHtml = reasons.length
         ? `<div class="run-reason-list">${reasons.map(item => `<div class="run-reason-item">${escapeHtml(String(item))}</div>`).join("")}</div>`
         : "<div class='muted'>No structured reasons yet.</div>";
-      const progressKind = live.progress_kind || ((live.current_step || live.target_steps) ? "steps" : "none");
+      const progressNoteHtml = (
+        hasLive
+        && ["stalled", "watch", "warning", "failed"].includes(String(liveHealthState || "").toLowerCase())
+        && hasDisplayValue(live.last_progress_at)
+      )
+        ? `<div class="run-reason-item">${
+            String(liveHealthState || "").toLowerCase() === "stalled"
+              ? `No progress since ${escapeHtml(formatTimestamp(live.last_progress_at))}`
+              : `Last progress seen at ${escapeHtml(formatTimestamp(live.last_progress_at))}`
+          }</div>`
+        : "";
+      const derivedProgressKind = ionicProgress.available
+        ? "steps"
+        : (electronicProgress.available ? "iterations" : (artifactReadiness.available ? "artifacts" : "none"));
+      const progressKind = live.progress_kind || derivedProgressKind;
       const progressLabel = live.progress_label || "Progress";
-      const progressUnit = live.progress_unit || (progressKind === "steps" ? "step" : "");
-      const progressCurrent = live.progress_current ?? live.current_step ?? null;
-      const progressTotal = live.progress_total ?? live.target_steps ?? null;
-      const progressPercent = Number(live.progress_percent || 0);
+      const progressUnit = live.progress_unit || (
+        progressKind === "steps" ? "step" : (progressKind === "iterations" ? "iter" : (progressKind === "artifacts" ? "file" : ""))
+      );
+      const progressCurrent = live.progress_current
+        ?? ionicProgress.current_step
+        ?? electronicProgress.scf_iteration
+        ?? artifactReadiness.required_ready_count
+        ?? artifactReadiness.ready_count
+        ?? null;
+      const progressTotal = live.progress_total
+        ?? ionicProgress.target_steps
+        ?? electronicProgress.scf_iteration_limit
+        ?? artifactReadiness.required_count
+        ?? null;
+      const progressPercent = Number(
+        live.progress_percent
+        ?? ionicProgress.progress_percent
+        ?? electronicProgress.progress_percent
+        ?? artifactReadiness.progress_percent
+        ?? 0
+      );
       const stepFraction = progressPercent / 100;
       const progressPrimary = progressKind === "none"
         ? "No structured progress"
         : `${progressCurrent ?? "-"} / ${progressTotal ?? "-"}${progressUnit ? ` ${progressUnit}${Number(progressTotal) === 1 ? "" : "s"}` : ""}`;
-      const progressSecondary = progressKind === "steps" && live.timestep_fs
-        ? `${formatSimulationTimeFs(live.simulated_time_current_fs)} / ${formatSimulationTimeFs(live.simulated_time_target_fs)}`
+      const progressSecondary = progressKind === "steps" && (ionicProgress.timestep_fs ?? live.timestep_fs)
+        ? `${formatSimulationTimeFs(ionicProgress.simulated_time_current_fs ?? live.simulated_time_current_fs)} / ${formatSimulationTimeFs(ionicProgress.simulated_time_target_fs ?? live.simulated_time_target_fs)}`
         : (Number.isFinite(progressPercent) && progressPercent > 0 ? `${formatNumeric(progressPercent, 1)}%` : (live.phase_label || "Waiting for progress signal"));
+      const mainProgressKind = progressKind === "steps"
+        ? "ionic"
+        : (progressKind === "iterations" ? "electronic" : (progressKind === "artifacts" ? "artifacts" : "none"));
+      const mainProgressTitle = mainProgressKind === "ionic"
+        ? "Ionic Progress"
+        : (mainProgressKind === "electronic" ? "Electronic Progress" : (mainProgressKind === "artifacts" ? "Artifact Readiness" : "Main Progress"));
+      const mainProgressSummary = progressKind === "none"
+        ? "No structured progress yet."
+        : `${mainProgressTitle} · ${progressPrimary}`;
       const runtimeTotal = Number(live.estimated_total_runtime_seconds || 0);
       const runtimeRemaining = Number(live.estimated_remaining_seconds || 0);
       const runtimeElapsed = runtimeTotal > 0 ? Math.max(runtimeTotal - runtimeRemaining, 0) : null;
@@ -3048,9 +3410,12 @@ DASHBOARD_HTML = """<!doctype html>
       const createdAt = formatTimestamp(run.created_at);
       const approvalLabel = pending ? `Pending ${pending.action}` : "None pending";
       const importedLabel = run.is_imported ? "yes" : "no";
-      const artifactSummary = artifacts.length
-        ? `${artifacts.filter(item => item.ready).length} / ${artifacts.filter(item => !item.optional).length || artifacts.length} ready`
-        : "No structured artifacts";
+      const artifactSummary = artifactReadiness.required_count != null
+        ? `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? 0} / ${artifactReadiness.required_count} ready`
+        : (artifacts.length
+          ? `${artifacts.filter(item => item.ready).length} / ${artifacts.filter(item => !item.optional).length || artifacts.length} ready`
+          : "No structured artifacts");
+      const schedulerPrimary = String(live.scheduler_state || run.status || "-").replace(/_/g, " ");
       const mobileBackButton = state.mobileMode
         ? `<button class="button small" type="button" data-run-detail-action="back-to-list">Back to List</button>`
         : "";
@@ -3065,15 +3430,15 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">${escapeHtml(progressLabel)}</div>
+            <div class="run-summary-kicker">Main Progress</div>
             <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
-            <div class="run-summary-meta">${escapeHtml(progressSecondary)}</div>
+            <div class="run-summary-meta">${escapeHtml(`${mainProgressTitle} · ${progressSecondary}`)}</div>
             ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "#0f766e")}
           </div>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">${runtimeTotal > 0 ? "Runtime / ETA" : "Current Phase"}</div>
+            <div class="run-summary-kicker">${runtimeTotal > 0 ? "Program Runtime / ETA" : "Current Phase"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
             ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a") : ""}
@@ -3081,11 +3446,10 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">Job / Queue</div>
-            <div class="run-summary-value">${escapeHtml(jobLabel)}</div>
-            <div class="run-summary-meta">${escapeHtml(`Queue / PPN ${queueLabel}`)}</div>
+            <div class="run-summary-kicker">Scheduler</div>
+            <div class="run-summary-value">${escapeHtml(schedulerPrimary || "-")}</div>
+            <div class="run-summary-meta">${escapeHtml(`Job ${jobLabel} · Queue / PPN ${queueLabel}`)}</div>
             <div class="run-summary-meta">${escapeHtml(`Updated ${updatedAt}`)}</div>
-            <div class="run-summary-meta">${escapeHtml(artifactSummary)}</div>
           </div>
         `,
       ].join("");
@@ -3094,8 +3458,11 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="run-key-grid">
           ${renderRunKeyItem("Run ID", run.run_id || "-")}
           ${renderRunKeyItem("Monitor", live.monitor_title || "-")}
+          ${renderRunKeyItem("Run Type", live.run_type || "-")}
+          ${renderRunKeyItem("Ensemble", String(live.ensemble || "").toUpperCase() || "-")}
           ${renderRunKeyItem("Task Family", live.task_family || "-")}
-          ${renderRunKeyItem("Project Source", run.project_source || run.task_group_source || "-")}
+          ${renderRunKeyItem("Output Updated", formatTimestamp(live.last_output_update_at))}
+          ${renderRunKeyItem("Progress Source", live.progress_source || "-")}
           ${renderRunKeyItem("Imported", importedLabel)}
           ${renderRunKeyItem("Approvals", approvalLabel)}
           ${renderRunKeyItem("Created", createdAt)}
@@ -3117,34 +3484,113 @@ DASHBOARD_HTML = """<!doctype html>
           ${renderRunKeyItem("Resume Files", Array.isArray(cp2kMeta.resume_files) ? cp2kMeta.resume_files.join(", ") : "-")}
           ${renderRunKeyItem("Resume Notes", Array.isArray(cp2kMeta.resume_notes) ? cp2kMeta.resume_notes.join(" | ") : "-")}
         </div>
-      ` : `<div class="muted">No CP2K restart metadata recorded for this run.</div>`;
+      ` : `<div class="muted">No CP2K restart provenance recorded for this run.</div>`;
 
-      const metricsHtml = structuredMetrics.length
-        ? `<div class="run-key-grid">${structuredMetrics.map(renderMonitorMetricItem).join("")}</div>`
+      const diagnosticsMetricsHtml = diagnosticMetrics.length
+        ? `<div class="run-key-grid">${diagnosticMetrics.map(renderMonitorMetricItem).join("")}</div>`
         : "";
-      const liveSignalsContent = hasLive ? `
-        ${metricsHtml}
+      const primaryWhyItems = whyItems.slice(0, 3);
+      const secondaryWhyItems = whyItems.slice(3);
+      const whyCardsHtml = whyItems.length
+        ? `
+          <div class="run-key-grid">${primaryWhyItems.map(renderWhyItem).join("")}</div>
+          ${secondaryWhyItems.length ? `
+            <details class="run-inline-details">
+              <summary>
+                <span class="run-summary-kicker">More Signals</span>
+                <span class="run-detail-subgroup-summary">+ ${secondaryWhyItems.length} additional evidence item(s)</span>
+              </summary>
+              <div class="run-inline-details-body">
+                <div class="run-key-grid">${secondaryWhyItems.map(renderWhyItem).join("")}</div>
+              </div>
+            </details>
+          ` : ""}
+        `
+        : "<div class='muted'>No rule evidence recorded yet.</div>";
+      const decisionContent = hasLive ? `
         ${reasonsHtml}
-        <div class="run-key-grid">
-          ${renderRunKeyItem("Health", healthText)}
-          ${renderRunKeyItem("Phase", live.phase_label || live.phase || "-")}
-          ${renderRunKeyItem("Run Type", String(live.run_type || "-"))}
-          ${renderRunKeyItem("Ensemble", String(live.ensemble || "-").toUpperCase())}
-          ${renderRunKeyItem("Last Step Time", formatSeconds(live.last_step_duration_seconds))}
-          ${renderRunKeyItem("Average Step Time", formatSeconds(live.average_step_duration_seconds))}
-          ${renderRunKeyItem("Last Progress At", formatTimestamp(live.last_progress_at))}
-          ${renderRunKeyItem("Output Updated", formatTimestamp(live.last_output_update_at))}
-          ${renderRunKeyItem("Current Temperature / Target", `${formatNumeric(live.temperature_current_k)} / ${formatNumeric(live.temperature_target_k)}`)}
-          ${renderRunKeyItem("Energy (a.u.)", formatNumeric(live.energy_current_au, 6))}
-          ${renderRunKeyItem("Estimated Core Hours", formatNumeric(live.estimated_core_hours, 1))}
-          ${renderRunKeyItem("Energy Drift Recent", formatNumeric(live.total_energy_drift_recent, 6))}
-          ${renderRunKeyItem("SCF Warnings Recent", String(live.scf_warning_count_recent ?? "-"))}
-          ${renderRunKeyItem("Progress Source", String(live.progress_source || "-"))}
-        </div>
+        ${progressNoteHtml}
+        ${whyCardsHtml}
       ` : `<div class="muted">暂无实时监测数据。当前 run 还没有结构化 progress / health 信号。</div>`;
-      const artifactsHtml = artifacts.length
+      const mainProgressGrid = mainProgressKind === "ionic"
+        ? renderRunKeyGridFromEntries(
+            [
+              ["Current Step", ionicProgress.current_step],
+              ["Target Steps", ionicProgress.target_steps],
+              ["Simulated Time", `${formatSimulationTimeFs(ionicProgress.simulated_time_current_fs)} / ${formatSimulationTimeFs(ionicProgress.simulated_time_target_fs)}`],
+              ["Average Step Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
+              ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
+            ],
+            "No ionic progress data yet."
+          )
+        : (mainProgressKind === "electronic"
+          ? renderRunKeyGridFromEntries(
+              [
+                ["SCF Iteration", electronicProgress.scf_iteration],
+                ["SCF Limit", electronicProgress.scf_iteration_limit],
+                ["Last SCF Status", electronicProgress.last_scf_status],
+                ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
+              ],
+              "No electronic progress data yet."
+            )
+          : (mainProgressKind === "artifacts"
+            ? renderRunKeyGridFromEntries(
+                [
+                  ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
+                  ["Preview Ready", `${artifactReadiness.preview_ready_count ?? "-"} / ${artifactReadiness.previewable_required_count ?? "-"}`],
+                  ["All Required Ready", artifactReadiness.all_required_ready === true ? "yes" : (artifactReadiness.all_required_ready === false ? "no" : null)],
+                ],
+                "No artifact readiness data yet."
+              )
+            : `<div class="muted">No structured progress yet.</div>`));
+      const mainProgressContent = `
+        ${progressKind === "none" ? `<div class="muted">No structured progress yet.</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "#0f766e")}
+        ${mainProgressGrid}
+      `;
+      const electronicContent = renderRunKeyGridFromEntries(
+        [
+          ["SCF Iteration", electronicProgress.scf_iteration],
+          ["SCF Limit", electronicProgress.scf_iteration_limit],
+          ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
+          ["Last SCF Status", electronicProgress.last_scf_status],
+          ["Near Max SCF Ratio", formatNumeric(electronicProgress.near_max_scf_ratio, 3)],
+          ["Energy (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6)],
+        ],
+        "No electronic progress signals for this run."
+      );
+      const ionicContent = renderRunKeyGridFromEntries(
+        [
+          ["Temperature / Target", `${formatNumeric(ionicProgress.temperature_current_k)} / ${formatNumeric(ionicProgress.temperature_target_k)}`],
+          ["Program Step Time", formatSeconds(live.cpu_time_per_step_median_recent ?? live.cpu_time_per_step)],
+          ["Last Step Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
+          ["Max Force", formatNumeric(ionicProgress.max_force, 6)],
+          ["RMS Force", formatNumeric(ionicProgress.rms_force, 6)],
+          ["Stress / Pressure", formatNumeric(ionicProgress.stress_or_pressure_current, 6)],
+          ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
+        ],
+        "No ionic progress signals for this run."
+      );
+      const artifactReadinessGrid = renderRunKeyGridFromEntries(
+        [
+          ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
+          ["Preview Ready", `${artifactReadiness.preview_ready_count ?? "-"} / ${artifactReadiness.previewable_required_count ?? "-"}`],
+          ["All Required Ready", artifactReadiness.all_required_ready === true ? "yes" : (artifactReadiness.all_required_ready === false ? "no" : null)],
+          ["Progress", hasDisplayValue(artifactReadiness.progress_percent) ? `${formatNumeric(artifactReadiness.progress_percent, 1)}%` : null],
+        ],
+        "No artifact readiness signals for this run."
+      );
+      const artifactItemsHtml = artifacts.length
         ? `<div class="run-key-grid">${artifacts.map(renderMonitorArtifactItem).join("")}</div>`
         : `<div class="muted">No structured artifacts are registered for this monitor schema.</div>`;
+      const artifactContent = `
+        ${artifactReadinessGrid}
+        ${artifactItemsHtml}
+      `;
+      const aimdDiagnosticsHtml = renderAimdDiagnostics(live.aimd_diagnostics);
+      const diagnosticsContent = hasLive ? `
+        ${aimdDiagnosticsHtml || "<div class='muted'>No grouped AIMD diagnostics yet.</div>"}
+        ${diagnosticsMetricsHtml || "<div class='muted'>No additional diagnostics.</div>"}
+      ` : `<div class="muted">No diagnostics yet.</div>`;
 
       const stepRows = stepMetrics.map(item => `
         <tr>
@@ -3171,13 +3617,46 @@ DASHBOARD_HTML = """<!doctype html>
           </table>
         </div>
       ` : `<div class="muted">No ionic steps recorded yet.</div>`;
-      const artifactSection = renderRunDetailSection("artifacts", "Artifacts", "Expected outputs registered by the active monitor schema.", artifactsHtml);
+      const decisionSection = renderRunDetailSection("decision", "Why", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "No decision evidence yet.", decisionContent, true);
+      const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, true);
+      const electronicSection = electronicProgress.available
+        ? renderRunDetailSection("electronic", "Electronic", "SCF convergence and electronic status.", electronicContent, false)
+        : "";
+      const ionicSection = ionicProgress.available
+        ? renderRunDetailSection("ionic", "Ionic", "Stepwise structural / trajectory progress.", ionicContent, false)
+        : "";
+      const artifactSection = (artifactReadiness.available || artifacts.length)
+        ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
+        : "";
+      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", hasLive ? "Monitor internals and raw structured metrics." : "No diagnostics yet.", diagnosticsContent, false);
       const liveCurvesSection = supportsLiveCurves
-        ? renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`)
+        ? renderRunDetailSection("live-curves", "Live Curves", "Energy and temperature trends over recent steps.", `<div class="run-chart-stack">${energyChart}${tempChart}</div>`, false)
         : "";
       const recentStepsSection = supportsStepMetrics
-        ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable)
+        ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable, false)
         : "";
+      const detailTabs = [
+        electronicProgress.available ? {id: "electronic", label: "Electronic", summary: "SCF convergence and electronic status.", content: electronicContent} : null,
+        ionicProgress.available ? {id: "ionic", label: "Ionic", summary: "Stepwise structural and trajectory signals.", content: ionicContent} : null,
+        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
+        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Advanced monitor internals and raw structured metrics.", content: diagnosticsContent} : null,
+        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "Energy and temperature trends over recent steps.", content: `<div class="run-chart-stack">${energyChart}${tempChart}</div>`} : null,
+        supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `${stepMetrics.length} recent ionic step samples recorded.` : "No ionic step samples recorded yet.", content: stepTable} : null,
+      ].filter(Boolean);
+      const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())
+        ? "diagnostics"
+        : (mainProgressKind === "electronic" ? "electronic" : (mainProgressKind === "artifacts" ? "artifacts" : "ionic"));
+      const activeDetailTab = getRunDetailTab(defaultDetailTab, detailTabs);
+      const detailTabsPanel = renderRunDetailTabs(detailTabs, activeDetailTab);
+      const restartSection = renderRunDetailSection(
+        "restart",
+        "Restart Provenance",
+        Object.keys(cp2kMeta || {}).length
+          ? "Resume policy, retry generation, and selected restart files."
+          : "No restart provenance recorded.",
+        restartContent,
+        false
+      );
       const html = `
         <div class="run-detail-header">
           <div class="run-detail-title">
@@ -3194,13 +3673,12 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </div>
         <div class="run-summary-grid">${summaryCards}</div>
-        ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent)}
-        ${renderRunDetailSection("restart", "Restart", "Recorded CP2K task and resume metadata.", restartContent)}
-        ${renderRunDetailSection("live-signals", "Live Signals", hasLive ? "Reasons, diagnostics, and detailed monitoring signals." : "No structured live signals yet.", liveSignalsContent)}
-        ${artifactSection}
-        ${liveCurvesSection}
-        ${recentStepsSection}
+        ${decisionSection}
+        ${mainProgressSection}
+        ${detailTabsPanel}
         ${renderAnalysisSection(run.run_id || "", analysis)}
+        ${restartSection}
+        ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent, false)}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -3740,10 +4218,6 @@ DASHBOARD_HTML = """<!doctype html>
       return lines.join("\\n");
     }
 
-    function renderTargetChip(targetName) {
-      return `<span class="template-chip target-chip">Cluster ${escapeHtml(targetName || "-")}</span>`;
-    }
-
     async function submitUploadedTask() {
       if (!state.currentPayload) return;
       const uploadSelection = currentUploadSelection(els.folderInput, els.folderZipInput);
@@ -4057,7 +4531,9 @@ DASHBOARD_HTML = """<!doctype html>
       state.localRunsDataDir = "";
       state.localRunsDbPath = "";
       state.selectedRunId = null;
+      state.selectedRunDetail = null;
       setMobileRunView("list");
+      state.runDiagnosticsTab = null;
       els.runImportTarget.value = name;
       els.runImportForm.classList.add("hidden");
       updateElementText(els.runImportToggleButton, "Import Remote Run");
@@ -4071,6 +4547,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     window.selectRun = (runId) => {
       state.selectedRunId = runId;
+      state.selectedRunDetail = null;
+      state.runDetailTab = null;
+      state.runDiagnosticsTab = null;
       if (state.mobileMode) setMobileRunView("detail");
       renderRunsPanel();
       loadRunDetail(runId);
@@ -4133,6 +4612,28 @@ DASHBOARD_HTML = """<!doctype html>
         target.setAttribute("aria-expanded", String(nextOpen));
         const indicator = section.querySelector(".run-detail-section-indicator");
         if (indicator) updateElementText(indicator, nextOpen ? "收起" : "展开");
+        return;
+      }
+      if (action === "select-detail-tab") {
+        const tabId = target.dataset.tabId || "";
+        if (!tabId) return;
+        setRunDetailTab(tabId);
+        if (state.selectedRunDetail) {
+          renderRunDetail(state.selectedRunDetail);
+        } else if (state.selectedRunId) {
+          loadRunDetail(state.selectedRunId);
+        }
+        return;
+      }
+      if (action === "select-diagnostics-tab") {
+        const tabId = target.dataset.tabId || "";
+        if (!tabId) return;
+        setRunDiagnosticsTab(tabId);
+        if (state.selectedRunDetail) {
+          renderRunDetail(state.selectedRunDetail);
+        } else if (state.selectedRunId) {
+          loadRunDetail(state.selectedRunId);
+        }
         return;
       }
       const runId = decodeDataValue(target.dataset.runId || "");

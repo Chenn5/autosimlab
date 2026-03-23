@@ -9,6 +9,7 @@
   - make live monitoring robust across different simulation task types
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
+  - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
@@ -50,6 +51,7 @@ Useful commands:
 - `python3 scripts/autosimlab dashboard --open`
 - `python3 scripts/autosimlab dashboard-session --open`
 - `python3 scripts/autosimlab dashboard-session --open --focus-target <target>`
+- `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-exit`
 - `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-idle --keep-running-on-idle`
 - `python3 scripts/autosimlab prepare-submit <target> --open`
 - `python3 scripts/autosimlab prepare-submit <target> --open --timeout <seconds>`
@@ -61,8 +63,9 @@ Useful commands:
 - `python3 scripts/autosimlab run list --status queued,running --software cp2k`
 - `python3 scripts/autosimlab run show <run_id>`
 - `python3 scripts/autosimlab run approve <run_id> --action submit`
+- `python3 scripts/autosimlab run approve <run_id> --action retry --note <note>`
 - `python3 scripts/autosimlab run cancel <run_id>`
-- `python3 scripts/autosimlab run retry <run_id>`
+- `python3 scripts/autosimlab run retry <run_id> --note <note>`
 - `python3 scripts/autosimlab run poll [run_id]`
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`
@@ -143,6 +146,9 @@ Useful commands:
 - If you change live monitor behavior:
   - review `automation.py`, dashboard run views, and worker loop behavior together
   - protect structured signals such as progress, health state, reasons, ETA, and recommendation
+- If you change CP2K retry / restart behavior:
+  - review `automation.py`, `cp2k/restart.py`, `cp2k/context.py`, and dashboard restart provenance views together
+  - preserve `manifest.submission_history` plus CP2K restart metadata such as `restart_generation`, `resume_mode`, and retry source remote dir
 - If you change dashboard behavior:
   - backend contract lives in `dashboard.py`
   - frontend is a single embedded string in `dashboard_ui.py`

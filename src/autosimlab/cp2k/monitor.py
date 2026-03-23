@@ -142,13 +142,24 @@ class Cp2kMonitorService:
         values = dict(parser_values)
         rows = parser_values.get("rows")
         if isinstance(rows, list) and rows:
-            latest_step = _safe_int(parser_values.get("latest_md_step") or rows[-1].get("md_step"))
-            values["step_fraction"] = _fraction(latest_step, _safe_int(context.get("MD_STEPS")))
+            latest_step = _safe_int(
+                parser_values.get("latest_md_step")
+                or parser_values.get("step")
+                or rows[-1].get("md_step")
+                or rows[-1].get("step")
+            )
+            step_total = _safe_int(context.get("MD_STEPS")) or _safe_int(context.get("MAX_GEO_ITER"))
+            values["step_fraction"] = _fraction(latest_step, step_total)
             ignore_first = _safe_int((rule_hint or {}).get("ignore_first_steps"))
             reference_window = max(1, _safe_int((rule_hint or {}).get("reference_window_steps")) or 1)
-            filtered_rows = [row for row in rows if _safe_int(row.get("md_step")) > ignore_first]
+            filtered_rows = [
+                row
+                for row in rows
+                if _safe_int(row.get("md_step") or row.get("step")) > ignore_first
+            ]
             temperatures = [float(row["temperature_K"]) for row in filtered_rows if row.get("temperature_K") is not None]
             cpu_series = [float(row["cpu_time_per_step"]) for row in rows if row.get("cpu_time_per_step") is not None]
+            volumes = [float(row["volume"]) for row in filtered_rows if row.get("volume") is not None]
             target_temperature = _safe_float(context.get("TEMPERATURE_K"))
             if temperatures and target_temperature not in {None, 0.0}:
                 deviations = [abs(item - target_temperature) / abs(target_temperature) for item in temperatures]
@@ -159,6 +170,10 @@ class Cp2kMonitorService:
                 ref_median = statistics.median(reference)
                 recent_median = statistics.median(recent)
                 values["rolling_median_growth"] = recent_median / ref_median if ref_median else math.inf
+            if len(volumes) >= 2:
+                mean_volume = statistics.mean(volumes)
+                if mean_volume:
+                    values["rolling_rel_fluctuation"] = statistics.pstdev(volumes) / mean_volume
         if "frame_count" in parser_values:
             values["step_fraction"] = _fraction(parser_values.get("frame_count"), _safe_int(context.get("MAX_GEO_ITER")))
         if "max_force_by_step" in parser_values:

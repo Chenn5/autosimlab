@@ -123,9 +123,12 @@ def parse_cp2k_ener_table(paths: list[Path], **_: Any) -> dict[str, Any]:
             "latest_md_step": 0,
             "latest_time_fs": None,
             "latest_temperature_K": None,
+            "latest_total_or_conserved_energy": None,
+            "latest_potential_energy": None,
             "latest_cpu_time_per_step": None,
+            "cpu_time_series_kind": None,
         }
-    rows: list[dict[str, float]] = []
+    raw_rows: list[dict[str, float | None]] = []
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         stripped = raw_line.strip()
         if not stripped or stripped.startswith("#"):
@@ -133,7 +136,7 @@ def parse_cp2k_ener_table(paths: list[Path], **_: Any) -> dict[str, Any]:
         parts = stripped.split()
         if len(parts) < 5 or not parts[0].lstrip("+-").isdigit():
             continue
-        rows.append(
+        raw_rows.append(
             {
                 "md_step": float(parts[0]),
                 "time_fs": _safe_float(parts[1]),
@@ -141,9 +144,17 @@ def parse_cp2k_ener_table(paths: list[Path], **_: Any) -> dict[str, Any]:
                 "temperature_K": _safe_float(parts[3]),
                 "potential_energy": _safe_float(parts[4]),
                 "total_or_conserved_energy": _safe_float(parts[5]) if len(parts) > 5 else None,
-                "cpu_time_per_step": _safe_float(parts[6]) if len(parts) > 6 else None,
+                "raw_cpu_time": _safe_float(parts[6]) if len(parts) > 6 else None,
             }
         )
+    cpu_series_kind, cpu_time_per_step = _normalize_cp2k_used_time_series(
+        [_safe_float(row.get("raw_cpu_time")) for row in raw_rows]
+    )
+    rows: list[dict[str, float | None]] = []
+    for index, row in enumerate(raw_rows):
+        item = dict(row)
+        item["cpu_time_per_step"] = cpu_time_per_step[index]
+        rows.append(item)
     latest = rows[-1] if rows else {}
     return {
         "rows": rows,
@@ -151,7 +162,10 @@ def parse_cp2k_ener_table(paths: list[Path], **_: Any) -> dict[str, Any]:
         "latest_md_step": int(latest.get("md_step") or 0),
         "latest_time_fs": latest.get("time_fs"),
         "latest_temperature_K": latest.get("temperature_K"),
+        "latest_total_or_conserved_energy": latest.get("total_or_conserved_energy"),
+        "latest_potential_energy": latest.get("potential_energy"),
         "latest_cpu_time_per_step": latest.get("cpu_time_per_step"),
+        "cpu_time_series_kind": cpu_series_kind,
     }
 
 
@@ -255,7 +269,7 @@ def parse_cp2k_xyz_forces(paths: list[Path], **_: Any) -> dict[str, Any]:
 def parse_cp2k_cell_table(paths: list[Path], **_: Any) -> dict[str, Any]:
     path = _first_existing_path(paths)
     if path is None:
-        return {"rows": [], "step": None}
+        return {"rows": [], "step": None, "latest_volume": None}
     rows: list[dict[str, Any]] = []
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         stripped = raw_line.strip()
@@ -276,7 +290,7 @@ def parse_cp2k_cell_table(paths: list[Path], **_: Any) -> dict[str, Any]:
                 }
             )
     latest = rows[-1] if rows else {}
-    return {"rows": rows, "step": latest.get("step")}
+    return {"rows": rows, "step": latest.get("step"), "latest_volume": latest.get("volume")}
 
 
 def parse_cp2k_restart_text(paths: list[Path], *, now_epoch_s: float | None = None, **_: Any) -> dict[str, Any]:
@@ -306,11 +320,21 @@ def parse_cp2k_bandstructure_text(paths: list[Path], **_: Any) -> dict[str, Any]
 def parse_cp2k_stress_table(paths: list[Path], **_: Any) -> dict[str, Any]:
     path = _first_existing_path(paths)
     if path is None:
-        return {"rows": [], "step": None, "latest_stress_norm_or_pressure": None}
+        return {"rows": [], "step": None, "latest_stress_norm_or_pressure": None, "unit_hint": None}
     rows: list[dict[str, Any]] = []
+    unit_hint = None
     for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         stripped = raw_line.strip()
-        if not stripped or stripped.startswith("#"):
+        if not stripped:
+            continue
+        if stripped.startswith("#"):
+            lowered = stripped.lower()
+            if "gpa" in lowered:
+                unit_hint = "gpa"
+            elif re.search(r"\bbar\b", lowered):
+                unit_hint = "bar"
+            elif "mpa" in lowered:
+                unit_hint = "mpa"
             continue
         parts = stripped.split()
         if len(parts) >= 2 and parts[0].lstrip("+-").isdigit():
@@ -328,6 +352,7 @@ def parse_cp2k_stress_table(paths: list[Path], **_: Any) -> dict[str, Any]:
         "rows": rows,
         "step": latest.get("step"),
         "latest_stress_norm_or_pressure": latest.get("stress_norm_or_pressure"),
+        "unit_hint": unit_hint,
     }
 
 
@@ -442,6 +467,39 @@ def _safe_float(value: Any) -> float | None:
         return float(str(value).replace("D", "E").replace("d", "e"))
     except Exception:
         return None
+
+
+def _normalize_cp2k_used_time_series(values: list[float | None]) -> tuple[str | None, list[float | None]]:
+    finite = [float(item) for item in values if item is not None]
+    if len(finite) < 2:
+        return None, [item if item is not None else None for item in values]
+    monotonic = all(curr >= prev for prev, curr in zip(finite, finite[1:]))
+    diffs = [curr - prev for prev, curr in zip(finite, finite[1:])]
+    positive_diffs = [item for item in diffs if item > 0]
+    raw_median = statistics.median(finite)
+    diff_median = statistics.median(positive_diffs) if positive_diffs else 0.0
+    looks_cumulative = bool(
+        monotonic
+        and positive_diffs
+        and raw_median > 0
+        and finite[-1] >= raw_median * 1.5
+        and diff_median <= raw_median
+    )
+    if not looks_cumulative:
+        return "per_step", [item if item is not None else None for item in values]
+    normalized: list[float | None] = []
+    previous: float | None = None
+    for item in values:
+        if item is None:
+            normalized.append(None)
+            previous = None
+            continue
+        if previous is None:
+            normalized.append(None)
+        else:
+            normalized.append(max(0.0, float(item) - previous))
+        previous = float(item)
+    return "cumulative", normalized
 
 
 def _line_for_offset(text: str, offset: int) -> str:
