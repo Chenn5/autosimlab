@@ -89,10 +89,12 @@ class Cp2kAnalysisService:
     ) -> dict[str, Any]:
         ener_path = work_path / render_pack_string(f"{payload['PROJECT']}.ener", payload)
         trajectory_path = work_path / render_pack_string(f"{payload['PROJECT']}-pos.extxyz", payload)
-        cell_path = work_path / render_pack_string(f"{payload['PROJECT']}-cell.dat", payload)
         ener = parse_cp2k_ener_table([ener_path])
         trajectory = parse_extxyz_multiframe([trajectory_path])
-        cell_rows = _parse_cell_rows(cell_path)
+        cell_rows: list[dict[str, Any]] = []
+        if task_id == "aimd_npt_i_gamma":
+            cell_path = work_path / render_pack_string(f"{payload['PROJECT']}-cell.dat", payload)
+            cell_rows = _parse_cell_rows(cell_path)
         rows = list(ener.get("rows") or [])
 
         table_paths = {

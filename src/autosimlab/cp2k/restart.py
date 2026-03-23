@@ -123,7 +123,7 @@ class Cp2kRestartService:
         return merged
 
     def _render_options_for_plan(self, how_to_render: Any, plan: ResumePlan) -> RestartRenderOptions:
-        scf_guess = "ATOMIC"
+        scf_guess = "RESTART"
         ext_restart_file_name = None
         wfn_restart_file_name = None
 
@@ -133,9 +133,6 @@ class Cp2kRestartService:
             ext_restart_file_name = plan.selected_restart_file
         if plan.selected_wfn_file and plan.resume_mode in {"exact_resume", "warm_restart_fallback", "warm_restart_only", "rerun_only"}:
             wfn_restart_file_name = plan.selected_wfn_file
-        if plan.resume_mode == "rerun_fresh":
-            scf_guess = "ATOMIC"
-
         return RestartRenderOptions(
             scf_guess=scf_guess,
             ext_restart_file_name=ext_restart_file_name,

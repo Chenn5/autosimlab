@@ -9,6 +9,7 @@ structure:
     Si 1.25 1.25 1.25
   kind_blocks: |
     &KIND Si
+      ELEMENT Si
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q4
     &END KIND

@@ -51,7 +51,7 @@ def _build_restart(payload: dict[str, object]) -> RestartRenderOptions:
     restart = payload.get("restart") or {}
     assert isinstance(restart, dict)
     return RestartRenderOptions(
-        scf_guess=str(restart.get("scf_guess") or "ATOMIC"),
+        scf_guess=str(restart.get("scf_guess") or "RESTART"),
         ext_restart_file_name=restart.get("ext_restart_file_name"),
         wfn_restart_file_name=restart.get("wfn_restart_file_name"),
     )

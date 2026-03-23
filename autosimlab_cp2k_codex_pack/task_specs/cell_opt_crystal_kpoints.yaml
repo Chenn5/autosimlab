@@ -82,11 +82,6 @@ outputs:
     glob: false
     produced_by: DFT/SCF/PRINT/RESTART
     parser: file_exists
-  - path: '{{PROJECT}}-wfn-history*'
-    required: false
-    glob: true
-    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
 monitoring:
   poll_interval_seconds: 60
   sentinel_files:
@@ -170,7 +165,6 @@ restart:
   - '{{PROJECT}}.wfn'
   fallback_files:
   - '{{PROJECT}}-restart-history*'
-  - '{{PROJECT}}-wfn-history*'
   how_to_render:
     set_top_level_ext_restart: true
     top_level_restart_file_name: '{{PROJECT}}.restart'
@@ -240,5 +234,4 @@ input_file_settings_that_enable_outputs:
 - MOTION/PRINT/RESTART_HISTORY
 - MOTION/PRINT/MEMORY_INFO
 - DFT/SCF/PRINT/RESTART
-- DFT/SCF/PRINT/RESTART_HISTORY
 - GLOBAL/FLUSH_SHOULD_FLUSH

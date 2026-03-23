@@ -558,6 +558,9 @@ def test_cancel_remote_cp2k_run_cancels_scheduler_job(tmp_path: Path) -> None:
         )
     )
     run = service.approve(run.run_id, action="submit")
+    assert len(run.manifest["submission_history"]) == 1
+    assert run.manifest["submission_history"][0]["action"] == "submit"
+    assert run.manifest["submission_history"][0]["remote_dir"] == run.remote_dir
     broker.runner.job_state = "R"
     [run] = service.poll_runs(run.run_id)
 
@@ -952,6 +955,10 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert context_payload["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME aimd_nvt_gamma.wfn"
     assert run.manifest["cp2k"]["restart_generation"] == 1
     assert run.manifest["cp2k"]["resume_mode"] == "exact_resume"
+    assert len(run.manifest["submission_history"]) == 2
+    assert run.manifest["submission_history"][1]["action"] == "retry"
+    assert run.manifest["submission_history"][1]["source_remote_dir"] == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
+    assert run.manifest["submission_history"][1]["resume_mode"] == "exact_resume"
     assert "run.retry_prepared" in [item.event_type for item in repo.list_events(run.run_id)]
 
 

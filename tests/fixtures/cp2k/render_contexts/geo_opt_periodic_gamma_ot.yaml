@@ -9,10 +9,12 @@ structure:
     H -0.8 0.6 0.0
   kind_blocks: |
     &KIND H
+      ELEMENT H
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q1
     &END KIND
     &KIND O
+      ELEMENT O
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q6
     &END KIND
@@ -22,12 +24,13 @@ parameters:
   CHARGE: 0
   MULTIPLICITY: 1
   UKS: F
-  SCF_GUESS: ATOMIC
+  SCF_GUESS: RESTART
   CUTOFF_RY: 600
   REL_CUTOFF_RY: 60
   EPS_DEFAULT: 1.0E-10
   EPS_SCF: 1.0E-6
   MAX_SCF: 100
+  OT_LINESEARCH: 2PNT
   OUTER_EPS_SCF: 1.0E-6
   OUTER_MAX_SCF: 10
   MAX_GEO_ITER: 50
@@ -37,9 +40,9 @@ parameters:
   RMS_DR: 0.0008
   RESTART_HISTORY_EVERY_GEO: 5
   WFN_RESTART_EVERY_GEO: 5
-  WFN_HISTORY_EVERY_GEO: 5
+  WFN_HISTORY_EVERY_GEO: 20
   VDW_BLOCK_OPTIONAL: ""
 restart:
-  scf_guess: ATOMIC
+  scf_guess: RESTART
   ext_restart_file_name: ""
   wfn_restart_file_name: ""

@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from ..job_templates import render_generated_script
-from .context import build_render_context
+from .context import build_render_context, default_poisson_solver_for_periodicity
 from .models import PreparedStructure
 from .rendering import Cp2kRenderService
 from .repository import Cp2kTaskRepository
@@ -215,8 +215,11 @@ _EDITABLE_PARAMETER_KINDS: dict[str, str] = {
     "TIMESTEP_FS": "float",
     "TEMPERATURE_K": "float",
     "THERMO_TIMECON_FS": "float",
+    "THERMOSTAT_TYPE": "text",
     "BARO_TIMECON_FS": "float",
     "PRESSURE_BAR": "float",
+    "OT_MINIMIZER": "text",
+    "OT_LINESEARCH": "text",
     "MAX_GEO_ITER": "int",
     "MAX_CELL_ITER": "int",
 }
@@ -538,8 +541,11 @@ def _recommended_parameters_for_task(
     structure_summary: dict[str, Any],
     warnings: list[str],
 ) -> dict[str, Any]:
+    natoms = len(upload.positions)
+    periodicity = str(structure_summary.get("periodicity") or "XYZ").strip().upper() or "XYZ"
     params: dict[str, Any] = {
         "PROJECT": project,
+        "PRINT_LEVEL": "LOW",
         "CHARGE": 0,
         "MULTIPLICITY": 1,
         "UKS": "F",
@@ -547,6 +553,11 @@ def _recommended_parameters_for_task(
         "POTENTIAL_FILE_LINES": _potential_file_lines(structure_summary.get("potential_files")),
         "VDW_BLOCK_OPTIONAL": "",
         "EPS_DEFAULT": precision_policy["eps_default"],
+        "QS_EXTRAPOLATION": "ASPC",
+        "QS_EXTRAPOLATION_ORDER": 3,
+        "WFN_RESTART_FILE_NAME": f"{project}.wfn",
+        "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {project}.wfn",
+        "POISSON_SOLVER": default_poisson_solver_for_periodicity(periodicity),
     }
     params.update(
         _scf_defaults(
@@ -565,6 +576,7 @@ def _recommended_parameters_for_task(
     warnings.extend(_material_profile_warnings(material_profile, task_id=task_id))
 
     if task_id == "sp_periodic_gamma_ot":
+        params.update(_ot_defaults(natoms))
         suggested = _suggested_kmesh(
             upload,
             target_spacing_ang_inv=_kpoint_spacing_for_task("sp_periodic_kpoints_smearing", material_profile["profile"]),
@@ -576,6 +588,7 @@ def _recommended_parameters_for_task(
             )
 
     if task_id == "geo_opt_periodic_gamma_ot":
+        params.update(_ot_defaults(natoms))
         params.update(_geometry_defaults(prefix="GEO", max_iter=80))
         suggested = _suggested_kmesh(
             upload,
@@ -641,13 +654,17 @@ def _recommended_parameters_for_task(
         )
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_nvt_gamma":
+        params.update(_ot_defaults(natoms))
         params.update(_aimd_defaults())
+        params.pop("CELL_EVERY", None)
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_npt_i_gamma":
+        params.update(_ot_defaults(natoms))
         params.update(_aimd_defaults())
         params.update({"PRESSURE_BAR": 1.0, "BARO_TIMECON_FS": 1000.0, "STRESS_EVERY": 10})
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "vibrational_analysis_molecule":
+        params.update(_ot_defaults(natoms))
         params.update({"DX_ANG": 0.01, "NPROC_REP": 4})
         box = (
             structure_summary.get("box_a"),
@@ -726,8 +743,8 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
             {
                 "MAX_GEO_ITER": max_iter,
                 "RESTART_HISTORY_EVERY_GEO": 5,
-                "WFN_HISTORY_EVERY_GEO": 5,
-                "WFN_RESTART_EVERY_GEO": 1,
+                "WFN_HISTORY_EVERY_GEO": 20,
+                "WFN_RESTART_EVERY_GEO": 5,
             }
         )
     else:
@@ -735,8 +752,8 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
             {
                 "MAX_CELL_ITER": max_iter,
                 "RESTART_HISTORY_EVERY_CELL": 5,
-                "WFN_HISTORY_EVERY_CELL": 5,
-                "WFN_RESTART_EVERY_CELL": 1,
+                "WFN_HISTORY_EVERY_CELL": 20,
+                "WFN_RESTART_EVERY_CELL": 5,
             }
         )
     return params
@@ -748,14 +765,34 @@ def _aimd_defaults() -> dict[str, Any]:
         "TIMESTEP_FS": 0.5,
         "TEMPERATURE_K": 300,
         "THERMO_TIMECON_FS": 100.0,
+        "THERMOSTAT_TYPE": "CSVR",
+        "NOSE_LENGTH": 3,
+        "NOSE_MTS": 2,
+        "NOSE_YOSHIDA": 3,
         "ENERGY_EVERY": 1,
-        "TRAJ_EVERY": 10,
-        "CELL_EVERY": 10,
-        "RESTART_EVERY": 50,
-        "RESTART_HISTORY_EVERY": 200,
+        "TRAJ_EVERY": 1,
+        "CELL_EVERY": 1,
+        "RESTART_EVERY": 1,
+        "RESTART_HISTORY_EVERY": 500,
         "WFN_RESTART_EVERY_MD": 50,
-        "WFN_HISTORY_EVERY_MD": 200,
+        "WFN_HISTORY_EVERY_MD": 500,
     }
+
+
+def _ot_defaults(natoms: int) -> dict[str, Any]:
+    return {
+        "OT_PRECONDITIONER": _ot_preconditioner_for_natoms(natoms),
+        "OT_MINIMIZER": "DIIS",
+        "OT_LINESEARCH": "2PNT",
+    }
+
+
+def _ot_preconditioner_for_natoms(natoms: int) -> str:
+    if natoms < 100:
+        return "FULL_ALL"
+    if natoms <= 500:
+        return "FULL_SINGLE_INVERSE"
+    return "FULL_KINETIC"
 
 
 def _resolve_material_profile(
@@ -1162,7 +1199,7 @@ def _build_precision_policy(material_profile: str, *, task_id: str) -> dict[str,
         "cutoff_ry": int(data["cutoff"]),
         "rel_cutoff_ry": int(data["rel_cutoff"]),
         "eps_scf": str(data["eps_scf"]),
-        "eps_default": str(data["eps_default"]),
+        "eps_default": "1.0E-12" if family == "aimd" else str(data["eps_default"]),
         "max_scf": int(data["max_scf"]),
         "added_mos": int(data["added_mos"]),
         "electronic_temperature_k": int(data["elec_temp"]),
@@ -1395,6 +1432,7 @@ def _build_kind_blocks(unique_symbols: list[str]) -> tuple[str, list[str], list[
         lines.extend(
             [
                 f"&KIND {symbol}",
+                f"  ELEMENT {symbol}",
                 f"  BASIS_SET {choice['basis_set']}",
                 f"  POTENTIAL {choice['potential']}",
                 "&END KIND",

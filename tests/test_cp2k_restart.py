@@ -81,27 +81,22 @@ def test_exact_resume_falls_back_to_warm_restart_when_restart_missing(tmp_path: 
     assert resumed["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME geo_opt_periodic_gamma_ot.wfn"
 
 
-def test_warm_restart_only_uses_latest_wfn_history(tmp_path: Path) -> None:
+def test_warm_restart_only_uses_primary_wfn(tmp_path: Path) -> None:
     repo = Cp2kTaskRepository(PACK_ROOT)
     restart = Cp2kRestartService(repo)
     payload = _load_case("band_structure_kpath")
     task_id = str(payload["task_id"])
     context = build_render_context(repo.get_task_spec(task_id), _build_structure(payload), payload["parameters"])
-    older = tmp_path / "band_structure_kpath-wfn-history-1"
-    newer = tmp_path / "band_structure_kpath-wfn-history-2"
-    older.write_text("old\n", encoding="utf-8")
-    newer.write_text("new\n", encoding="utf-8")
-    older.touch()
-    newer.touch()
+    (tmp_path / "band_structure_kpath.wfn").write_text("wfn\n", encoding="utf-8")
 
     plan = restart.plan_resume(task_id, work_dir=tmp_path, context=context)
     resumed = restart.build_resume_context(task_id, base_context=context, work_dir=tmp_path)
 
     assert plan.can_resume is True
     assert plan.resume_mode == "warm_restart_only"
-    assert plan.selected_wfn_file == "band_structure_kpath-wfn-history-2"
+    assert plan.selected_wfn_file == "band_structure_kpath.wfn"
     assert resumed["EXT_RESTART_BLOCK_OPTIONAL"] == ""
-    assert resumed["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME band_structure_kpath-wfn-history-2"
+    assert resumed["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME band_structure_kpath.wfn"
 
 
 def test_rerun_only_allows_fresh_rerun_without_wfn(tmp_path: Path) -> None:
@@ -131,4 +126,4 @@ def test_rerun_only_allows_fresh_rerun_without_wfn(tmp_path: Path) -> None:
 
     assert plan.can_resume is True
     assert plan.resume_mode == "rerun_fresh"
-    assert resumed["SCF_GUESS"] == "ATOMIC"
+    assert resumed["SCF_GUESS"] == "RESTART"

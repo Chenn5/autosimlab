@@ -42,12 +42,6 @@ outputs:
     produced_by: DFT/SCF/PRINT/RESTART
     parser: file_exists
     purpose: 波函数暖启动
-  - path: '{{PROJECT}}-wfn-history*'
-    required: false
-    glob: true
-    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
-    purpose: 历史波函数快照
 monitoring:
   poll_interval_seconds: 60
   sentinel_files:
@@ -112,13 +106,11 @@ restart:
   description: 没有可靠的任务级精确续跑；可用 {{PROJECT}}.wfn 作为初猜重新提交同一任务或后续任务。
   primary_files:
   - '{{PROJECT}}.wfn'
-  fallback_files:
-  - '{{PROJECT}}-wfn-history*'
+  fallback_files: []
   how_to_render:
     set_top_level_ext_restart: false
     set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
     set_scf_guess: RESTART
-    fallback_if_latest_missing: 选择最新的 {{PROJECT}}-wfn-history*
   notes:
   - 单点任务通常不做“精确续跑”，而是用 wfn 暖启动重新提交。
   - 若结构不变，该策略对后续 GEO_OPT、DOS、BAND 也适用。
@@ -145,5 +137,4 @@ post_analysis:
 input_file_settings_that_enable_outputs:
 - FORCE_EVAL/PRINT/FORCES
 - DFT/SCF/PRINT/RESTART
-- DFT/SCF/PRINT/RESTART_HISTORY
 - GLOBAL/FLUSH_SHOULD_FLUSH

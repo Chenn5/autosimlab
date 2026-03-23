@@ -36,11 +36,6 @@ outputs:
     glob: false
     produced_by: DFT/SCF/PRINT/RESTART
     parser: file_exists
-  - path: '{{PROJECT}}-wfn-history*'
-    required: false
-    glob: true
-    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
   - path: '{{PROJECT}}-DOS*'
     required: true
     glob: true
@@ -110,8 +105,7 @@ restart:
   description: 没有可靠的任务级精确续跑；可用 {{PROJECT}}.wfn 作为初猜重新提交同一任务或后续任务。
   primary_files:
   - '{{PROJECT}}.wfn'
-  fallback_files:
-  - '{{PROJECT}}-wfn-history*'
+  fallback_files: []
   how_to_render:
     set_top_level_ext_restart: false
     set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
@@ -152,5 +146,4 @@ input_file_settings_that_enable_outputs:
 - DFT/PRINT/DOS
 - DFT/PRINT/PDOS
 - DFT/SCF/PRINT/RESTART
-- DFT/SCF/PRINT/RESTART_HISTORY
 - GLOBAL/FLUSH_SHOULD_FLUSH

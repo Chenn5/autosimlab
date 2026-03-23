@@ -78,7 +78,7 @@ def test_prepare_run_dir_writes_rendered_input_context_and_launcher(tmp_path: Pa
 
     context_payload = json.loads(layout.context_path.read_text(encoding="utf-8"))
     assert context_payload["PROJECT"] == "aimd_nvt_gamma"
-    assert context_payload["SCF_GUESS"] == "ATOMIC"
+    assert context_payload["SCF_GUESS"] == "RESTART"
     assert json.loads(layout.task_spec_snapshot_path.read_text(encoding="utf-8"))["task_id"] == task_id
 
 

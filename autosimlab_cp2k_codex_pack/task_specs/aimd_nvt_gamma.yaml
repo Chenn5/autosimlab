@@ -26,7 +26,6 @@ required_human_confirmation:
 - THERMO_TIMECON_FS
 - ENERGY_EVERY
 - TRAJ_EVERY
-- CELL_EVERY
 - RESTART_EVERY
 outputs:
   launcher_stdout: '{{PROJECT}}.out'
@@ -49,12 +48,6 @@ outputs:
     produced_by: MOTION/PRINT/TRAJECTORY
     parser: extxyz_multiframe
     purpose: AIMD 轨迹
-  - path: '{{PROJECT}}-cell.dat'
-    required: true
-    glob: false
-    produced_by: MOTION/PRINT/CELL
-    parser: cp2k_cell_table
-    purpose: 晶胞轨迹（NVT 也保留，便于统一接口）
   - path: '{{PROJECT}}.restart'
     required: true
     glob: false
@@ -72,11 +65,6 @@ outputs:
     produced_by: DFT/SCF/PRINT/RESTART
     parser: file_exists
     purpose: 波函数续跑/暖启动
-  - path: '{{PROJECT}}-wfn-history*'
-    required: false
-    glob: true
-    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
 monitoring:
   poll_interval_seconds: 30
   sentinel_files:
@@ -180,7 +168,6 @@ restart:
   - '{{PROJECT}}.wfn'
   fallback_files:
   - '{{PROJECT}}-restart-history*'
-  - '{{PROJECT}}-wfn-history*'
   how_to_render:
     set_top_level_ext_restart: true
     top_level_restart_file_name: '{{PROJECT}}.restart'
@@ -191,7 +178,6 @@ post_analysis:
   files_used:
   - '{{PROJECT}}.ener'
   - '{{PROJECT}}-pos.extxyz'
-  - '{{PROJECT}}-cell.dat'
   - '{{PROJECT}}.out'
   derived_tables:
   - temperature_vs_time
@@ -232,10 +218,8 @@ input_file_settings_that_enable_outputs:
 - MOTION/MD/PRINT/FORCE_LAST
 - MOTION/MD/PRINT/ENERGY
 - MOTION/PRINT/TRAJECTORY
-- MOTION/PRINT/CELL
 - MOTION/PRINT/RESTART
 - MOTION/PRINT/RESTART_HISTORY
 - MOTION/PRINT/MEMORY_INFO
 - DFT/SCF/PRINT/RESTART
-- DFT/SCF/PRINT/RESTART_HISTORY
 - GLOBAL/FLUSH_SHOULD_FLUSH

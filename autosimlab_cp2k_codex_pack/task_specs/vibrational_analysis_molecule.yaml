@@ -57,11 +57,6 @@ outputs:
     produced_by: DFT/SCF/PRINT/RESTART
     parser: file_exists
     purpose: 暖启动
-  - path: '{{PROJECT}}-wfn-history*'
-    required: false
-    glob: true
-    produced_by: DFT/SCF/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
 monitoring:
   poll_interval_seconds: 60
   sentinel_files:
@@ -121,8 +116,7 @@ restart:
   description: 本模板不依赖可恢复的完整任务状态；若中断，通常从同一几何重新跑整套有限差分任务，只把 {{PROJECT}}.wfn 作为暖启动。
   primary_files:
   - '{{PROJECT}}.wfn'
-  fallback_files:
-  - '{{PROJECT}}-wfn-history*'
+  fallback_files: []
   how_to_render:
     set_top_level_ext_restart: false
     set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
@@ -156,5 +150,4 @@ input_file_settings_that_enable_outputs:
 - VIBRATIONAL_ANALYSIS/PRINT/CARTESIAN_EIGS
 - VIBRATIONAL_ANALYSIS/PRINT/HESSIAN
 - DFT/SCF/PRINT/RESTART
-- DFT/SCF/PRINT/RESTART_HISTORY
 - GLOBAL/FLUSH_SHOULD_FLUSH

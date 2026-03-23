@@ -1,7 +1,7 @@
 &GLOBAL
   PROJECT geo_opt_periodic_gamma_ot
   RUN_TYPE GEO_OPT
-  PRINT_LEVEL MEDIUM
+  PRINT_LEVEL LOW
   FLUSH_SHOULD_FLUSH T
 &END GLOBAL
 
@@ -25,10 +25,12 @@
     &END COORD
 
     &KIND H
+      ELEMENT H
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q1
     &END KIND
     &KIND O
+      ELEMENT O
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q6
     &END KIND
@@ -42,12 +44,12 @@
     CHARGE 0
     MULTIPLICITY 1
     UKS F
-    
+    WFN_RESTART_FILE_NAME geo_opt_periodic_gamma_ot.wfn
 
     &QS
-      METHOD GPW
       EPS_DEFAULT 1e-10
-      EXTRAPOLATION USE_PREV_P
+      EXTRAPOLATION ASPC
+      EXTRAPOLATION_ORDER 3
     &END QS
 
     &POISSON
@@ -68,14 +70,14 @@
     &END MGRID
 
     &SCF
-      SCF_GUESS ATOMIC
+      SCF_GUESS RESTART
       EPS_SCF 1e-06
       MAX_SCF 100
 
       &OT T
         PRECONDITIONER FULL_ALL
         MINIMIZER DIIS
-        ENERGY_GAP 0.001
+        LINESEARCH 2PNT
       &END OT
 
       &OUTER_SCF
@@ -94,14 +96,6 @@
           &END EACH
         &END RESTART
 
-        &RESTART_HISTORY ON
-          FILENAME geo_opt_periodic_gamma_ot-wfn-history
-          ADD_LAST NUMERIC
-          LOG_PRINT_KEY T
-          &EACH
-            GEO_OPT 5
-          &END EACH
-        &END RESTART_HISTORY
       &END PRINT
     &END SCF
   &END DFT

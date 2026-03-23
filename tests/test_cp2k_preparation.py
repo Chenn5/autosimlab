@@ -106,8 +106,12 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert preview.script_name == "job.pbs"
     assert "PROJECT sic" in preview.rendered_input
     assert "PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)" in preview.rendered_input
+    assert "PRINT_LEVEL LOW" in preview.rendered_input
+    assert "ELEMENT Si" in preview.rendered_input
     assert "DZVP-MOLOPT-SR-GTH-q4" in preview.rendered_input
     assert "GTH-PBE-q4" in preview.rendered_input
+    assert "POISSON_SOLVER PERIODIC" in preview.rendered_input
+    assert "LINESEARCH 2PNT" in preview.rendered_input
     assert "mpirun -np $MPI_RANKS" in preview.script_content
     assert "structure:" in preview.context_text
     assert "parameters:" in preview.context_text
@@ -259,6 +263,47 @@ def test_preview_from_cif_uses_task_tiered_kmesh_recommendations(tmp_path: Path)
     assert relax_preview.structure_summary["suggested_k_mesh"] == "4 x 4 x 4"
     assert smearing_preview.structure_summary["suggested_k_mesh"] == "5 x 5 x 5"
     assert band_preview.structure_summary["suggested_k_mesh"] == "6 x 6 x 6"
+
+
+def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "aimd.cif")
+
+    preview = service.preview_from_cif(
+        "aimd_nvt_gamma",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.parameter_values["THERMOSTAT_TYPE"] == "CSVR"
+    assert preview.parameter_values["OT_MINIMIZER"] == "DIIS"
+    assert preview.parameter_values["OT_LINESEARCH"] == "2PNT"
+    assert "EPS_DEFAULT 1.0E-12" in preview.rendered_input
+    assert "TYPE CSVR" in preview.rendered_input
+    assert "&CSVR" in preview.rendered_input
+
+
+def test_preview_from_cif_accepts_ot_minimizer_override(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "geo_minimizer.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        parameter_overrides={"OT_MINIMIZER": "CG"},
+    )
+
+    assert preview.parameter_values["OT_MINIMIZER"] == "CG"
+    assert "MINIMIZER CG" in preview.rendered_input
 
 
 def test_preview_from_cif_infers_metallic_risk_profile(tmp_path: Path) -> None:

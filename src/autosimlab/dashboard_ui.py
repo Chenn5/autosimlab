@@ -1534,9 +1534,12 @@ DASHBOARD_HTML = """<!doctype html>
       MD_STEPS: {label: "MD_STEPS", type: "number", step: "1"},
       TIMESTEP_FS: {label: "Timestep (fs)", type: "number", step: "0.1"},
       TEMPERATURE_K: {label: "Temperature (K)", type: "number", step: "1"},
-      THERMO_TIMECON_FS: {label: "Thermo Tau (fs)", type: "number", step: "1"},
+      THERMOSTAT_TYPE: {label: "Thermostat", type: "select", options: [{value: "CSVR", label: "CSVR"}, {value: "NOSE", label: "NOSE"}]},
+      THERMO_TIMECON_FS: {label: "Thermo TIMECON (fs)", type: "number", step: "1"},
       BARO_TIMECON_FS: {label: "Baro Tau (fs)", type: "number", step: "1"},
       PRESSURE_BAR: {label: "Pressure (bar)", type: "number", step: "1"},
+      OT_MINIMIZER: {label: "OT MINIMIZER", type: "select", options: [{value: "DIIS", label: "DIIS"}, {value: "CG", label: "CG"}]},
+      OT_LINESEARCH: {label: "OT LINESEARCH", type: "select", options: [{value: "2PNT", label: "2PNT"}, {value: "3PNT", label: "3PNT"}, {value: "GOLD", label: "GOLD"}]},
       MAX_GEO_ITER: {label: "MAX_GEO_ITER", type: "number", step: "1"},
       MAX_CELL_ITER: {label: "MAX_CELL_ITER", type: "number", step: "1"},
     };
@@ -1544,7 +1547,8 @@ DASHBOARD_HTML = """<!doctype html>
       "CHARGE", "MULTIPLICITY", "UKS",
       "CUTOFF_RY", "REL_CUTOFF_RY", "EPS_SCF", "MAX_SCF",
       "KX", "KY", "KZ", "ADDED_MOS", "BAND_ADDED_MOS", "ELEC_TEMP_K",
-      "MD_STEPS", "TIMESTEP_FS", "TEMPERATURE_K", "THERMO_TIMECON_FS", "PRESSURE_BAR", "BARO_TIMECON_FS",
+      "MD_STEPS", "TIMESTEP_FS", "TEMPERATURE_K", "THERMOSTAT_TYPE", "THERMO_TIMECON_FS", "PRESSURE_BAR", "BARO_TIMECON_FS",
+      "OT_MINIMIZER", "OT_LINESEARCH",
       "MAX_GEO_ITER", "MAX_CELL_ITER",
     ];
     const cp2kInputParameterPatterns = {
@@ -1561,7 +1565,10 @@ DASHBOARD_HTML = """<!doctype html>
       MD_STEPS: /^\\s*STEPS\\s+(.+?)\\s*$/im,
       TIMESTEP_FS: /^\\s*TIMESTEP\\s+\\[fs\\]\\s+(.+?)\\s*$/im,
       TEMPERATURE_K: /^\\s*TEMPERATURE\\s+\\[K\\]\\s+(.+?)\\s*$/im,
+      THERMOSTAT_TYPE: /&THERMOSTAT[\\s\\S]*?^\\s*TYPE\\s+(.+?)\\s*$/im,
       PRESSURE_BAR: /^\\s*PRESSURE\\s+\\[bar\\]\\s+(.+?)\\s*$/im,
+      OT_MINIMIZER: /&OT\\s+T[\\s\\S]*?^\\s*MINIMIZER\\s+(.+?)\\s*$/im,
+      OT_LINESEARCH: /&OT\\s+T[\\s\\S]*?^\\s*LINESEARCH\\s+(.+?)\\s*$/im,
       MAX_GEO_ITER: /&GEO_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
       MAX_CELL_ITER: /&CELL_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
     };
@@ -3634,11 +3641,25 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kParameterOrder.forEach((key) => {
         if (!Object.prototype.hasOwnProperty.call(formValues || {}, key)) return;
         if (!Object.prototype.hasOwnProperty.call(parsedValues || {}, key)) return;
-        const left = String(formValues[key]).trim().toUpperCase();
-        const right = String(parsedValues[key]).trim().toUpperCase();
-        if (left !== right) mismatches.push(key);
+        const meta = cp2kParameterMeta[key] || {};
+        if (!_cp2kParameterValuesEqual(formValues[key], parsedValues[key], meta)) mismatches.push(key);
       });
       return mismatches;
+    }
+
+    function _cp2kParameterValuesEqual(leftValue, rightValue, meta) {
+      const leftText = String(leftValue ?? "").trim();
+      const rightText = String(rightValue ?? "").trim();
+      if (!leftText && !rightText) return true;
+      if (meta?.type === "number") {
+        const leftNumber = Number(leftText);
+        const rightNumber = Number(rightText);
+        if (Number.isFinite(leftNumber) && Number.isFinite(rightNumber)) {
+          const scale = Math.max(1, Math.abs(leftNumber), Math.abs(rightNumber));
+          return Math.abs(leftNumber - rightNumber) <= scale * 1e-12;
+        }
+      }
+      return leftText.toUpperCase() === rightText.toUpperCase();
     }
 
     function refreshCp2kInputParameterState() {

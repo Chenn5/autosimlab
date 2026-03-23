@@ -1681,6 +1681,54 @@ def test_dashboard_service_preview_cp2k_spec_task_applies_parameter_overrides(tm
     assert "SCHEME MONKHORST-PACK 7 5 3" in payload["rendered_input"]
 
 
+def test_dashboard_service_preview_cp2k_spec_task_supports_nose_thermostat(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="aimd_nvt_gamma",
+        task_intent=None,
+        parameter_overrides={"THERMOSTAT_TYPE": "NOSE", "THERMO_TIMECON_FS": "150"},
+        queue=None,
+        job_name="sic-aimd",
+        ppn=None,
+        walltime=None,
+        project_name="sic-aimd",
+    )
+
+    assert payload["parameter_values"]["THERMOSTAT_TYPE"] == "NOSE"
+    assert "TYPE NOSE" in payload["rendered_input"]
+    assert "&NOSE" in payload["rendered_input"]
+    assert "TIMECON [fs] 150.0" in payload["rendered_input"]
+
+
+def test_dashboard_service_preview_cp2k_spec_task_supports_ot_minimizer_override(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_periodic_gamma_ot",
+        task_intent=None,
+        parameter_overrides={"OT_MINIMIZER": "CG"},
+        queue=None,
+        job_name="sic-geo",
+        ppn=None,
+        walltime=None,
+        project_name="sic-geo",
+    )
+
+    assert payload["parameter_values"]["OT_MINIMIZER"] == "CG"
+    assert "MINIMIZER CG" in payload["rendered_input"]
+
+
 def test_dashboard_service_submit_cp2k_spec_task_uses_confirmed_input_override(tmp_path: Path) -> None:
     service, _broker = _automation_dashboard_service(tmp_path)
     uploads = [

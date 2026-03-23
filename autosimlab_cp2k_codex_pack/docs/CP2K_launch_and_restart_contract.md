@@ -20,8 +20,9 @@ cp2k.popt -i rendered.inp -o ${PROJECT}.out
 
 ## 3. 首次提交
 
-- `SCF_GUESS` 默认按模板 spec 的 fresh-run 值渲染（通常 `ATOMIC`）
-- `WFN_RESTART_FILE_NAME` 留空
+- `SCF_GUESS` 默认统一渲染为 `RESTART`
+- `WFN_RESTART_FILE_NAME` 默认统一写为 `{{PROJECT}}.wfn`
+- 若 fresh run 时目标 `.wfn` 尚不存在，则由 CP2K 自行回退到原子初猜
 - `EXT_RESTART` 留空
 
 ## 4. 精确续跑（exact_resume）

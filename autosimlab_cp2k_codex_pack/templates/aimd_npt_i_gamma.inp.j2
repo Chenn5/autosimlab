@@ -1,7 +1,7 @@
 &GLOBAL
   PROJECT {{PROJECT}}
   RUN_TYPE MD
-  PRINT_LEVEL MEDIUM
+  PRINT_LEVEL {{PRINT_LEVEL}}
   FLUSH_SHOULD_FLUSH {{FLUSH_SHOULD_FLUSH}}
 &END GLOBAL
 
@@ -34,15 +34,14 @@
     {{WFN_RESTART_LINE_OPTIONAL}}
 
     &QS
-      METHOD GPW
       EPS_DEFAULT {{EPS_DEFAULT}}
-      EXTRAPOLATION PS
-      EXTRAPOLATION_ORDER 3
+      EXTRAPOLATION {{QS_EXTRAPOLATION}}
+      EXTRAPOLATION_ORDER {{QS_EXTRAPOLATION_ORDER}}
     &END QS
 
     &POISSON
       PERIODIC {{PERIODICITY}}
-      POISSON_SOLVER PERIODIC
+      POISSON_SOLVER {{POISSON_SOLVER}}
     &END POISSON
 
     &XC
@@ -63,9 +62,9 @@
       MAX_SCF {{MAX_SCF}}
 
       &OT T
-        PRECONDITIONER FULL_ALL
-        MINIMIZER DIIS
-        ENERGY_GAP 0.001
+        PRECONDITIONER {{OT_PRECONDITIONER}}
+        MINIMIZER {{OT_MINIMIZER}}
+        LINESEARCH {{OT_LINESEARCH}}
       &END OT
 
       &OUTER_SCF
@@ -76,7 +75,7 @@
       &PRINT
         &RESTART ON
           FILENAME ={{PROJECT}}.wfn
-          BACKUP_COPIES 2
+          BACKUP_COPIES 1
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
           &EACH
@@ -84,14 +83,6 @@
           &END EACH
         &END RESTART
 
-        &RESTART_HISTORY ON
-          FILENAME {{PROJECT}}-wfn-history
-          ADD_LAST NUMERIC
-          LOG_PRINT_KEY T
-          &EACH
-            MD {{WFN_HISTORY_EVERY_MD}}
-          &END EACH
-        &END RESTART_HISTORY
       &END PRINT
     &END SCF
   &END DFT
@@ -105,11 +96,20 @@
     TEMPERATURE [K] {{TEMPERATURE_K}}
 
     &THERMOSTAT
-      TYPE CSVR
+      TYPE {{THERMOSTAT_TYPE}}
       REGION GLOBAL
+{% if THERMOSTAT_TYPE == "NOSE" %}
+      &NOSE
+        LENGTH {{NOSE_LENGTH}}
+        MTS {{NOSE_MTS}}
+        YOSHIDA {{NOSE_YOSHIDA}}
+        TIMECON [fs] {{THERMO_TIMECON_FS}}
+      &END NOSE
+{% else %}
       &CSVR
         TIMECON [fs] {{THERMO_TIMECON_FS}}
       &END CSVR
+{% endif %}
     &END THERMOSTAT
 
     &BAROSTAT
@@ -145,6 +145,17 @@
       &END EACH
     &END TRAJECTORY
 
+    &FORCES ON
+      FORMAT XMOL
+      FILENAME ={{PROJECT}}-forces.xyz
+      PRINT_ATOM_KIND T
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        MD 1
+      &END EACH
+    &END FORCES
+
     &CELL ON
       FILENAME ={{PROJECT}}-cell.dat
       ADD_LAST NUMERIC
@@ -166,7 +177,7 @@
 
     &RESTART ON
       FILENAME ={{PROJECT}}.restart
-      BACKUP_COPIES 3
+      BACKUP_COPIES 1
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH

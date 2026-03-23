@@ -151,7 +151,7 @@ class Cp2kPack:
 
 @dataclass(frozen=True)
 class RestartRenderOptions:
-    scf_guess: str = "ATOMIC"
+    scf_guess: str = "RESTART"
     ext_restart_file_name: str | None = None
     wfn_restart_file_name: str | None = None
 

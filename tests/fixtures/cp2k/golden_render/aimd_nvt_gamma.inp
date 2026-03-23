@@ -1,7 +1,7 @@
 &GLOBAL
   PROJECT aimd_nvt_gamma
   RUN_TYPE MD
-  PRINT_LEVEL MEDIUM
+  PRINT_LEVEL LOW
   FLUSH_SHOULD_FLUSH T
 &END GLOBAL
 
@@ -25,10 +25,12 @@
     &END COORD
 
     &KIND H
+      ELEMENT H
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q1
     &END KIND
     &KIND O
+      ELEMENT O
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q6
     &END KIND
@@ -42,12 +44,11 @@
     CHARGE 0
     MULTIPLICITY 1
     UKS F
-    
+    WFN_RESTART_FILE_NAME aimd_nvt_gamma.wfn
 
     &QS
-      METHOD GPW
-      EPS_DEFAULT 1e-10
-      EXTRAPOLATION PS
+      EPS_DEFAULT 1e-12
+      EXTRAPOLATION ASPC
       EXTRAPOLATION_ORDER 3
     &END QS
 
@@ -69,14 +70,14 @@
     &END MGRID
 
     &SCF
-      SCF_GUESS ATOMIC
+      SCF_GUESS RESTART
       EPS_SCF 1e-06
       MAX_SCF 80
 
       &OT T
         PRECONDITIONER FULL_ALL
         MINIMIZER DIIS
-        ENERGY_GAP 0.001
+        LINESEARCH 2PNT
       &END OT
 
       &OUTER_SCF
@@ -87,22 +88,14 @@
       &PRINT
         &RESTART ON
           FILENAME =aimd_nvt_gamma.wfn
-          BACKUP_COPIES 2
+          BACKUP_COPIES 1
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
           &EACH
-            MD 1
+            MD 50
           &END EACH
         &END RESTART
 
-        &RESTART_HISTORY ON
-          FILENAME aimd_nvt_gamma-wfn-history
-          ADD_LAST NUMERIC
-          LOG_PRINT_KEY T
-          &EACH
-            MD 5
-          &END EACH
-        &END RESTART_HISTORY
       &END PRINT
     &END SCF
   &END DFT
@@ -118,9 +111,11 @@
     &THERMOSTAT
       TYPE CSVR
       REGION GLOBAL
+
       &CSVR
         TIMECON [fs] 100.0
       &END CSVR
+
     &END THERMOSTAT
 
     &PRINT
@@ -151,19 +146,29 @@
       &END EACH
     &END TRAJECTORY
 
-    &CELL ON
-      FILENAME =aimd_nvt_gamma-cell.dat
+    &FORCES ON
+      FORMAT XMOL
+      FILENAME =aimd_nvt_gamma-forces.xyz
+      PRINT_ATOM_KIND T
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
-      UNIT angstrom
       &EACH
         MD 1
       &END EACH
-    &END CELL
+    &END FORCES
+
+    &STRESS ON
+      FILENAME =aimd_nvt_gamma-stress.dat
+      ADD_LAST NUMERIC
+      LOG_PRINT_KEY T
+      &EACH
+        MD 1
+      &END EACH
+    &END STRESS
 
     &RESTART ON
       FILENAME =aimd_nvt_gamma.restart
-      BACKUP_COPIES 3
+      BACKUP_COPIES 1
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH

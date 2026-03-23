@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from .analysis import Cp2kAnalysisService
-from .context import build_render_context
+from .context import build_render_context, default_poisson_solver_for_periodicity
 from .errors import Cp2kPackError, Cp2kPackValidationError, RenderContextError, TaskSpecNotFoundError
 from .launcher import Cp2kLaunchService
 from .models import (
@@ -46,6 +46,7 @@ __all__ = [
     "TaskSpecNotFoundError",
     "build_render_context",
     "collect_pack_validation_issues",
+    "default_poisson_solver_for_periodicity",
     "discover_cp2k_pack_root",
     "load_cp2k_pack",
 ]

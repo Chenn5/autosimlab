@@ -9,8 +9,9 @@
   - make live monitoring robust across different simulation task types
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
-  - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`
+  - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
+  - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
 
 ## Primary Entry Points
 
@@ -36,18 +37,28 @@ Useful commands:
 - `python3 scripts/autosimlab-net ensure <target>`
 - `python3 scripts/autosimlab-net ensure <target> --no-apply`
 - `python3 scripts/autosimlab-net down`
+- `python3 scripts/autosimlab-net down [name] --force`
 - `python3 scripts/autosimlab login <target>`
+- `python3 scripts/autosimlab login <target> --account <account> --dry-run -- <ssh args>`
 - `python3 scripts/autosimlab submit <target> -- <scheduler args>`
+- `python3 scripts/autosimlab submit <target> --account <account> --dry-run -- <scheduler args>`
 - `python3 scripts/autosimlab sync <target> <local_path> <remote_path>`
+- `python3 scripts/autosimlab sync <target> <local_path> <remote_path> --account <account> --dry-run`
 - `python3 scripts/autosimlab resources <target>`
 - `python3 scripts/autosimlab resources <target> --json`
+- `python3 scripts/autosimlab resources <target> --account <account>`
 - `python3 scripts/autosimlab dashboard --open`
 - `python3 scripts/autosimlab dashboard-session --open`
 - `python3 scripts/autosimlab dashboard-session --open --focus-target <target>`
+- `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-idle --keep-running-on-idle`
 - `python3 scripts/autosimlab prepare-submit <target> --open`
+- `python3 scripts/autosimlab prepare-submit <target> --open --timeout <seconds>`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case`
+- `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --task-profile <task_profile> --recipe <recipe> --report-mode markdown --account <account>`
 - `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir>`
+- `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir> --queue <queue> --ppn <ppn> --walltime <walltime> --account <account>`
 - `python3 scripts/autosimlab run list`
+- `python3 scripts/autosimlab run list --status queued,running --software cp2k`
 - `python3 scripts/autosimlab run show <run_id>`
 - `python3 scripts/autosimlab run approve <run_id> --action submit`
 - `python3 scripts/autosimlab run cancel <run_id>`
@@ -56,7 +67,9 @@ Useful commands:
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`
 - `./export_app_support_config.command`
+- `./deploy_mac.command --config-archive <archive.tar.gz> --install-worker --worker-interval <seconds> --run-doctor`
 - `./deploy_mac.command --install-worker --run-doctor`
+- `./update_mac.command --config-archive <archive.tar.gz> --skip-pull --run-doctor --restart-worker`
 - `./update_mac.command --run-doctor --restart-worker`
 - `./Stop AutoSimLab.command`
 

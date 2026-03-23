@@ -792,6 +792,7 @@ class CP2KWorkflowAdapter:
             "project_name": project["project_name"],
             "project_source": project["project_source"],
             "inputs": sorted(_relative_files(inputs_dir)),
+            "submission_history": [],
         }
         if cp2k_metadata:
             manifest["cp2k"] = cp2k_metadata
@@ -942,6 +943,7 @@ class CP2KWorkflowAdapter:
             "inputs": sorted(_relative_files(inputs_dir)),
             "imported_remote_dir": spec.remote_dir,
             "imported_job_id": spec.job_id,
+            "submission_history": [],
         }
         if cp2k_metadata:
             manifest["cp2k"] = cp2k_metadata
@@ -1871,7 +1873,7 @@ class AutomationService:
             run.updated_at = _utcnow()
             run.last_error = None
             self.repo.update_run(run)
-            return self.process_submit(run_id)
+            return self.process_submit(run_id, action=action)
         raise RuntimeError(f"Unsupported approval action: {action}")
 
     def cancel(self, run_id: str, *, note: str | None = None) -> RunRecord:
@@ -1945,7 +1947,7 @@ class AutomationService:
         )
         return run
 
-    def process_submit(self, run_id: str) -> RunRecord:
+    def process_submit(self, run_id: str, *, action: str = "submit") -> RunRecord:
         run = self.repo.get_run(run_id)
         if run.status not in {"draft", "awaiting_retry_approval", "awaiting_submit_approval"}:
             raise RuntimeError(f"Run {run_id} cannot be submitted from status {run.status}")
@@ -1985,7 +1987,7 @@ class AutomationService:
                 payload={},
             )
             raise
-        run = self._apply_submission_result(run, result)
+        run = self._apply_submission_result(run, result, action=action)
         self.repo.add_event(
             run_id,
             event_type="run.submitted",
@@ -2135,7 +2137,8 @@ class AutomationService:
                 pass
             time.sleep(interval)
 
-    def _apply_submission_result(self, run: RunRecord, result: SubmissionResult) -> RunRecord:
+    def _apply_submission_result(self, run: RunRecord, result: SubmissionResult, *, action: str = "submit") -> RunRecord:
+        previous_remote_dir = run.remote_dir
         run.job_id = result.job_id
         run.remote_dir = result.remote_dir
         run.submit_command = result.submit_command
@@ -2144,6 +2147,14 @@ class AutomationService:
         run.status = "queued"
         run.updated_at = _utcnow()
         run.last_error = None
+        _append_submission_history(
+            run,
+            action=action,
+            job_id=result.job_id,
+            remote_dir=result.remote_dir,
+            submitted_at=run.updated_at,
+            source_remote_dir=previous_remote_dir if action == "retry" else None,
+        )
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = "queued"
         live["running_started_at"] = None
@@ -3983,6 +3994,36 @@ def _cp2k_metadata_from_inputs(inputs_dir: Path, input_file: str | None) -> dict
         if input_file:
             metadata["input_file"] = input_file
     return metadata
+
+
+def _append_submission_history(
+    run: RunRecord,
+    *,
+    action: str,
+    job_id: str | None,
+    remote_dir: str | None,
+    submitted_at: str,
+    source_remote_dir: str | None = None,
+) -> None:
+    manifest = dict(run.manifest or {})
+    cp2k = dict(manifest.get("cp2k") or {})
+    history = list(manifest.get("submission_history") or [])
+    resume_mode = str(cp2k.get("resume_mode") or "").strip()
+    if not resume_mode:
+        resume_mode = "fresh_submit" if action == "submit" else ""
+    history.append(
+        {
+            "generation": _safe_int(cp2k.get("restart_generation")),
+            "action": action,
+            "job_id": job_id,
+            "remote_dir": remote_dir,
+            "submitted_at": submitted_at,
+            "resume_mode": resume_mode or None,
+            "source_remote_dir": source_remote_dir,
+        }
+    )
+    manifest["submission_history"] = history
+    run.manifest = manifest
 
 
 def _cp2k_task_id_for_run(run: RunRecord) -> str | None:

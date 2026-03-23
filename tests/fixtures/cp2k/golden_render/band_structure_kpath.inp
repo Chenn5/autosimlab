@@ -1,7 +1,7 @@
 &GLOBAL
   PROJECT band_structure_kpath
   RUN_TYPE ENERGY
-  PRINT_LEVEL MEDIUM
+  PRINT_LEVEL LOW
   FLUSH_SHOULD_FLUSH T
 &END GLOBAL
 
@@ -24,6 +24,7 @@
     &END COORD
 
     &KIND Si
+      ELEMENT Si
       BASIS_SET DZVP-MOLOPT-SR-GTH
       POTENTIAL GTH-PBE-q4
     &END KIND
@@ -40,9 +41,9 @@
     WFN_RESTART_FILE_NAME band_structure_kpath.wfn
 
     &QS
-      METHOD GPW
       EPS_DEFAULT 1e-10
-      EXTRAPOLATION USE_GUESS
+      EXTRAPOLATION ASPC
+      EXTRAPOLATION_ORDER 3
     &END QS
 
     &POISSON
@@ -99,11 +100,6 @@
           LOG_PRINT_KEY T
         &END RESTART
 
-        &RESTART_HISTORY ON
-          FILENAME band_structure_kpath-wfn-history
-          ADD_LAST NUMERIC
-          LOG_PRINT_KEY T
-        &END RESTART_HISTORY
       &END PRINT
     &END SCF
 

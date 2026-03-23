@@ -37,6 +37,7 @@ from .cp2k import (
     Cp2kTaskRepository,
     PreparedStructure,
     build_render_context,
+    default_poisson_solver_for_periodicity,
 )
 from .job_templates import (
     normalize_walltime_for_scheduler,
@@ -752,13 +753,22 @@ class DashboardService:
         placeholders = sorted(set(re.findall(r"\{\{\s*([A-Z0-9_]+)\s*\}\}", template_path.read_text(encoding="utf-8"))))
         defaults = {
             "PROJECT": task_id,
+            "PRINT_LEVEL": "LOW",
             "FLUSH_SHOULD_FLUSH": "T",
             "BASIS_SET_FILE_LINES": "BASIS_SET_FILE_NAME BASIS_MOLOPT",
             "POTENTIAL_FILE_LINES": "POTENTIAL_FILE_NAME GTH_POTENTIALS",
-            "SCF_GUESS": "ATOMIC",
+            "SCF_GUESS": "RESTART",
             "PERIODICITY": "XYZ",
+            "POISSON_SOLVER": "PERIODIC",
+            "QS_EXTRAPOLATION": "ASPC",
+            "QS_EXTRAPOLATION_ORDER": 3,
+            "WFN_RESTART_FILE_NAME": f"{task_id}.wfn",
+            "OT_MINIMIZER": "DIIS",
+            "OT_PRECONDITIONER": "FULL_ALL",
+            "OT_LINESEARCH": "2PNT",
+            "THERMOSTAT_TYPE": "CSVR",
             "EXT_RESTART_BLOCK_OPTIONAL": '""',
-            "WFN_RESTART_LINE_OPTIONAL": '""',
+            "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {task_id}.wfn",
             "VDW_BLOCK_OPTIONAL": '""',
         }
         block_defaults = {
@@ -768,7 +778,7 @@ class DashboardService:
             "COORD_BLOCK_SUPERCELL": "|\n  H 0.0 0.0 0.0",
             "CELL_BLOCK_SUPERCELL": "|\n  ABC 20.0 20.0 20.0",
             "COORD_BLOCK_FROM_CIF_OR_XYZ": "|\n  H 0.0 0.0 0.0",
-            "KIND_BLOCKS": "|\n  &KIND H\n    BASIS_SET DZVP-MOLOPT-SR-GTH\n    POTENTIAL GTH-PBE-q1\n  &END KIND",
+            "KIND_BLOCKS": "|\n  &KIND H\n    ELEMENT H\n    BASIS_SET DZVP-MOLOPT-SR-GTH\n    POTENTIAL GTH-PBE-q1\n  &END KIND",
             "BAND_PATH_BLOCK": "|\n  KPOINT_SET GAMMA",
         }
         lines: list[str] = []
@@ -807,7 +817,7 @@ class DashboardService:
                 from .cp2k import RestartRenderOptions
 
                 restart = RestartRenderOptions(
-                    scf_guess=str(restart_raw.get("scf_guess") or "ATOMIC"),
+                    scf_guess=str(restart_raw.get("scf_guess") or "RESTART"),
                     ext_restart_file_name=restart_raw.get("ext_restart_file_name"),
                     wfn_restart_file_name=restart_raw.get("wfn_restart_file_name"),
                 )
@@ -819,9 +829,27 @@ class DashboardService:
             )
             return context.as_template_context()
         normalized = dict(payload)
+        project = str(normalized.get("PROJECT") or task_id).strip() or task_id
+        periodicity = str(normalized.get("PERIODICITY") or "XYZ").strip().upper() or "XYZ"
+        normalized.setdefault("PROJECT", project)
+        normalized.setdefault("PRINT_LEVEL", "LOW")
         normalized.setdefault("BASIS_SET_FILE_LINES", "BASIS_SET_FILE_NAME BASIS_MOLOPT")
         normalized.setdefault("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS")
-        normalized.setdefault("PERIODICITY", "XYZ")
+        normalized.setdefault("PERIODICITY", periodicity)
+        normalized.setdefault("POISSON_SOLVER", default_poisson_solver_for_periodicity(periodicity))
+        normalized.setdefault("QS_EXTRAPOLATION", "ASPC")
+        normalized.setdefault("QS_EXTRAPOLATION_ORDER", 3)
+        normalized.setdefault("WFN_RESTART_FILE_NAME", f"{project}.wfn")
+        if not str(normalized.get("WFN_RESTART_LINE_OPTIONAL") or "").strip():
+            normalized["WFN_RESTART_LINE_OPTIONAL"] = f"WFN_RESTART_FILE_NAME {normalized['WFN_RESTART_FILE_NAME']}"
+        normalized.setdefault("OT_MINIMIZER", "DIIS")
+        normalized.setdefault("OT_PRECONDITIONER", "FULL_ALL")
+        normalized.setdefault("OT_LINESEARCH", "2PNT")
+        if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
+            normalized.setdefault("THERMOSTAT_TYPE", "CSVR")
+            normalized.setdefault("NOSE_LENGTH", 3)
+            normalized.setdefault("NOSE_MTS", 2)
+            normalized.setdefault("NOSE_YOSHIDA", 3)
         return normalized
 
     def _resolve_submission_queue(
