@@ -7,6 +7,23 @@ import time
 from pathlib import Path
 from typing import Any
 
+_CP2K_INNER_SCF_CONVERGED_RE = re.compile(
+    r"\*\*\*\s*SCF run converged in\s*(\d+)\s*steps\s*\*\*\*",
+    flags=re.IGNORECASE,
+)
+_CP2K_INNER_SCF_MAX_RE = re.compile(
+    r"Leaving inner SCF loop after reaching\s*(\d+)\s*steps",
+    flags=re.IGNORECASE,
+)
+_CP2K_OUTER_SCF_CONVERGED_RE = re.compile(
+    r"outer\s+SCF\s+loop\s+converged\s+in\s*(\d+)\s*iterations\s+or\s*(\d+)\s*steps",
+    flags=re.IGNORECASE,
+)
+_CP2K_OUTER_SCF_FAILED_RE = re.compile(
+    r"outer\s+SCF\s+loop\s+FAILED\s+to\s+converge\s+after\s*(\d+)\s*iterations\s+or\s*(\d+)\s*steps",
+    flags=re.IGNORECASE,
+)
+
 
 def parse_file_exists(paths: list[Path], *, now_epoch_s: float | None = None, **_: Any) -> dict[str, Any]:
     path = _first_existing_path(paths)
@@ -1169,11 +1186,57 @@ def _summarize_scf_late_rise(cycles: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+class _OptimizationSegmentStats:
+    def __init__(self) -> None:
+        self.inner_events = 0
+        self.inner_steps = 0
+        self.outer_events = 0
+        self.outer_iters = 0
+        self.outer_total_steps = 0
+
+    def absorb_line(self, line: str) -> None:
+        if match := _CP2K_OUTER_SCF_CONVERGED_RE.search(line):
+            self.outer_events += 1
+            self.outer_iters += int(match.group(1))
+            self.outer_total_steps += int(match.group(2))
+            return
+        if match := _CP2K_OUTER_SCF_FAILED_RE.search(line):
+            self.outer_events += 1
+            self.outer_iters += int(match.group(1))
+            self.outer_total_steps += int(match.group(2))
+            return
+        if match := _CP2K_INNER_SCF_CONVERGED_RE.search(line):
+            self.inner_events += 1
+            self.inner_steps += int(match.group(1))
+            return
+        if match := _CP2K_INNER_SCF_MAX_RE.search(line):
+            self.inner_events += 1
+            self.inner_steps += int(match.group(1))
+
+    def materialize(self) -> tuple[int, int, int, int]:
+        if self.outer_events > 0:
+            force_evals = self.outer_events
+            scf_steps = self.outer_total_steps if self.outer_total_steps > 0 else self.inner_steps
+            outer_iters = self.outer_iters
+        else:
+            force_evals = self.inner_events if self.inner_events > 0 else 1
+            scf_steps = self.inner_steps
+            outer_iters = 0
+        return (
+            max(1, int(force_evals)),
+            max(0, int(scf_steps)),
+            max(0, int(outer_iters)),
+            max(0, int(self.outer_total_steps)),
+        )
+
+
 def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
     steps: list[dict[str, Any]] = []
     current: dict[str, Any] | None = None
     rms_flag_context: str | None = None
+    pending_segment = _OptimizationSegmentStats()
     for raw_line in text.splitlines():
+        pending_segment.absorb_line(raw_line)
         step_index = _match_cp2k_optimization_step_header(raw_line)
         if step_index is not None:
             if current is not None and _safe_int(current.get("step_number")) == step_index:
@@ -1182,7 +1245,15 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
                 finalized = _finalize_cp2k_optimization_step(current)
                 if _optimization_step_has_payload(finalized):
                     steps.append(finalized)
-            current = {"step_number": int(step_index)}
+            force_evals, scf_inner_steps, outer_scf_iters, outer_scf_total_steps = pending_segment.materialize()
+            current = {
+                "step_number": int(step_index),
+                "force_evals": force_evals,
+                "scf_inner_steps": scf_inner_steps,
+                "outer_scf_iters": outer_scf_iters,
+                "outer_scf_total_steps": outer_scf_total_steps,
+            }
+            pending_segment = _OptimizationSegmentStats()
             rms_flag_context = None
             continue
         if current is None:
@@ -1409,6 +1480,9 @@ def _summarize_optimization_steps(steps: list[dict[str, Any]]) -> dict[str, Any]
         "optimization_latest_energy_change": latest.get("energy_change"),
         "optimization_latest_energy_decrease": latest.get("energy_decrease"),
         "optimization_latest_used_time": latest.get("used_time"),
+        "optimization_latest_force_evals": latest.get("force_evals"),
+        "optimization_latest_scf_inner_steps": latest.get("scf_inner_steps"),
+        "optimization_latest_outer_scf_iters": latest.get("outer_scf_iters"),
         "optimization_latest_max_displacement": latest.get("max_displacement"),
         "optimization_latest_rms_displacement": latest.get("rms_displacement"),
         "optimization_latest_max_gradient": latest.get("max_gradient"),
@@ -1513,6 +1587,10 @@ def _last_cp2k_optimization_step(text: str) -> int | None:
 
 def _finalize_cp2k_optimization_step(step: dict[str, Any]) -> dict[str, Any]:
     payload = dict(step)
+    payload["force_evals"] = max(1, _safe_int(payload.get("force_evals")) or 1)
+    payload["scf_inner_steps"] = max(0, _safe_int(payload.get("scf_inner_steps")) or 0)
+    payload["outer_scf_iters"] = max(0, _safe_int(payload.get("outer_scf_iters")) or 0)
+    payload["outer_scf_total_steps"] = max(0, _safe_int(payload.get("outer_scf_total_steps")) or 0)
     convergence: dict[str, dict[str, Any]] = {}
     mapping = [
         ("max_step", "max_displacement", "max_displacement_limit", "max_displacement_converged"),

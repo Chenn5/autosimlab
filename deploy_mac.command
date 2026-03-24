@@ -17,6 +17,9 @@ VENV_DIR="$ROOT/.venv"
 VENV_PYTHON="$VENV_DIR/bin/python"
 APP_SUPPORT_ROOT="$HOME/Library/Application Support/autosimlab"
 LOCAL_CONFIG_DIR="$APP_SUPPORT_ROOT/config/net"
+LOCAL_RUNS_DIR="$APP_SUPPORT_ROOT/runs"
+IMPORTED_RUNS_DIR="$APP_SUPPORT_ROOT/imported_runs"
+LOG_DIR="$HOME/Library/Logs/autosimlab"
 
 say() {
   printf '[autosimlab-deploy] %s\n' "$*"
@@ -129,6 +132,11 @@ check_dependencies() {
   command_exists rsync || die "rsync is required."
   command_exists tar || die "tar is required."
   command_exists launchctl || warn "launchctl is not available; worker install will be skipped."
+}
+
+ensure_app_support_layout() {
+  mkdir -p "$APP_SUPPORT_ROOT" "$LOCAL_CONFIG_DIR" "$LOCAL_RUNS_DIR" "$IMPORTED_RUNS_DIR" "$LOG_DIR"
+  say "Ensured App Support layout under $APP_SUPPORT_ROOT"
 }
 
 ensure_backup_root() {
@@ -244,7 +252,7 @@ import_config_archive() {
 
 write_worker_plist() {
   local plist_path="$1"
-  local log_dir="$HOME/Library/Logs/autosimlab"
+  local log_dir="$LOG_DIR"
 
   mkdir -p "$(dirname "$plist_path")" "$log_dir"
   cat >"$plist_path" <<EOF
@@ -366,6 +374,7 @@ main() {
 
   base_python="$(choose_python)"
   say "Using Python: $base_python"
+  ensure_app_support_layout
   ensure_venv "$base_python"
   install_project
   refresh_launcher_apps
@@ -384,6 +393,9 @@ main() {
   printf '\n'
   say "Deployment complete."
   printf '  Repo: %s\n' "$ROOT"
+  printf '  Local data root: %s\n' "$APP_SUPPORT_ROOT"
+  printf '  Local runs: %s\n' "$LOCAL_RUNS_DIR"
+  printf '  Imported runs: %s\n' "$IMPORTED_RUNS_DIR"
   printf '  Venv: %s\n' "$VENV_DIR"
   printf '  Local config: %s\n' "$LOCAL_CONFIG_DIR"
   if [[ -n "$CONFIG_ARCHIVE" ]]; then
@@ -402,7 +414,7 @@ main() {
 
   printf '\nNext steps:\n'
   printf '  source "%s/bin/activate"\n' "$VENV_DIR"
-  printf '  open "%s"\n' "$LOCAL_CONFIG_DIR"
+  printf '  open "%s"\n' "$APP_SUPPORT_ROOT"
   printf '  python scripts/autosimlab-net doctor\n'
   printf '  python scripts/autosimlab dashboard-session --open\n'
   printf '  ./AutoSimLab\\ Local\\ Testing.command\n'

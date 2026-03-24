@@ -3,6 +3,8 @@ set -euo pipefail
 
 APP_SUPPORT_ROOT="$HOME/Library/Application Support/autosimlab"
 LOCAL_CONFIG_DIR="$APP_SUPPORT_ROOT/config/net"
+LOCAL_RUNS_DIR="$APP_SUPPORT_ROOT/runs"
+IMPORTED_RUNS_DIR="$APP_SUPPORT_ROOT/imported_runs"
 OUTPUT_PATH=""
 STAGE_DIR=""
 
@@ -71,7 +73,11 @@ AutoSimLab config export
 created_at=$(date '+%Y-%m-%d %H:%M:%S %z')
 source_host=$(scutil --get ComputerName 2>/dev/null || hostname)
 source_user=$USER
+source_app_support_root=$APP_SUPPORT_ROOT
 source_config_dir=$LOCAL_CONFIG_DIR
+source_runs_dir=$LOCAL_RUNS_DIR
+source_imported_runs_dir=$IMPORTED_RUNS_DIR
+export_scope=config_only
 EOF
 }
 
@@ -119,6 +125,9 @@ main() {
   say "Config archive created."
   printf '  Archive: %s\n' "$OUTPUT_PATH"
   printf '  Source: %s\n' "$LOCAL_CONFIG_DIR"
+  printf '  Note: this archive contains only config/net, not runs.sqlite3 or run workspaces.\n'
+  printf '        Stable local runs live under %s\n' "$LOCAL_RUNS_DIR"
+  printf '        Imported remote runs live under %s\n' "$IMPORTED_RUNS_DIR"
   printf '\nImport on another Mac with:\n'
   printf '  ./deploy_mac.command --config-archive "%s" --install-worker --run-doctor\n' "$OUTPUT_PATH"
 }

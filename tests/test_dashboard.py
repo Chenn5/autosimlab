@@ -424,6 +424,28 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
 
 
+def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path) -> None:
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+
+    html = render_dashboard_html(service, "alpha")
+
+    assert 'renderRunDetailSection("electronic", "SCF", "", electronicContent, false)' in html
+    assert "平均迭代数 ± 波动" in html
+    assert "run-key-item-primary" in html
+    assert "run-key-item-warning" in html
+    assert "run-key-item-critical" in html
+    assert "select-electronic-tab" in html
+    assert '"focus", electronicTabs' in html
+    assert "重点" in html
+    assert "诊断" in html
+    assert "参数" in html
+    assert "最近一轮结果" in html
+    assert "对正在跑的任务，更该优先看迭代数、接近上限比例和未收敛轮数" in html
+    assert html.index("未收敛轮数") < html.index("最近一轮结果")
+    assert "SCF 收敛是否顺利、稳定，以及这些指标怎么读。" not in html
+    assert "这里看的主要是电子自洽（SCF）是否顺利、是否稳定" not in html
+
+
 def test_dashboard_service_submit_uploaded_task_uses_folder_name_and_queue() -> None:
     service = DashboardService(FakeBroker(_config()))
     uploads = [
@@ -1793,6 +1815,8 @@ def test_dashboard_service_submit_cp2k_spec_task_uses_confirmed_input_override(t
 
     assert payload["run_id"]
     assert str(captured["rendered_input_text"]).endswith("! confirmed edit\n")
+    [run] = service.automation.repo.list_runs()
+    assert Path(run.run_dir).parent == tmp_path / "runs"
 
 
 def test_dashboard_service_export_cp2k_spec_task_local_writes_input_and_context(tmp_path: Path) -> None:

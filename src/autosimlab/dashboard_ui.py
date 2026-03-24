@@ -918,9 +918,49 @@ DASHBOARD_HTML = """<!doctype html>
       min-width: 0;
     }
 
+    .run-key-item-primary {
+      border-color: rgba(56, 189, 248, 0.28);
+      background: linear-gradient(180deg, rgba(8, 47, 73, 0.55), rgba(15, 23, 42, 0.32));
+      box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.08);
+    }
+
+    .run-key-item-warning {
+      border-color: rgba(245, 158, 11, 0.34);
+      background: linear-gradient(180deg, rgba(69, 26, 3, 0.52), rgba(15, 23, 42, 0.34));
+      box-shadow: inset 0 1px 0 rgba(253, 186, 116, 0.08);
+    }
+
+    .run-key-item-critical {
+      border-color: rgba(239, 68, 68, 0.38);
+      background: linear-gradient(180deg, rgba(69, 10, 10, 0.58), rgba(15, 23, 42, 0.36));
+      box-shadow: inset 0 1px 0 rgba(252, 165, 165, 0.08);
+    }
+
+    .run-key-item-primary .form-label,
+    .run-key-item-primary .run-key-value {
+      color: #e0f2fe;
+    }
+
+    .run-key-item-warning .form-label,
+    .run-key-item-warning .run-key-value {
+      color: #fde68a;
+    }
+
+    .run-key-item-critical .form-label,
+    .run-key-item-critical .run-key-value {
+      color: #fecaca;
+    }
+
     .run-key-value {
       font-weight: 600;
       line-height: 1.5;
+      word-break: break-word;
+    }
+
+    .run-key-caption {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.45;
       word-break: break-word;
     }
 
@@ -1492,6 +1532,7 @@ DASHBOARD_HTML = """<!doctype html>
       mobileRunView: "list",
       runDetailSections: {},
       runDetailTab: null,
+      runElectronicTab: null,
       runDiagnosticsTab: null,
       snapshotRetryTimer: null,
       mobileMode: false,
@@ -1980,6 +2021,16 @@ DASHBOARD_HTML = """<!doctype html>
 
     function setRunDetailTab(tabId) {
       state.runDetailTab = tabId || null;
+    }
+
+    function getRunElectronicTab(defaultTab, availableTabs) {
+      const available = new Set((availableTabs || []).map(item => item.id));
+      if (state.runElectronicTab && available.has(state.runElectronicTab)) return state.runElectronicTab;
+      return available.has(defaultTab) ? defaultTab : ((availableTabs || [])[0]?.id || null);
+    }
+
+    function setRunElectronicTab(tabId) {
+      state.runElectronicTab = tabId || null;
     }
 
     function getRunDiagnosticsTab(defaultTab, availableTabs) {
@@ -3501,11 +3552,14 @@ DASHBOARD_HTML = """<!doctype html>
       return text.replace("T", " ").replace("Z", "").slice(0, 19) || text;
     }
 
-    function renderRunKeyItem(label, value) {
+    function renderRunKeyItem(label, value, caption = "", options = {}) {
+      const tone = String(options?.tone || "").trim().toLowerCase();
+      const itemClass = ["run-key-item", tone ? `run-key-item-${tone}` : ""].filter(Boolean).join(" ");
       return `
-        <div class="run-key-item">
+        <div class="${escapeHtml(itemClass)}">
           <span class="form-label">${escapeHtml(label)}</span>
           <div class="run-key-value">${escapeHtml(value || "-")}</div>
+          ${caption ? `<div class="run-key-caption">${escapeHtml(caption)}</div>` : ""}
         </div>
       `;
     }
@@ -3522,8 +3576,11 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderRunKeyGridFromEntries(entries, emptyText = "No structured data yet.") {
       const items = (entries || [])
-        .filter((entry) => Array.isArray(entry) && entry.length >= 2 && hasDisplayValue(entry[1]))
-        .map(([label, value]) => renderRunKeyItem(label, String(value)));
+        .filter((entry) => Array.isArray(entry) && entry.length >= 2 && (hasDisplayValue(entry[1]) || Boolean(entry[3]?.showWhenEmpty)))
+        .map(([label, value, caption, options]) => {
+          const displayValue = hasDisplayValue(value) ? String(value) : "-";
+          return renderRunKeyItem(label, displayValue, caption ? String(caption) : "", options || {});
+        });
       return items.length
         ? `<div class="run-key-grid">${items.join("")}</div>`
         : `<div class="muted">${escapeHtml(emptyText)}</div>`;
@@ -3756,12 +3813,12 @@ DASHBOARD_HTML = """<!doctype html>
           const ratio = outer / parsed;
           const innerText = Number.isFinite(inner) && inner > 0 ? ` · inner MAX_SCF hits = ${formatNumeric(inner, 0)}` : "";
           let conclusion = "SCF 整体看起来还算稳定。";
-          if (ratio >= 0.8) conclusion = "几乎每一步都要靠 OUTER_SCF 救场，说明电子迭代已经很吃力。";
-          else if (ratio >= 0.2) conclusion = "OUTER_SCF 触发比较频繁，属于明显早期预警。";
+          if (ratio >= 0.8) conclusion = "几乎每一步都要靠外层 SCF 救场，说明电子迭代已经很吃力。";
+          else if (ratio >= 0.2) conclusion = "外层 SCF 触发比较频繁，属于明显早期预警。";
           return renderDiagnosticInterpretation(
             "How To Read",
-            `OUTER_SCF / steps ≈ ${formatNumeric(ratio * 100, 1)}%${innerText}`,
-            "Parsed Steps 是解析到的 MD 步数，OUTER_SCF Total 是这些步里外层 SCF 被触发的总次数。",
+            `外层 SCF 使用比例 ≈ ${formatNumeric(ratio * 100, 1)}%${innerText}`,
+            "已解析步数是识别到的 MD 步数；外层 SCF 总次数是这些步里外层 SCF 被触发的次数。",
             conclusion,
           );
         }
@@ -3885,16 +3942,16 @@ DASHBOARD_HTML = """<!doctype html>
         ["Production Points", diag.energy?.production_points],
       ]);
       addSection("scf", "SCF", [
-        ["Parsed Steps", diag.scf?.points],
-        ["Not Converged", diag.scf?.not_converged_count],
-        ["Not Converged Steps", fmtList(diag.scf?.not_converged_steps)],
-        ["Iteration Mean", formatNumeric(diag.scf?.iteration_mean, 3)],
-        ["Iteration Sigma", formatNumeric(diag.scf?.iteration_std, 3)],
+        ["已解析步数", diag.scf?.points],
+        ["未收敛轮数", diag.scf?.not_converged_count],
+        ["未收敛发生在", fmtList(diag.scf?.not_converged_steps)],
+        ["平均迭代数", formatNumeric(diag.scf?.iteration_mean, 3)],
+        ["迭代波动", formatNumeric(diag.scf?.iteration_std, 3)],
         ["Trend (iter/step)", formatNumeric(diag.scf?.iteration_trend_per_step, 4)],
-        ["Outlier Steps", fmtList(diag.scf?.iteration_outlier_steps)],
-        ["OUTER_SCF Total", diag.scf?.outer_scf_total],
-        ["OUTER_SCF Fraction", formatNumeric(diag.scf?.outer_scf_fraction, 3)],
-        ["Last Iterations", diag.scf?.last_scf_iterations],
+        ["异常偏慢发生在", fmtList(diag.scf?.iteration_outlier_steps)],
+        ["外层 SCF 总次数", diag.scf?.outer_scf_total],
+        ["外层 SCF 比例", formatNumeric(diag.scf?.outer_scf_fraction, 3)],
+        ["最近一轮迭代数", diag.scf?.last_scf_iterations],
       ]);
       addSection("walltime", "Walltime", [
         ["Series Kind", diag.walltime?.series_kind],
@@ -4134,6 +4191,28 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function renderElectronicTabs(tabs, activeTabId) {
+      if (!Array.isArray(tabs) || !tabs.length) return "";
+      const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const buttons = tabs.map((item) => `
+        <button
+          class="run-detail-tab${item.id === active.id ? " active" : ""}"
+          type="button"
+          data-run-detail-action="select-electronic-tab"
+          data-tab-id="${escapeHtml(item.id)}"
+        >${escapeHtml(item.label)}</button>
+      `).join("");
+      return `
+        <div class="run-detail-tabs">
+          <div class="run-detail-tab-bar">${buttons}</div>
+          <div class="run-detail-tab-panel">
+            ${active.summary ? `<div class="run-summary-meta">${escapeHtml(active.summary)}</div>` : ""}
+            ${active.content}
+          </div>
+        </div>
+      `;
+    }
+
     function renderRunDetail(detail) {
       const run = detail.run || {};
       const analysis = run.analysis || {};
@@ -4210,9 +4289,9 @@ DASHBOARD_HTML = """<!doctype html>
         {key: "rms_displacement_points", title: "RMS Step Size vs Step", color: "#8b5cf6", unit: "bohr", digits: 6, xLabel: "step"},
         {key: "stress_or_pressure_points", title: "Stress / Pressure vs Step", color: "#0f766e", unit: "arb.", digits: 6, xLabel: "step"},
         {key: "volume_points", title: "Volume vs Step", color: "#92400e", unit: "arb.", digits: 4, xLabel: "step"},
-        {key: "scf_iteration_points", title: "SCF Iterations vs Step", color: "#0ea5e9", unit: "iter", digits: 0, xLabel: "step"},
-        {key: "latest_scf_energy_points", title: "Latest SCF Energy vs Iteration", color: "#0284c7", unit: "a.u.", digits: 8, xLabel: "iter"},
-        {key: "latest_scf_density_change_points", title: "Latest SCF Density Change vs Iteration", color: "#0369a1", unit: "delta", digits: 8, xLabel: "iter"},
+        {key: "scf_iteration_points", title: "SCF 迭代数 vs 步号", color: "#0ea5e9", unit: "iter", digits: 0, xLabel: "step"},
+        {key: "latest_scf_energy_points", title: "最近一轮 SCF 能量 vs 迭代", color: "#0284c7", unit: "a.u.", digits: 8, xLabel: "iter"},
+        {key: "latest_scf_density_change_points", title: "最近一轮密度变化 vs 迭代", color: "#0369a1", unit: "delta", digits: 8, xLabel: "iter"},
       ];
       const curveCharts = curveSpecs
         .filter((spec) => !(
@@ -4300,7 +4379,7 @@ DASHBOARD_HTML = """<!doctype html>
         : (progressKind === "iterations" ? "electronic" : (progressKind === "artifacts" ? "artifacts" : "none"));
       const mainProgressTitle = mainProgressKind === "ionic"
         ? (vibrationalTask ? "Displacement Progress" : "Ionic Progress")
-        : (mainProgressKind === "electronic" ? "Electronic Progress" : (mainProgressKind === "artifacts" ? "Artifact Readiness" : "Main Progress"));
+        : (mainProgressKind === "electronic" ? "电子收敛进度" : (mainProgressKind === "artifacts" ? "Artifact Readiness" : "Main Progress"));
       const mainProgressSummary = progressKind === "none"
         ? "No structured progress yet."
         : `${mainProgressTitle} · ${progressPrimary}`;
@@ -4449,10 +4528,10 @@ DASHBOARD_HTML = """<!doctype html>
         : (mainProgressKind === "electronic"
           ? renderRunKeyGridFromEntries(
               [
-                ["SCF Iteration", electronicProgress.scf_iteration],
-                ["SCF Limit", electronicProgress.scf_iteration_limit],
-                ["Last SCF Status", formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps)],
-                ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
+                ["当前 SCF 迭代数", electronicProgress.scf_iteration],
+                ["SCF 上限", electronicProgress.scf_iteration_limit],
+                ["接近上限比例", formatNumeric(electronicProgress.near_max_scf_ratio, 3)],
+                ["未收敛轮数", electronicProgress.scf_not_converged_count],
               ],
               "No electronic progress data yet."
             )
@@ -4470,51 +4549,108 @@ DASHBOARD_HTML = """<!doctype html>
         ${progressKind === "none" ? `<div class="muted">No structured progress yet.</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "#0f766e")}
         ${mainProgressGrid}
       `;
-      const electronicContent = renderRunKeyGridFromEntries(
+      const scfStatusRaw = String(electronicProgress.last_scf_status || "").trim().toLowerCase();
+      const scfDiagModeRaw = String(electronicProgress.last_scf_diagnostic_mode || "").trim().toLowerCase();
+      const scfMethodRaw = String(electronicProgress.scf_method || "").trim().toLowerCase();
+      const unconvergedCount = Number(electronicProgress.scf_not_converged_count || 0);
+      const outlierCount = Number(electronicProgress.scf_iteration_outlier_count || 0);
+      const outerScfTotal = Number(electronicProgress.outer_scf_total || 0);
+      const innerMaxHits = Number(electronicProgress.inner_scf_max_hit_count || 0);
+      const scfProgressPercent = Number(electronicProgress.progress_percent || 0);
+      const nearMaxRatioValue = Number(electronicProgress.near_max_scf_ratio || 0);
+      const lateRiseDetected = electronicProgress.scf_late_rise_detected === true;
+      const methodConflictDetected = electronicProgress.scf_method_conflict === true;
+      const showCompletedScfStatus = Boolean(scfStatusRaw && scfStatusRaw !== "running");
+      const statusTone = unconvergedCount > 0 || scfStatusRaw === "not_converged"
+        ? "critical"
+        : ((scfStatusRaw === "inner_loop_max_hit" || innerMaxHits > 0) ? "warning" : "primary");
+      const currentIterationTone = unconvergedCount > 0
+        ? "critical"
+        : ((nearMaxRatioValue >= 0.9 || scfProgressPercent >= 90 || innerMaxHits > 0) ? "warning" : "primary");
+      const diagnosticTone = !scfDiagModeRaw
+        ? "primary"
+        : ([
+            "ot_normal",
+            "ot_in_progress",
+            "diag_in_progress",
+            "diag_direct_converged",
+          ].includes(scfDiagModeRaw)
+          ? "primary"
+          : "warning");
+      const showOtParameterBlock = ["ot", "conflict"].includes(scfMethodRaw)
+        || hasDisplayValue(electronicProgress.ot_minimizer)
+        || hasDisplayValue(electronicProgress.ot_preconditioner)
+        || hasDisplayValue(electronicProgress.ot_linesearch)
+        || hasDisplayValue(electronicProgress.ot_energy_gap);
+      const showDiagParameterBlock = ["diag", "conflict"].includes(scfMethodRaw)
+        || hasDisplayValue(electronicProgress.diag_mixing_method)
+        || hasDisplayValue(electronicProgress.diag_alpha)
+        || hasDisplayValue(electronicProgress.diag_nbuffer)
+        || hasDisplayValue(electronicProgress.scf_added_mos)
+        || electronicProgress.scf_smearing_enabled === true
+        || electronicProgress.scf_smearing_enabled === false;
+      const electronicFocusGrid = renderRunKeyGridFromEntries(
         [
-          ["SCF Iteration", electronicProgress.scf_iteration],
-          ["SCF Limit", electronicProgress.scf_iteration_limit],
-          ["SCF Progress", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null],
-          ["Last SCF Status", formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps)],
-          ["Inner MAX_SCF Hits", electronicProgress.inner_scf_max_hit_count],
-          ["SCF Cycles", electronicProgress.scf_cycle_count],
-          ["SCF Not Converged", electronicProgress.scf_not_converged_count],
-          ["SCF Not Converged Steps", formatListValue(electronicProgress.scf_not_converged_steps)],
-          ["SCF Mean ± Std", (hasDisplayValue(electronicProgress.scf_iteration_mean) || hasDisplayValue(electronicProgress.scf_iteration_std)) ? `${formatNumeric(electronicProgress.scf_iteration_mean, 1)} ± ${formatNumeric(electronicProgress.scf_iteration_std, 1)}` : null],
-          ["SCF Outlier Cycles", electronicProgress.scf_iteration_outlier_count],
-          ["SCF Outlier Steps", formatListValue(electronicProgress.scf_iteration_outlier_steps)],
-          ["SCF Method", electronicProgress.scf_method],
-          ["Method Conflict", formatConvergenceFlag(electronicProgress.scf_method_conflict)],
-          ["SCF Logic Mode", formatScfDiagnosticMode(electronicProgress.last_scf_diagnostic_mode)],
-          ["SCF Mode Counts", formatCountMap(electronicProgress.scf_mode_counts)],
-          ["SCF Logic Counts", formatCountMap(electronicProgress.scf_diagnostic_mode_counts)],
-          ["SCF Method Counts", formatCountMap(electronicProgress.scf_method_counts)],
-          ["SCF Pattern", formatScfPattern(electronicProgress.last_scf_mode)],
-          ["Last SCF Method", electronicProgress.last_scf_method],
-          ["OUTER_SCF Total", electronicProgress.outer_scf_total],
-          ["OUTER_SCF Fraction", hasDisplayValue(electronicProgress.outer_scf_fraction) ? `${formatNumeric(Number(electronicProgress.outer_scf_fraction) * 100.0, 1)}%` : null],
-          ["SMEARING", electronicProgress.scf_smearing_enabled === true ? "enabled" : (electronicProgress.scf_smearing_enabled === false ? "missing" : null)],
-          ["ELEC_TEMP (K)", formatNumeric(electronicProgress.scf_electronic_temperature_k, 1)],
-          ["ADDED_MOS", formatNumeric(electronicProgress.scf_added_mos, 0)],
-          ["OT MINIMIZER", electronicProgress.ot_minimizer],
-          ["OT PRECONDITIONER", electronicProgress.ot_preconditioner],
-          ["OT LINESEARCH", electronicProgress.ot_linesearch],
-          ["OT ENERGY_GAP", formatNumeric(electronicProgress.ot_energy_gap, 3)],
-          ["DIAG METHOD", electronicProgress.diag_mixing_method],
-          ["DIAG ALPHA", formatNumeric(electronicProgress.diag_alpha, 3)],
-          ["DIAG BUFFER", formatNumeric(electronicProgress.diag_nbuffer, 0)],
-          ["Late SCF Rise", formatConvergenceFlag(electronicProgress.scf_late_rise_detected)],
-          ["Late SCF Rise From", electronicProgress.scf_late_rise_start_step],
-          ["Late SCF Baseline μ", formatNumeric(electronicProgress.scf_late_rise_baseline_mean, 2)],
-          ["Late SCF Tail μ", formatNumeric(electronicProgress.scf_late_rise_late_mean, 2)],
-          ["Late SCF Slope", formatNumeric(electronicProgress.scf_late_iteration_slope, 3)],
-          ["Near Max SCF Ratio", formatNumeric(electronicProgress.near_max_scf_ratio, 3)],
-          ["Last Density Change", formatNumeric(electronicProgress.last_scf_density_change, 8)],
-          ["Last dE (a.u.)", formatNumeric(electronicProgress.last_scf_energy_delta, 8)],
-          ["Energy (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6)],
+          ["未收敛轮数", electronicProgress.scf_not_converged_count, "明确未收敛的 SCF 轮数。只要不是 0，就说明至少有一部分能量或力暂时不该直接信。", {tone: unconvergedCount > 0 ? "critical" : "primary"}],
+          ["当前/最近一轮迭代数", electronicProgress.scf_iteration, "当前这一轮或最近一轮 SCF 已经跑了多少次迭代。越接近 SCF 上限，说明这一步越难收敛。", {tone: currentIterationTone}],
+          ["接近上限比例", formatNumeric(electronicProgress.near_max_scf_ratio, 3), "最近一轮 SCF 已经用了多少比例的 MAX_SCF。越接近 1，越接近撞上限。", {tone: currentIterationTone}],
+          ["这一轮迭代进度", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null, "当前这一个 SCF cycle 已经用掉多少迭代额度，不是整个任务总进度。", {tone: currentIterationTone}],
+          ["平均迭代数 ± 波动", (hasDisplayValue(electronicProgress.scf_iteration_mean) || hasDisplayValue(electronicProgress.scf_iteration_std)) ? `${formatNumeric(electronicProgress.scf_iteration_mean, 1)} ± ${formatNumeric(electronicProgress.scf_iteration_std, 1)}` : null, "最近多轮 SCF 的平均迭代步数 ± 波动。均值大说明整体偏慢；波动大说明不同步之间难度不稳定。", {tone: "primary"}],
+          ["异常偏慢轮数", electronicProgress.scf_iteration_outlier_count, "明显比平时更难的 SCF 轮数。当前规则是迭代步数高于平均值 + 3 倍标准差。", {tone: outlierCount > 0 ? "warning" : "primary"}],
+          ["异常偏慢发生在", formatListValue(electronicProgress.scf_iteration_outlier_steps), "哪些步属于异常难收敛的 outlier。", {tone: outlierCount > 0 ? "warning" : "primary"}],
+          ["使用外层 SCF 的轮数", electronicProgress.outer_scf_total, "触发 OUTER_SCF 的总次数。偶尔出现没关系，次数太多通常说明内层电子迭代不够顺。", {tone: outerScfTotal > 0 ? "warning" : "primary"}],
+          ["使用外层 SCF 的比例", hasDisplayValue(electronicProgress.outer_scf_fraction) ? `${formatNumeric(Number(electronicProgress.outer_scf_fraction) * 100.0, 1)}%` : null, "有多少比例的 SCF 轮次需要靠 OUTER_SCF 辅助。", {tone: outerScfTotal > 0 ? "warning" : "primary"}],
+          ["碰到内层上限次数", electronicProgress.inner_scf_max_hit_count, "有多少次碰到了内层 SCF 迭代上限。次数多通常说明电子求解已经比较吃力。", {tone: innerMaxHits > 0 ? "warning" : "primary"}],
+          ["最近一轮结果", showCompletedScfStatus ? formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps) : null, "这里只显示已经走到明确结果的最近一轮，例如 Converged、Not converged、Inner MAX_SCF hit。对正在跑的任务，更该优先看迭代数、接近上限比例和未收敛轮数。", {tone: statusTone}],
+          ["后期 SCF 再次变难", formatConvergenceFlag(electronicProgress.scf_late_rise_detected), "优化后期 SCF 是否又重新变难。对几何优化来说，这是很有用的早期预警。", {tone: lateRiseDetected ? "warning" : "primary"}],
         ],
-        "No electronic progress signals for this run."
+        "No key SCF signals yet."
       );
+      const electronicDiagnosticGrid = renderRunKeyGridFromEntries(
+        [
+          ["方法冲突", formatConvergenceFlag(electronicProgress.scf_method_conflict), "同时检测到 OT 和 DIAG 标记。出现 YES 时，方法相关建议要更谨慎地看。", {tone: methodConflictDetected ? "critical" : "primary"}],
+          ["自动诊断标签", formatScfDiagnosticMode(electronicProgress.last_scf_diagnostic_mode), "系统自动识别的更具体收敛问题类型，比如 OT 振荡、charge sloshing、收敛变慢等。", {tone: diagnosticTone}],
+          ["未收敛发生在", formatListValue(electronicProgress.scf_not_converged_steps), "哪些离子步或 MD 步出现了未收敛 SCF。", {tone: unconvergedCount > 0 ? "critical" : "primary"}],
+          ["SCF 上限 (MAX_SCF)", electronicProgress.scf_iteration_limit, "输入里设置的 MAX_SCF 上限，用来判断当前电子步离上限还有多远。"],
+          ["已解析 SCF 轮数", electronicProgress.scf_cycle_count, "已经解析到多少轮 SCF cycle。"],
+          ["电子求解方法", electronicProgress.scf_method, "整体识别到的电子求解路线，常见是 OT 或对角化（DIAG）。"],
+          ["收敛形状统计", formatCountMap(electronicProgress.scf_mode_counts), "不同粗粒度收敛形状在最近各轮里分别出现了多少次。"],
+          ["诊断标签统计", formatCountMap(electronicProgress.scf_diagnostic_mode_counts), "不同自动诊断标签出现的次数。"],
+          ["方法统计", formatCountMap(electronicProgress.scf_method_counts), "OT、DIAG 或方法冲突分别出现了多少次。"],
+          ["最近一轮收敛形状", formatScfPattern(electronicProgress.last_scf_mode), "最近一轮 SCF 的整体形状，比如单调下降、振荡但收敛、振荡且未收敛。"],
+          ["最近一轮求解方法", electronicProgress.last_scf_method, "最近一轮 SCF 实际识别到的求解方法。"],
+          ["后期变难起点", electronicProgress.scf_late_rise_start_step, "从哪一个后期步开始，SCF 平均迭代数明显重新抬头。"],
+          ["前期稳定均值", formatNumeric(electronicProgress.scf_late_rise_baseline_mean, 2), "前面相对稳定阶段的平均 SCF 迭代步数。"],
+          ["后期窗口均值", formatNumeric(electronicProgress.scf_late_rise_late_mean, 2), "后期窗口里的平均 SCF 迭代步数。若比前期稳定均值高很多，说明后期电子求解在变难。"],
+          ["后期上升斜率", formatNumeric(electronicProgress.scf_late_iteration_slope, 3), "后期迭代成本是否还在继续上升。"],
+          ["最近密度变化", formatNumeric(electronicProgress.last_scf_density_change, 8), "最近一轮 SCF 结束时的密度改变量。通常越小说明越接近真正自洽。"],
+          ["最近 dE (a.u.)", formatNumeric(electronicProgress.last_scf_energy_delta, 8), "最近一轮 SCF 最后一次电子能量变化，用来判断它是在平稳下降、振荡，还是反弹。"],
+          ["当前总能量 (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6), "当前总能量，更多是上下文值，本身不是主要的 SCF 健康评分。"],
+        ],
+        "No diagnostic SCF signals yet."
+      );
+      const electronicParameterGrid = renderRunKeyGridFromEntries(
+        [
+          ["展宽设置 (SMEARING)", electronicProgress.scf_smearing_enabled === true ? "enabled" : (electronicProgress.scf_smearing_enabled === false ? "missing" : null), "是否检测到了显式占据展宽。对金属或小带隙体系，DIAG 路线通常更依赖它。", {showWhenEmpty: showDiagParameterBlock}],
+          ["电子温度 (K)", formatNumeric(electronicProgress.scf_electronic_temperature_k, 1), "smearing 使用的电子温度。太低可能不够平滑，太高又可能把占据抹得过头。", {showWhenEmpty: showDiagParameterBlock}],
+          ["额外空轨道数 (ADDED_MOS)", formatNumeric(electronicProgress.scf_added_mos, 0), "额外保留的未占据轨道数。对金属、小带隙体系和 DIAG 收敛都比较关键。", {showWhenEmpty: showDiagParameterBlock}],
+          ["OT 最小化器", electronicProgress.ot_minimizer, "OT 路线当前使用的 minimizer 关键字。OT 出现振荡或变慢时，常常先回头看它。", {showWhenEmpty: showOtParameterBlock}],
+          ["OT 预条件器", electronicProgress.ot_preconditioner, "OT 使用的预条件器设置。它会明显影响 OT 的稳定性和速度。", {showWhenEmpty: showOtParameterBlock}],
+          ["OT 线搜索", electronicProgress.ot_linesearch, "OT 的 line search 设置。OT 能量不降反升时，这项尤其值得检查。", {showWhenEmpty: showOtParameterBlock}],
+          ["OT 辅助能隙", formatNumeric(electronicProgress.ot_energy_gap, 3), "OT 的辅助能隙参数，小带隙体系里常会影响收敛稳定性。", {showWhenEmpty: showOtParameterBlock}],
+          ["DIAG 混合方法", electronicProgress.diag_mixing_method, "对角化路线使用的 mixing 方法。", {showWhenEmpty: showDiagParameterBlock}],
+          ["DIAG 混合强度 (ALPHA)", formatNumeric(electronicProgress.diag_alpha, 3), "对角化 mixing 的激进程度。太大容易振荡，太小则可能过慢。", {showWhenEmpty: showDiagParameterBlock}],
+          ["DIAG 历史缓冲", formatNumeric(electronicProgress.diag_nbuffer, 0), "对角化 mixing 的历史缓冲长度。太小会让 charge sloshing 更难压住。", {showWhenEmpty: showDiagParameterBlock}],
+        ],
+        "No SCF parameter context yet."
+      );
+      const electronicTabs = [
+        {id: "focus", label: "重点", summary: "先看是否卡住、接近上限或已经出问题。", content: electronicFocusGrid},
+        {id: "diagnostics", label: "诊断", summary: "再看是振荡、变慢、方法冲突还是后期变难。", content: electronicDiagnosticGrid},
+        {id: "parameters", label: "参数", summary: "最后看展宽、空轨道、OT、DIAG 等收敛相关设置。", content: electronicParameterGrid},
+      ];
+      const activeElectronicTab = getRunElectronicTab("focus", electronicTabs);
+      const electronicContent = renderElectronicTabs(electronicTabs, activeElectronicTab);
       const ionicContent = renderRunKeyGridFromEntries(
         vibrationalTask
           ? [
@@ -4615,7 +4751,7 @@ DASHBOARD_HTML = """<!doctype html>
       const decisionSection = renderRunDetailSection("decision", "Why", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "No decision evidence yet.", decisionContent, true);
       const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, true);
       const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
-        ? renderRunDetailSection("electronic", "Electronic", "SCF convergence and electronic status.", electronicContent, false)
+        ? renderRunDetailSection("electronic", "SCF", "", electronicContent, false)
         : "";
       const ionicSection = ionicProgress.available
         ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", ionicContentFinal, false)
@@ -4631,7 +4767,7 @@ DASHBOARD_HTML = """<!doctype html>
         ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable, false)
         : "";
       const detailTabs = [
-        (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "Electronic", summary: "SCF convergence and electronic status.", content: electronicContent} : null,
+        (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "SCF", summary: "", content: electronicContent} : null,
         ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", content: ionicContentFinal} : null,
         (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
         hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Diagnostic evidence, interpretation, and how to read it.", content: diagnosticsContent} : null,
@@ -5613,6 +5749,17 @@ DASHBOARD_HTML = """<!doctype html>
         const tabId = target.dataset.tabId || "";
         if (!tabId) return;
         setRunDetailTab(tabId);
+        if (state.selectedRunDetail) {
+          renderRunDetail(state.selectedRunDetail);
+        } else if (state.selectedRunId) {
+          loadRunDetail(state.selectedRunId);
+        }
+        return;
+      }
+      if (action === "select-electronic-tab") {
+        const tabId = target.dataset.tabId || "";
+        if (!tabId) return;
+        setRunElectronicTab(tabId);
         if (state.selectedRunDetail) {
           renderRunDetail(state.selectedRunDetail);
         } else if (state.selectedRunId) {

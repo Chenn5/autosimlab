@@ -131,6 +131,8 @@ Useful commands:
 - Current app support paths:
   - `~/Library/Application Support/autosimlab/state.json`
   - `~/Library/Application Support/autosimlab/runs.sqlite3`
+  - `~/Library/Application Support/autosimlab/runs/<run_id>/...`
+  - `~/Library/Application Support/autosimlab/imported_runs/<run_id>/...`
 - Current app support config paths:
   - `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
   - `~/Library/Application Support/autosimlab/config/net/targets.yaml`

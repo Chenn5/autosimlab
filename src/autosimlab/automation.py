@@ -769,7 +769,7 @@ class CP2KWorkflowAdapter:
         selected_walltime = normalize_walltime_for_scheduler(scheduler, spec.walltime or recommended_walltime)
 
         run_id = _build_run_id()
-        workspace_root = input_dir.parent / "runs"
+        workspace_root = _local_runs_root(repo)
         run_dir = workspace_root / run_id
         inputs_dir = run_dir / "inputs"
         submit_dir = run_dir / "submit"
@@ -906,7 +906,7 @@ class CP2KWorkflowAdapter:
         scheduler = infer_scheduler(target.submit_command, target.scheduler)
 
         run_id = _build_run_id()
-        run_root = _imported_runs_root() / run_id
+        run_root = _imported_runs_root(repo) / run_id
         inputs_dir = run_root / "inputs"
         submit_dir = run_root / "submit"
         raw_results_dir = run_root / "raw_results"
@@ -1739,6 +1739,9 @@ class CP2KWorkflowAdapter:
                 live["latest_energy_change_au"] = _safe_float(diag_values.values.get("latest_energy_change_au"))
                 live["energy_decrease"] = diag_values.values.get("latest_energy_decrease")
                 live["used_time_seconds"] = _safe_float(diag_values.values.get("latest_used_time_seconds"))
+                live["latest_force_evals"] = _safe_int(diag_values.values.get("latest_force_evals")) or None
+                live["latest_scf_inner_steps"] = _safe_int(diag_values.values.get("latest_scf_inner_steps")) or None
+                live["latest_outer_scf_iters"] = _safe_int(diag_values.values.get("latest_outer_scf_iters")) or None
                 live["max_displacement"] = _safe_float(diag_values.values.get("latest_max_displacement"))
                 live["rms_displacement"] = _safe_float(diag_values.values.get("latest_rms_displacement"))
                 live["max_gradient"] = _safe_float(diag_values.values.get("latest_max_gradient"))
@@ -1754,6 +1757,10 @@ class CP2KWorkflowAdapter:
                 live["optimization_unconverged_metrics"] = list(diag_values.values.get("latest_unconverged_metrics") or [])
                 live["remaining_steps_estimate"] = _safe_float(diag_values.values.get("remaining_steps_estimate"))
                 live["estimated_remaining_seconds"] = _safe_float(diag_values.values.get("estimated_remaining_seconds"))
+                live["remaining_force_evals_estimate"] = _safe_float(diag_values.values.get("remaining_force_evals_estimate"))
+                live["remaining_scf_steps_estimate"] = _safe_float(diag_values.values.get("remaining_scf_steps_estimate"))
+                live["eta_model"] = diag_values.values.get("eta_model")
+                live["eta_confidence"] = diag_values.values.get("eta_confidence")
                 live["average_step_duration_seconds"] = _safe_float(diag_values.values.get("average_step_seconds"))
                 live["latest_all_converged"] = diag_values.values.get("latest_all_converged")
                 live["all_converged"] = diag_values.values.get("latest_all_converged")
@@ -1766,13 +1773,18 @@ class CP2KWorkflowAdapter:
                 live["lattice_a"] = _safe_float(_coalesce_present(diag_values.values.get("latest_a"), live.get("lattice_a")))
                 live["lattice_b"] = _safe_float(_coalesce_present(diag_values.values.get("latest_b"), live.get("lattice_b")))
                 live["lattice_c"] = _safe_float(_coalesce_present(diag_values.values.get("latest_c"), live.get("lattice_c")))
-                total_runtime = None
+                total_runtime = _safe_float(diag_values.values.get("estimated_total_runtime_seconds"))
                 avg_seconds = _safe_float(live.get("average_step_duration_seconds"))
                 remaining_steps = _safe_float(live.get("remaining_steps_estimate"))
                 current_step_value = _safe_float(live.get("current_step"))
-                if avg_seconds is not None and remaining_steps is not None and current_step_value is not None:
+                if total_runtime is None and avg_seconds is not None and remaining_steps is not None and current_step_value is not None:
                     total_runtime = avg_seconds * (current_step_value + remaining_steps)
                 live["estimated_total_runtime_seconds"] = total_runtime
+                live["estimated_core_hours"] = (
+                    total_runtime * max(0, _safe_int(run.ppn)) / 3600.0
+                    if total_runtime is not None and _safe_int(run.ppn) > 0
+                    else None
+                )
             if changed or _load_cached_live_curves(run) is None:
                 _write_live_curves_cache(run, _load_cp2k_live_curves(run))
             if task_id.startswith("cell_opt_"):
@@ -3147,8 +3159,16 @@ def _scheduler_snapshot_for_run(broker: AutoSimLabBroker, target_name: str, *, a
         return broker.scheduler_snapshot(target_name)
 
 
-def _imported_runs_root() -> Path:
-    root = DEFAULT_RUNS_DB_PATH.parent / "imported_runs"
+def _imported_runs_root(repo: RunRepository | None = None) -> Path:
+    base = Path(repo.path).expanduser().resolve().parent if repo is not None else DEFAULT_RUNS_DB_PATH.parent
+    root = base / "imported_runs"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _local_runs_root(repo: RunRepository | None = None) -> Path:
+    base = Path(repo.path).expanduser().resolve().parent if repo is not None else DEFAULT_RUNS_DB_PATH.parent
+    root = base / "runs"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -3750,6 +3770,12 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
     scf_late_iteration_slope = _safe_float(
         _coalesce_present(live.get("scf_late_iteration_slope"), existing.get("scf_late_iteration_slope"))
     )
+    remaining_scf_steps_estimate = _safe_float(
+        _coalesce_present(live.get("remaining_scf_steps_estimate"), existing.get("remaining_scf_steps_estimate"))
+    )
+    latest_scf_inner_steps = _safe_int(
+        _coalesce_present(live.get("latest_scf_inner_steps"), existing.get("latest_scf_inner_steps"))
+    )
     progress_percent = _progress_percent(scf_iteration, scf_iteration_limit) if scf_iteration > 0 or scf_iteration_limit > 0 else None
     available = any(
         value is not None
@@ -3795,6 +3821,8 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
             scf_late_rise_baseline_mean,
             scf_late_rise_late_mean,
             scf_late_iteration_slope,
+            latest_scf_inner_steps if latest_scf_inner_steps > 0 else None,
+            remaining_scf_steps_estimate,
         )
     )
     return {
@@ -3841,6 +3869,8 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "scf_late_rise_baseline_mean": scf_late_rise_baseline_mean,
         "scf_late_rise_late_mean": scf_late_rise_late_mean,
         "scf_late_iteration_slope": scf_late_iteration_slope,
+        "latest_scf_inner_steps": latest_scf_inner_steps if latest_scf_inner_steps > 0 else None,
+        "remaining_scf_steps_estimate": remaining_scf_steps_estimate,
         "progress_percent": progress_percent,
     }
 
@@ -3905,6 +3935,14 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
     remaining_steps_estimate = _safe_float(
         _coalesce_present(live.get("remaining_steps_estimate"), existing.get("remaining_steps_estimate"))
     )
+    remaining_force_evals_estimate = _safe_float(
+        _coalesce_present(live.get("remaining_force_evals_estimate"), existing.get("remaining_force_evals_estimate"))
+    )
+    remaining_scf_steps_estimate = _safe_float(
+        _coalesce_present(live.get("remaining_scf_steps_estimate"), existing.get("remaining_scf_steps_estimate"))
+    )
+    eta_model = str(_coalesce_present(live.get("eta_model"), existing.get("eta_model")) or "").strip() or None
+    eta_confidence = str(_coalesce_present(live.get("eta_confidence"), existing.get("eta_confidence")) or "").strip() or None
     stress_or_pressure_current = _safe_float(
         _coalesce_present(
             live.get("stress_or_pressure_current"),
@@ -4002,6 +4040,10 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
             frequency_count if frequency_count > 0 else None,
             expected_frequency_count if expected_frequency_count > 0 else None,
             remaining_steps_estimate,
+            remaining_force_evals_estimate,
+            remaining_scf_steps_estimate,
+            eta_model,
+            eta_confidence,
             stress_or_pressure_current,
             stress_or_pressure_limit,
             stress_or_pressure_converged,
@@ -4049,6 +4091,10 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "frequency_count": frequency_count if frequency_count > 0 else None,
         "expected_frequency_count": expected_frequency_count if expected_frequency_count > 0 else None,
         "remaining_steps_estimate": remaining_steps_estimate,
+        "remaining_force_evals_estimate": remaining_force_evals_estimate,
+        "remaining_scf_steps_estimate": remaining_scf_steps_estimate,
+        "eta_model": eta_model,
+        "eta_confidence": eta_confidence,
         "all_converged": all_converged,
         "max_iter_reached": max_iter_reached,
         "convergence_checks": convergence_checks,

@@ -1,3 +1,4 @@
+import os
 import json
 import shutil
 import subprocess
@@ -446,6 +447,7 @@ def test_create_run_records_cp2k_task_metadata_and_context_files(tmp_path: Path)
     assert run.manifest["cp2k"]["task_id"] == "band_structure_kpath"
     assert run.manifest["cp2k"]["context_file"] == "context.json"
     assert run.manifest["cp2k"]["task_spec_snapshot_file"] == "task_spec_snapshot.json"
+    assert Path(run.run_dir).parent == tmp_path / "runs"
     assert Path(run.inputs_dir, "context.json").exists()
     assert Path(run.inputs_dir, "task_spec_snapshot.json").exists()
 
@@ -977,6 +979,63 @@ def test_parse_cp2k_main_out_extracts_opt_block_convergence_bundle() -> None:
         assert step["all_converged"] is False
 
 
+def test_parse_cp2k_main_out_extracts_per_step_geoopt_cost_features() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                    "  *** SCF run converged in    2 steps ***",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0500000",
+                    "  *** SCF run converged in    3 steps ***",
+                    " --------  Informations at step =     1 ------------",
+                    "  Optimization Method   = LBFGS",
+                    "  Total Energy         =       -10.100000000",
+                    "  Used time            =               20.000",
+                    "  Max. step size       =         0.0040000000",
+                    "  Conv. limit for step =         0.0030000000",
+                    "  RMS step size        =         0.0020000000",
+                    "  Conv. limit for RMS  =         0.0015000000",
+                    "  Max. gradient        =         0.0012000000",
+                    "  Conv. limit for grad =         0.0004500000",
+                    "  RMS gradient         =         0.0006000000",
+                    "  Conv. limit for RMS  =         0.0003000000",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0800000",
+                    " outer SCF loop converged in 2 iterations or 8 steps",
+                    " --------  Informations at step =     2 ------------",
+                    "  Optimization Method   = LBFGS",
+                    "  Total Energy         =       -10.150000000",
+                    "  Used time            =               18.000",
+                    "  Max. step size       =         0.0035000000",
+                    "  Conv. limit for step =         0.0030000000",
+                    "  RMS step size        =         0.0018000000",
+                    "  Conv. limit for RMS  =         0.0015000000",
+                    "  Max. gradient        =         0.0009000000",
+                    "  Conv. limit for grad =         0.0004500000",
+                    "  RMS gradient         =         0.0004500000",
+                    "  Conv. limit for RMS  =         0.0003000000",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80)
+        first, second = payload["optimization_steps"]
+        assert first["force_evals"] == 2
+        assert first["scf_inner_steps"] == 5
+        assert first["outer_scf_iters"] == 0
+        assert second["force_evals"] == 1
+        assert second["scf_inner_steps"] == 8
+        assert second["outer_scf_iters"] == 2
+
+
 def test_parse_cp2k_main_out_detects_ot_energy_rise_mode() -> None:
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "case.out"
@@ -1462,6 +1521,73 @@ def test_get_run_detail_backfills_temperature_target_from_cp2k_output_when_input
     assert detail["live_monitor"]["timestep_fs"] == 0.5
 
 
+def test_get_run_detail_keeps_completed_geo_opt_from_showing_stalled_when_outputs_are_old(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.out").write_text(
+        "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               12.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0010000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  Convergence in step  =                   YES",
+                "  RMS step size        =         0.0005000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Convergence in RMS   =                   YES",
+                "  Max. gradient        =         0.0003000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  Convergence in grad  =                   YES",
+                "  RMS gradient         =         0.0002000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "  Convergence in RMS   =                   YES",
+                "PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (raw_dir / f"{project}-geo.extxyz").write_text("1\nstep 1\nH 0.0 0.0 0.0\n", encoding="utf-8")
+    (raw_dir / f"{project}-forces.xyz").write_text("1\nstep 1\nH 0.0 0.0 0.0002\n", encoding="utf-8")
+    (raw_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
+    for path in raw_dir.iterdir():
+        os.utime(path, (1, 1))
+    run.status = "completed"
+    run.live_monitor = {
+        "monitor_kind": "cp2k_geometry_optimization",
+        "task_family": "geometry_optimization",
+    }
+    repo.update_run(run)
+
+    detail = service.get_run_detail(run.run_id)
+
+    assert detail["run"]["status"] == "completed"
+    assert detail["live_monitor"]["health_state"] == "healthy"
+    assert detail["live_monitor"]["health_decision"]["health_state"] == "healthy"
+
+
 def test_cp2k_automation_flow_completes_without_postprocessing(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -1539,6 +1665,7 @@ def test_import_remote_cp2k_run_registers_existing_job(tmp_path: Path) -> None:
     assert run.input_file == "SiC.inp"
     assert "remote:" in run.manifest["input_source"]
     assert Path(run.run_dir).exists()
+    assert Path(run.run_dir).parent == tmp_path / "imported_runs"
     assert Path(run.inputs_dir, "SiC.inp").exists()
 
 
@@ -2160,6 +2287,126 @@ def test_cp2k_live_monitor_uses_scf_cycle_count_for_in_progress_ionic_step(tmp_p
     assert run.live_monitor["current_step"] == 4
     assert run.live_monitor["ionic_progress"]["current_step"] == 4
     assert run.live_monitor["progress_source"] == "shared_scf_diagnostics.scf_cycle_count"
+
+
+def test_cp2k_live_monitor_exposes_dual_layer_geo_opt_eta_fields(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  *** SCF run converged in    6 steps ***",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0100000",
+                "  *** SCF run converged in    5 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               30.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0100000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0050000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0050000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0020000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0800000",
+                " outer SCF loop converged in 2 iterations or 12 steps",
+                " --------  Informations at step =     2 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.180000000",
+                "  Real energy change   =        -0.080000000",
+                "  Used time            =               24.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0060000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0030000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0025000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0010000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.2000000",
+                "  *** SCF run converged in    6 steps ***",
+                " --------  Informations at step =     3 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.240000000",
+                "  Real energy change   =        -0.060000000",
+                "  Used time            =               18.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0032000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0016000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0012000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0005500000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.2600000",
+                "  *** SCF run converged in    4 steps ***",
+                " --------  Informations at step =     4 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.285000000",
+                "  Real energy change   =        -0.045000000",
+                "  Used time            =               13.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0019000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0009000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0007500000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0003400000",
+                "  Conv. limit for RMS  =         0.0003000000",
+            ]
+        )
+        + "\n",
+        f"{project}-geo.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
+        f"{project}-forces.xyz": "1\nstep 1\nH 0.0 0.0 0.10\n",
+        f"{project}.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 3200, "mtime": 10},
+        f"{project}-geo.extxyz": {"size": 40, "mtime": 10},
+        f"{project}-forces.xyz": {"size": 40, "mtime": 10},
+        f"{project}.restart": {"size": 10, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["remaining_force_evals_estimate"] is not None
+    assert run.live_monitor["remaining_scf_steps_estimate"] is not None
+    assert str(run.live_monitor["eta_model"]).startswith("geoopt_dual_layer_")
+    assert run.live_monitor["estimated_total_runtime_seconds"] is not None
+    assert run.live_monitor["estimated_core_hours"] is not None
+    assert run.live_monitor["ionic_progress"]["remaining_force_evals_estimate"] == run.live_monitor["remaining_force_evals_estimate"]
+    assert run.live_monitor["ionic_progress"]["remaining_scf_steps_estimate"] == run.live_monitor["remaining_scf_steps_estimate"]
+    assert run.live_monitor["electronic_progress"]["remaining_scf_steps_estimate"] == run.live_monitor["remaining_scf_steps_estimate"]
 
 
 def test_cp2k_live_monitor_recovers_spec_monitor_when_inputs_context_is_missing(tmp_path: Path) -> None:

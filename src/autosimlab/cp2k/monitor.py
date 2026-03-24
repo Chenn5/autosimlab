@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from typing import Any, Mapping
 
+from .geoopt_eta import estimate_geo_opt_eta
 from .launcher import render_pack_string
 from .models import MetricEvaluation, MonitorReport, RenderContext
 from .parsers import parse_with_registry
@@ -241,13 +242,25 @@ class Cp2kMonitorService:
     ) -> tuple[str, list[str]]:
         success_found = any(result.values.get("success_found") and not _safe_int(result.values.get("fatal_count")) for result in metric_results)
         ignorable_completion_warns = {"opt_step_progress", "cellopt_step_progress", "md_step_progress"}
+        if success_found:
+            ignorable_completion_warns = ignorable_completion_warns | {
+                result.metric_id
+                for result in warn_results
+                if result.metric_id.endswith("freshness")
+            }
         significant_warn_results = [result for result in warn_results if result.metric_id not in ignorable_completion_warns]
+        freshness_stop_results = [result for result in stop_results if result.metric_id.endswith("freshness")]
+        blocking_stop_results = [result for result in stop_results if not result.metric_id.endswith("freshness")]
         if failure_results:
             return "FAILED", [result.what for result in failure_results]
-        if stop_results:
-            if any(result.metric_id.endswith("freshness") for result in stop_results):
-                return "STALLED_HARD", [result.what for result in stop_results]
-            return "STOP_RECOMMENDED", [result.what for result in stop_results]
+        if blocking_stop_results:
+            return "STOP_RECOMMENDED", [result.what for result in blocking_stop_results]
+        if freshness_stop_results:
+            if success_found and not significant_warn_results:
+                return "FINISHED_OK", ["Main output reports a clean PROGRAM ENDED marker."]
+            if success_found:
+                return "RUNNING_WARN", [result.what for result in significant_warn_results]
+            return "STALLED_HARD", [result.what for result in freshness_stop_results]
         if success_found and not significant_warn_results:
             return "FINISHED_OK", ["Main output reports a clean PROGRAM ENDED marker."]
         if significant_warn_results:
@@ -363,6 +376,22 @@ class Cp2kMonitorService:
     def _geo_opt_result(self, main_values: Mapping[str, Any], *, context: Mapping[str, Any]) -> MetricEvaluation:
         steps = list(main_values.get("optimization_steps") or [])
         summary = _summarize_non_aimd_opt_steps(steps, include_stress=False)
+        eta = estimate_geo_opt_eta(
+            steps,
+            max_iter=_safe_int(context.get("MAX_GEO_ITER")) or None,
+            optimizer=str(context.get("OPTIMIZER") or summary.get("latest_opt_method") or "").strip() or None,
+            max_f_per_iter=_safe_int(context.get("MAX_F_PER_ITER")) or None,
+        )
+        if eta.available:
+            summary["remaining_steps_estimate"] = eta.remaining_steps
+            summary["estimated_remaining_seconds"] = eta.estimated_remaining_seconds
+            summary["estimated_total_runtime_seconds"] = eta.estimated_total_runtime_seconds
+            summary["average_step_seconds"] = eta.average_step_seconds or summary.get("average_step_seconds")
+            summary["elapsed_step_seconds"] = eta.elapsed_step_seconds
+            summary["remaining_force_evals_estimate"] = eta.remaining_force_evals
+            summary["remaining_scf_steps_estimate"] = eta.remaining_scf_steps
+            summary["eta_model"] = eta.eta_model
+            summary["eta_confidence"] = eta.eta_confidence
         status = "continue"
         reasons: list[str] = []
         target_steps = _safe_int(context.get("MAX_GEO_ITER"))
@@ -609,6 +638,9 @@ def _summarize_non_aimd_opt_steps(steps: list[dict[str, Any]], *, include_stress
         "latest_energy_change_au": latest.get("energy_change"),
         "latest_energy_decrease": latest.get("energy_decrease"),
         "latest_used_time_seconds": latest.get("used_time") if latest.get("used_time") is not None else latest.get("wall_time"),
+        "latest_force_evals": _safe_int(latest.get("force_evals")) or None,
+        "latest_scf_inner_steps": _safe_int(latest.get("scf_inner_steps")) or None,
+        "latest_outer_scf_iters": _safe_int(latest.get("outer_scf_iters")) or None,
         "latest_max_displacement": latest.get("max_displacement"),
         "latest_rms_displacement": latest.get("rms_displacement"),
         "latest_max_gradient": latest.get("max_gradient"),
@@ -635,7 +667,13 @@ def _summarize_non_aimd_opt_steps(steps: list[dict[str, Any]], *, include_stress
         "max_energy_increase_au": max_increase,
         "remaining_steps_estimate": remaining_steps_estimate,
         "estimated_remaining_seconds": estimated_remaining_seconds,
+        "estimated_total_runtime_seconds": None,
+        "elapsed_step_seconds": sum(wall_times) if wall_times else None,
         "average_step_seconds": average_step_seconds,
+        "remaining_force_evals_estimate": None,
+        "remaining_scf_steps_estimate": None,
+        "eta_model": None,
+        "eta_confidence": None,
         "stall_detected": stall_detected,
         **rate_summary,
     }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -85,6 +86,43 @@ def _write_geo_opt_run(work_dir: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
+    (work_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
+
+
+def _write_geo_opt_completed_converged_run(work_dir: Path) -> None:
+    project = "geo_opt_periodic_gamma_ot"
+    (work_dir / f"{project}.out").write_text(
+        "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               12.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0010000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  Convergence in step  =                   YES",
+                "  RMS step size        =         0.0005000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Convergence in RMS   =                   YES",
+                "  Max. gradient        =         0.0003000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  Convergence in grad  =                   YES",
+                "  RMS gradient         =         0.0002000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "  Convergence in RMS   =                   YES",
+                "PROGRAM ENDED AT",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (work_dir / f"{project}-geo.extxyz").write_text("1\nstep 1\nH 0.0 0.0 0.0\n", encoding="utf-8")
+    (work_dir / f"{project}-forces.xyz").write_text("1\nstep 1\nH 0.0 0.0 0.0002\n", encoding="utf-8")
     (work_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
 
 
@@ -239,6 +277,92 @@ def _write_geo_opt_nonconverged_run(work_dir: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
+    (work_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
+
+
+def _write_geo_opt_eta_run(work_dir: Path) -> None:
+    project = "geo_opt_periodic_gamma_ot"
+    (work_dir / f"{project}.out").write_text(
+        "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  *** SCF run converged in    6 steps ***",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0100000",
+                "  *** SCF run converged in    5 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               30.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0100000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0050000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0050000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0020000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0800000",
+                " outer SCF loop converged in 2 iterations or 12 steps",
+                " --------  Informations at step =     2 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.180000000",
+                "  Real energy change   =        -0.080000000",
+                "  Used time            =               24.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0060000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0030000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0025000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0010000000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.2000000",
+                "  *** SCF run converged in    6 steps ***",
+                " --------  Informations at step =     3 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.240000000",
+                "  Real energy change   =        -0.060000000",
+                "  Used time            =               18.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0032000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0016000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0012000000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0005500000",
+                "  Conv. limit for RMS  =         0.0003000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.2600000",
+                "  *** SCF run converged in    4 steps ***",
+                " --------  Informations at step =     4 ------------",
+                "  Optimization Method   = LBFGS",
+                "  Total Energy         =       -10.285000000",
+                "  Real energy change   =        -0.045000000",
+                "  Used time            =               13.000",
+                "  Convergence check :",
+                "  Max. step size       =         0.0019000000",
+                "  Conv. limit for step =         0.0012000000",
+                "  RMS step size        =         0.0009000000",
+                "  Conv. limit for RMS  =         0.0008000000",
+                "  Max. gradient        =         0.0007500000",
+                "  Conv. limit for grad =         0.0004500000",
+                "  RMS gradient         =         0.0003400000",
+                "  Conv. limit for RMS  =         0.0003000000",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (work_dir / f"{project}-geo.extxyz").write_text("1\nstep 1\nH 0.0 0.0 0.0\n", encoding="utf-8")
+    (work_dir / f"{project}-forces.xyz").write_text("1\nstep 1\nH 0.0 0.0 0.10\n", encoding="utf-8")
     (work_dir / f"{project}.restart").write_text("restart\n", encoding="utf-8")
 
 
@@ -511,6 +635,64 @@ def test_geo_opt_monitor_detects_nonconverged_optimization(tmp_path: Path) -> No
     assert metric_map["geo_opt_diagnostics"].status == "stop"
     assert metric_map["geo_opt_diagnostics"].values["latest_all_converged"] is False
     assert metric_map["geo_opt_diagnostics"].values["energy_pattern"] == "spike"
+
+
+def test_geo_opt_monitor_prefers_finished_over_stale_freshness_after_completion(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    monitor = Cp2kMonitorService(repo)
+    _write_geo_opt_completed_converged_run(tmp_path)
+
+    stale_epoch = 1
+    for path in tmp_path.iterdir():
+        os.utime(path, (stale_epoch, stale_epoch))
+
+    report = monitor.evaluate(
+        "geo_opt_periodic_gamma_ot",
+        work_dir=tmp_path,
+        context={
+            "PROJECT": "geo_opt_periodic_gamma_ot",
+            "MAX_GEO_ITER": 50,
+            "MAX_FORCE": 4.5e-4,
+            "RMS_FORCE": 3.0e-4,
+            "MAX_DR": 1.2e-3,
+            "RMS_DR": 8.0e-4,
+            "MAX_SCF": 80,
+            "EPS_SCF": 1.0e-6,
+        },
+        now_epoch_s=7200,
+    )
+
+    assert report.status == "FINISHED_OK"
+
+
+def test_geo_opt_monitor_computes_dual_layer_eta_outputs(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    monitor = Cp2kMonitorService(repo)
+    _write_geo_opt_eta_run(tmp_path)
+
+    report = monitor.evaluate(
+        "geo_opt_periodic_gamma_ot",
+        work_dir=tmp_path,
+        context={
+            "PROJECT": "geo_opt_periodic_gamma_ot",
+            "MAX_GEO_ITER": 10,
+            "MAX_FORCE": 4.5e-4,
+            "RMS_FORCE": 3.0e-4,
+            "MAX_DR": 1.2e-3,
+            "RMS_DR": 8.0e-4,
+            "MAX_SCF": 80,
+            "EPS_SCF": 1.0e-6,
+        },
+    )
+
+    metric_map = {item.metric_id: item for item in report.metric_results}
+    geo = metric_map["geo_opt_diagnostics"].values
+    assert geo["estimated_remaining_seconds"] is not None
+    assert geo["estimated_total_runtime_seconds"] is not None
+    assert geo["remaining_force_evals_estimate"] is not None
+    assert geo["remaining_scf_steps_estimate"] is not None
+    assert str(geo["eta_model"]).startswith("geoopt_dual_layer_")
+    assert str(geo["eta_confidence"]) in {"low", "medium", "high"}
 
 
 def test_cell_opt_monitor_detects_pulay_risk(tmp_path: Path) -> None:

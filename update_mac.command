@@ -11,6 +11,9 @@ RESTART_WORKER=0
 SKIP_PULL=0
 WORKER_LABEL="com.chenn.autosimlab.worker"
 VENV_PYTHON="$ROOT/.venv/bin/python"
+APP_SUPPORT_ROOT="$HOME/Library/Application Support/autosimlab"
+LOCAL_RUNS_DIR="$APP_SUPPORT_ROOT/runs"
+IMPORTED_RUNS_DIR="$APP_SUPPORT_ROOT/imported_runs"
 
 say() {
   printf '[autosimlab-update] %s\n' "$*"
@@ -227,6 +230,9 @@ main() {
   printf '\n'
   say "Update complete."
   printf '  Repo: %s\n' "$ROOT"
+  printf '  Local data root: %s\n' "$APP_SUPPORT_ROOT"
+  printf '  Local runs: %s\n' "$LOCAL_RUNS_DIR"
+  printf '  Imported runs: %s\n' "$IMPORTED_RUNS_DIR"
   if [[ "$SKIP_PULL" -eq 1 ]]; then
     printf '  Git pull: skipped\n'
   else

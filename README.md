@@ -230,6 +230,11 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - `~/Library/Application Support/autosimlab/config/net/targets.yaml`
 - `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
 
+当前 checkout 创建的本地 run 工作区默认也放在：
+
+- `~/Library/Application Support/autosimlab/runs/<run_id>/...`
+- `~/Library/Application Support/autosimlab/imported_runs/<run_id>/...`
+
 仓库里的 `config/net/*.yaml` 只保留样例，不建议直接写真实集群配置。
 
 ### 1. 旧 Mac 导出本机配置
@@ -257,6 +262,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - 创建或复用仓库内 `.venv`
 - 执行 `pip install -e .`
 - 把导出的本机配置导入到 `~/Library/Application Support/autosimlab/config/net`
+- 确保 `~/Library/Application Support/autosimlab/runs` 与 `imported_runs` 这些稳定工作目录存在
 - 可选安装 `launchd` worker
 - 可选运行 `autosimlab-net doctor`
 
