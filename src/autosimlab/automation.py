@@ -67,6 +67,9 @@ RUN_STATUS_VALUES = frozenset(
 APPROVAL_ACTION_VALUES = frozenset({"submit", "retry"})
 APPROVAL_STATUS_VALUES = frozenset({"pending", "approved", "rejected"})
 REMOTE_STATUS_MARKER = "__AUTOSIMLAB_JOB_STATE__:"
+SCHEDULER_UNKNOWN_GRACE_POLLS = 1
+SCHEDULER_MISSING_RETRY_ATTEMPTS = 1
+SCHEDULER_MISSING_RETRY_DELAY_SECONDS = 1.0
 
 
 @dataclass
@@ -2610,9 +2613,11 @@ class AutomationService:
             next_status = previous_status
             live = _normalize_live_monitor(run.live_monitor)
             live["scheduler_state"] = status.state
+            scheduler_unknown_count = _safe_int(live.get("scheduler_unknown_count"))
             if status.state == "queued":
                 next_status = "queued"
                 run.last_error = None
+                live["scheduler_unknown_count"] = 0
                 live["running_started_at"] = None
                 live["health_state"] = "queued"
                 live["health_message"] = "Job is queued in the scheduler."
@@ -2621,6 +2626,7 @@ class AutomationService:
             elif status.state == "running":
                 next_status = "running"
                 run.last_error = None
+                live["scheduler_unknown_count"] = 0
                 # Track the scheduler start time so no-output grace can be evaluated reliably.
                 live["running_started_at"] = live.get("running_started_at") or _utcnow()
                 if live.get("health_state") in {"queued", "running", "", None}:
@@ -2631,16 +2637,34 @@ class AutomationService:
             elif status.state == "completed":
                 next_status = "completed"
                 run.last_error = None
+                live["scheduler_unknown_count"] = 0
                 live["health_message"] = "Scheduler marked the job completed."
                 live["recommendation"] = "continue"
                 live["reasons"] = ["Scheduler marked the job completed."]
-            elif status.state in {"failed", "unknown"}:
+            elif status.state == "failed":
                 next_status = "stalled"
                 run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
-                live["health_state"] = "failed" if status.state == "failed" else "stalled"
-                live["recommendation"] = "stop_and_debug" if status.state == "failed" else "inspect_or_stop"
+                live["scheduler_unknown_count"] = 0
+                live["health_state"] = "failed"
+                live["recommendation"] = "stop_and_debug"
                 live["reasons"] = [run.last_error]
                 live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
+            elif status.state == "unknown":
+                scheduler_unknown_count += 1
+                live["scheduler_unknown_count"] = scheduler_unknown_count
+                run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
+                if previous_status in {"queued", "running", "submitting"} and scheduler_unknown_count <= SCHEDULER_UNKNOWN_GRACE_POLLS:
+                    next_status = previous_status
+                    live["health_state"] = "watch"
+                    live["recommendation"] = "continue_watch"
+                    live["reasons"] = [f"Scheduler visibility temporarily lost: {run.last_error}"]
+                    live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
+                else:
+                    next_status = "stalled"
+                    live["health_state"] = "stalled"
+                    live["recommendation"] = "inspect_or_stop"
+                    live["reasons"] = [run.last_error]
+                    live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
             if next_status != run.status:
                 run.status = next_status
             run.live_monitor = _refresh_monitor_contract(run, live)
@@ -2800,10 +2824,19 @@ class AutomationService:
             account=run.account,
             extra=[build_remote_job_status_command(scheduler, run.job_id)],
         )
-        result = self.broker.runner.run(command, timeout=30)
-        if result.returncode != 0 and not result.stdout.strip() and not result.stderr.strip():
-            return SchedulerJobStatus(job_id=run.job_id, state="unknown", raw_state="", found=False, detail=f"exit {result.returncode}")
-        return parse_remote_job_status(scheduler, run.job_id, result.stdout or result.stderr)
+        attempts = max(1, SCHEDULER_MISSING_RETRY_ATTEMPTS + 1)
+        latest_status: SchedulerJobStatus | None = None
+        for attempt in range(attempts):
+            result = self.broker.runner.run(command, timeout=30)
+            if result.returncode != 0 and not result.stdout.strip() and not result.stderr.strip():
+                latest_status = SchedulerJobStatus(job_id=run.job_id, state="unknown", raw_state="", found=False, detail=f"exit {result.returncode}")
+            else:
+                latest_status = parse_remote_job_status(scheduler, run.job_id, result.stdout or result.stderr)
+            if latest_status.state != "unknown" or latest_status.detail != "Job no longer appears in scheduler output":
+                return latest_status
+            if attempt + 1 < attempts:
+                time.sleep(SCHEDULER_MISSING_RETRY_DELAY_SECONDS)
+        return latest_status or SchedulerJobStatus(job_id=run.job_id, state="unknown", raw_state="", found=False, detail="Scheduler status unavailable")
 
     def _workflow_for(self, software: str) -> CP2KWorkflowAdapter:
         if software == "cp2k":

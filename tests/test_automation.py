@@ -42,6 +42,7 @@ class FakeRunner:
         self.fetch_payloads: dict[str, str] = {}
         self.monitor_files: dict[str, dict[str, int]] = {}
         self.cancelled_job_ids: list[str] = []
+        self.scheduler_missing_responses = 0
 
     def run(self, args, *, check=False, input_text=None, timeout=None):
         command = list(args)
@@ -60,6 +61,10 @@ class FakeRunner:
                     (local_root / "SiC.out").write_text(CP2K_OUTPUT, encoding="utf-8")
             return CommandResult(returncode=0, stdout="", stderr="")
         if command[:1] == ["ssh"] and "qstat -xf" in command[-1]:
+            if self.scheduler_missing_responses > 0:
+                self.scheduler_missing_responses -= 1
+                stdout = "__AUTOSIMLAB_JOB_STATE__:MISSING\n"
+                return CommandResult(returncode=0, stdout=stdout, stderr="")
             payload = json.dumps({"Jobs": {"12345.node200": {"job_state": self.job_state}}})
             stdout = "__AUTOSIMLAB_JOB_STATE__:PBS_JSON\n" + payload + "\n"
             return CommandResult(returncode=0, stdout=stdout, stderr="")
@@ -2751,3 +2756,89 @@ def test_worker_once_leaves_completed_run_completed(tmp_path: Path) -> None:
     refreshed = repo.get_run(run.run_id)
     assert refreshed.status == "completed"
     assert set(result) == {"submitted", "polled", "monitored"}
+
+
+def test_poll_runs_retries_once_before_marking_scheduler_unknown(tmp_path: Path, monkeypatch) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.scheduler_missing_responses = 1
+    monkeypatch.setattr(automation_module.time, "sleep", lambda _: None)
+    [run] = service.poll_runs(run.run_id)
+
+    assert run.status == "running"
+    assert run.live_monitor["scheduler_state"] == "running"
+    assert run.live_monitor["scheduler_unknown_count"] == 0
+    assert run.last_error is None
+
+
+def test_poll_runs_keeps_running_on_first_transient_unknown_scheduler_status(tmp_path: Path, monkeypatch) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.scheduler_missing_responses = 2
+    monkeypatch.setattr(automation_module.time, "sleep", lambda _: None)
+    [run] = service.poll_runs(run.run_id)
+
+    assert run.status == "running"
+    assert run.live_monitor["scheduler_state"] == "unknown"
+    assert run.live_monitor["health_state"] == "watch"
+    assert run.live_monitor["scheduler_unknown_count"] == 1
+    assert "temporarily lost" in str(run.live_monitor["health_message"])
+
+
+def test_poll_runs_marks_stalled_after_repeated_unknown_scheduler_status(tmp_path: Path, monkeypatch) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    monkeypatch.setattr(automation_module.time, "sleep", lambda _: None)
+
+    broker.runner.scheduler_missing_responses = 2
+    [run] = service.poll_runs(run.run_id)
+    assert run.status == "running"
+
+    broker.runner.scheduler_missing_responses = 2
+    [run] = service.poll_runs(run.run_id)
+
+    assert run.status == "stalled"
+    assert run.live_monitor["health_state"] == "stalled"
+    assert run.live_monitor["scheduler_unknown_count"] == 2

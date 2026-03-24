@@ -48,3 +48,12 @@
 1. 先完成输入科学性、run 跟踪映射、monitor 指标匹配三件事
 2. 再补输出完备性、真实输出回归和 analysis 深度
 3. 暂不把重心放到跨软件扩张、复杂 UI 重构或自动写报告
+
+## 当前工程专项优先项
+
+| item_id | 专项 | 固定目标 | 通过标准 |
+| --- | --- | --- | --- |
+| P10 | 重新提交 / retry 闭环完善 | 把 `submit_failed` / `stalled` 之后的 `run retry -> approve -> resubmit / resume` 做成稳定操作链，而不是只能局部可用 | CLI / dashboard / worker 对 retry 的状态流转、文案、事件留痕、manifest provenance 和失败回滚行为一致，且至少有一组回归覆盖 |
+| P11 | GEO_OPT 输入模板与 `inp` 契约复核 | 核对 `geo_opt` 的 preview、override、导出与最终 `input.inp` 是否一致，并把人工应确认的物理参数和默认值边界讲清楚 | `geo_opt` 的 render context、preview、导出的 `inp`、提交时实际输入与 dashboard 可编辑参数保持一致；关键 SCF / optimizer / 收敛阈值不出现“界面一套、最终文件另一套” |
+| P12 | 基于 GEO_OPT 补齐 CELL_OPT 全链条 | 不只保留 cell_opt 模板，而是把 input、monitor、restart、analysis、dashboard why / summary 一起补成完整链路 | `cell_opt_crystal_kpoints` 的提交、轮询、live monitor、retry / restart、analysis 摘要和 dashboard 展示都有稳定闭环，并有针对性回归 |
+| P13 | 自动化诊断与推荐调整层 | 在 `geo_opt` 的 `electronic + ionic` 证据层、以及 AIMD diagnostics 基础上，形成统一的“结论 + 推荐调整方向”生成层 | why 中能稳定输出结构化结论、优先级和下一步建议；无论采用规则脚本还是 AI API，都必须保留证据来源、避免空泛建议，并和现有 diagnostics 兼容 |

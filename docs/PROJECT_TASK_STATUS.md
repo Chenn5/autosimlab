@@ -22,6 +22,10 @@
 | P7 | 真实 CP2K 输出 fixture / 人工回放样本库 | todo | 2026-03-23 | synthetic fixtures 持续增加，但真实输出样本库仍不足；优先覆盖 AIMD、geo opt、band、PDOS、振动 |
 | P8 | analysis / postprocessing 第二阶段设计 | doing | 2026-03-23 | 已补 NVE 分析接入与 VIB 结构化诊断；系统化第二阶段设计仍待整理 |
 | P9 | dashboard 人工判断闭环核对 | todo | 2026-03-19 | 看是否足够支撑继续/停算/续跑判断 |
+| P10 | 重新提交 / retry 闭环完善 | todo | 2026-03-24 | 明日优先检查 `run retry -> approve -> resubmit / resume` 在 CLI、dashboard、事件留痕和 provenance 上是否真闭环 |
+| P11 | GEO_OPT 输入模板与 `inp` 契约复核 | todo | 2026-03-24 | 明日优先核对 `geo_opt` preview、override、导出与最终 `input.inp` 的一致性，以及关键 SCF / optimizer / 收敛参数边界 |
+| P12 | 基于 GEO_OPT 补齐 CELL_OPT 全链条 | todo | 2026-03-24 | 明日优先把 `cell_opt_crystal_kpoints` 从“有模板”推进到 input / monitor / restart / analysis / dashboard why 全链条闭环 |
+| P13 | 自动化诊断与推荐调整层 | todo | 2026-03-24 | 明日优先整理 `geo_opt` 的 `electronic + ionic` 与 AIMD diagnostics 如何汇总成 why 里的最终结论和推荐调整方向，可评估规则脚本或 AI API 接入 |
 
 ## 任务审计状态
 
@@ -34,9 +38,9 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | sp_periodic_gamma_ot | todo | todo | todo | todo | todo | 2026-03-19 | 单点/取力，重点先核对 OT 适用性和输出契约 |
 | sp_periodic_kpoints_smearing | todo | todo | todo | todo | todo | 2026-03-19 | 重点先核对 k 点、smearing、ADDED_MOS |
-| geo_opt_periodic_gamma_ot | todo | todo | todo | todo | todo | 2026-03-19 | 重点先核对优化收敛和 restart 契约 |
+| geo_opt_periodic_gamma_ot | todo | todo | todo | todo | todo | 2026-03-24 | 除优化收敛和 restart 契约外，明日优先补 `geo_opt inp` 渲染、preview、override 与最终输入文件一致性复核 |
 | geo_opt_crystal_kpoints | todo | todo | todo | todo | todo | 2026-03-19 | 与 k 点优化相关的监控和 summary 需重点复查 |
-| cell_opt_crystal_kpoints | todo | todo | todo | todo | todo | 2026-03-19 | 重点是 cell/stress/volume 契约是否完整 |
+| cell_opt_crystal_kpoints | todo | todo | todo | todo | todo | 2026-03-24 | 明日优先基于已成型的 `geo_opt` electronic / ionic / why 链路，把 `cell_opt` 的 input / monitor / restart / analysis 闭环补完整 |
 | geo_opt_slab_xy | todo | todo | todo | todo | todo | 2026-03-19 | 重点是 slab 特有物理假设与输出契约 |
 | aimd_nvt_gamma | todo | done | done | todo | todo | 2026-03-23 | 已完成 run 跟踪与指标匹配核对；对应结论已按 2026-03-23 T1/T2 同步 |
 | aimd_npt_i_gamma | todo | todo | todo | todo | todo | 2026-03-19 | 重点核对温压耦合、体积/压力相关指标 |

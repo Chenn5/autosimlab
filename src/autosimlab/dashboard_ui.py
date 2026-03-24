@@ -4,9 +4,23 @@ DASHBOARD_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AutoSimLab Live Monitor</title>
+  <script>
+    (function() {
+      const storageKey = "autosimlab.dashboard.theme";
+      let theme = "light";
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved === "dark" || saved === "light") theme = saved;
+      } catch (err) {
+        theme = "light";
+      }
+      document.documentElement.dataset.theme = theme;
+    })();
+  </script>
   <style>
-    /* Premium Dark Mode Glassmorphism Theme */
+    /* Glass Theme System */
     :root {
+      color-scheme: dark;
       --bg-base: #0f172a;
       --bg-gradient: radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 40%),
                      radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.15), transparent 40%),
@@ -15,22 +29,156 @@ DASHBOARD_HTML = """<!doctype html>
       --glass-border: rgba(255, 255, 255, 0.08);
       --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
       --glass-blur: blur(16px);
-      
+
       --text-main: #f8fafc;
       --text-muted: #94a3b8;
+      --heading-gradient: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
       --accent: #38bdf8;
       --accent-hover: #0284c7;
       --accent-soft: rgba(56, 189, 248, 0.15);
-      
+      --accent-border: rgba(56, 189, 248, 0.32);
+      --accent-strong-soft: rgba(56, 189, 248, 0.12);
+      --accent-strong-border: rgba(56, 189, 248, 0.28);
+      --accent-contrast: #0f172a;
+      --accent-text-soft: #c8f1ff;
+      --accent-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
+
       --success: #10b981;
       --success-soft: rgba(16, 185, 129, 0.15);
+      --success-border: rgba(16, 185, 129, 0.3);
       --warning: #f59e0b;
       --warning-soft: rgba(245, 158, 11, 0.15);
+      --warning-border: rgba(245, 158, 11, 0.3);
       --danger: #ef4444;
       --danger-soft: rgba(239, 68, 68, 0.15);
-      
+      --danger-border: rgba(239, 68, 68, 0.28);
+      --danger-shadow: 0 4px 12px rgba(239, 68, 68, 0.18);
+
+      --surface-soft: rgba(255, 255, 255, 0.02);
+      --surface-muted: rgba(255, 255, 255, 0.03);
+      --surface-raised: rgba(255, 255, 255, 0.04);
+      --surface-emphasis: rgba(255, 255, 255, 0.05);
+      --surface-hover: rgba(255, 255, 255, 0.06);
+      --surface-border: rgba(255, 255, 255, 0.08);
+      --surface-strong-border: rgba(255, 255, 255, 0.1);
+      --surface-hover-border: rgba(255, 255, 255, 0.2);
+
+      --field-bg: rgba(15, 23, 42, 0.6);
+      --field-panel-bg: rgba(15, 23, 42, 0.35);
+      --field-elevated-bg: rgba(15, 23, 42, 0.36);
+      --field-muted-bg: rgba(15, 23, 42, 0.22);
+      --field-subtle-bg: rgba(15, 23, 42, 0.24);
+      --result-bg: rgba(0, 0, 0, 0.2);
+
+      --chart-bg: rgba(255, 255, 255, 0.03);
+      --chart-border: rgba(255, 255, 255, 0.08);
+      --chart-axis: rgba(255, 255, 255, 0.35);
+      --chart-label: rgba(255, 255, 255, 0.72);
+
+      --tab-active-bg: rgba(15, 118, 110, 0.2);
+      --tab-active-border: rgba(45, 212, 191, 0.35);
+      --tab-active-text: #d8fff7;
+
+      --primary-card-bg: linear-gradient(180deg, rgba(8, 47, 73, 0.55), rgba(15, 23, 42, 0.32));
+      --primary-card-border: rgba(56, 189, 248, 0.28);
+      --primary-card-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.08);
+      --primary-card-text: #e0f2fe;
+      --warning-card-bg: linear-gradient(180deg, rgba(69, 26, 3, 0.52), rgba(15, 23, 42, 0.34));
+      --warning-card-border: rgba(245, 158, 11, 0.34);
+      --warning-card-shadow: inset 0 1px 0 rgba(253, 186, 116, 0.08);
+      --warning-card-text: #fde68a;
+      --critical-card-bg: linear-gradient(180deg, rgba(69, 10, 10, 0.58), rgba(15, 23, 42, 0.36));
+      --critical-card-border: rgba(239, 68, 68, 0.38);
+      --critical-card-shadow: inset 0 1px 0 rgba(252, 165, 165, 0.08);
+      --critical-card-text: #fecaca;
+
+      --stall-soft: rgba(249, 115, 22, 0.12);
+      --stall-text: #fdba74;
+      --progress-track-bg: rgba(148, 163, 184, 0.18);
+      --progress-main-color: #0f766e;
+      --progress-runtime-color: #c2551a;
+
       --radius: 16px;
       --radius-sm: 10px;
+    }
+
+    html[data-theme="light"] {
+      color-scheme: light;
+      --bg-base: #eef4f8;
+      --bg-gradient: radial-gradient(circle at top left, rgba(14, 165, 233, 0.16), transparent 38%),
+                     radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.12), transparent 40%),
+                     linear-gradient(145deg, #f8fbfe 0%, #edf4f8 48%, #e5edf4 100%);
+      --glass-bg: rgba(255, 255, 255, 0.76);
+      --glass-border: rgba(148, 163, 184, 0.24);
+      --glass-shadow: 0 16px 44px 0 rgba(15, 23, 42, 0.1);
+
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --heading-gradient: linear-gradient(135deg, #0f172a 0%, #0f766e 100%);
+      --accent: #0284c7;
+      --accent-hover: #0369a1;
+      --accent-soft: rgba(14, 165, 233, 0.12);
+      --accent-border: rgba(2, 132, 199, 0.28);
+      --accent-strong-soft: rgba(14, 165, 233, 0.12);
+      --accent-strong-border: rgba(2, 132, 199, 0.24);
+      --accent-contrast: #ffffff;
+      --accent-text-soft: #075985;
+      --accent-shadow: 0 8px 18px rgba(2, 132, 199, 0.16);
+
+      --success: #047857;
+      --success-soft: rgba(16, 185, 129, 0.12);
+      --success-border: rgba(16, 185, 129, 0.26);
+      --warning: #b45309;
+      --warning-soft: rgba(245, 158, 11, 0.12);
+      --warning-border: rgba(245, 158, 11, 0.28);
+      --danger: #b91c1c;
+      --danger-soft: rgba(239, 68, 68, 0.12);
+      --danger-border: rgba(239, 68, 68, 0.24);
+      --danger-shadow: 0 8px 18px rgba(220, 38, 38, 0.12);
+
+      --surface-soft: rgba(255, 255, 255, 0.5);
+      --surface-muted: rgba(255, 255, 255, 0.58);
+      --surface-raised: rgba(255, 255, 255, 0.68);
+      --surface-emphasis: rgba(255, 255, 255, 0.74);
+      --surface-hover: rgba(255, 255, 255, 0.92);
+      --surface-border: rgba(148, 163, 184, 0.18);
+      --surface-strong-border: rgba(148, 163, 184, 0.24);
+      --surface-hover-border: rgba(71, 85, 105, 0.22);
+
+      --field-bg: rgba(248, 250, 252, 0.94);
+      --field-panel-bg: rgba(248, 250, 252, 0.94);
+      --field-elevated-bg: rgba(255, 255, 255, 0.88);
+      --field-muted-bg: rgba(248, 250, 252, 0.88);
+      --field-subtle-bg: rgba(248, 250, 252, 0.9);
+      --result-bg: rgba(255, 255, 255, 0.8);
+
+      --chart-bg: rgba(255, 255, 255, 0.74);
+      --chart-border: rgba(148, 163, 184, 0.24);
+      --chart-axis: rgba(71, 85, 105, 0.4);
+      --chart-label: rgba(15, 23, 42, 0.72);
+
+      --tab-active-bg: rgba(14, 116, 144, 0.1);
+      --tab-active-border: rgba(14, 116, 144, 0.2);
+      --tab-active-text: #0f766e;
+
+      --primary-card-bg: linear-gradient(180deg, rgba(224, 242, 254, 0.92), rgba(240, 249, 255, 0.84));
+      --primary-card-border: rgba(56, 189, 248, 0.28);
+      --primary-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+      --primary-card-text: #075985;
+      --warning-card-bg: linear-gradient(180deg, rgba(254, 243, 199, 0.92), rgba(255, 251, 235, 0.84));
+      --warning-card-border: rgba(245, 158, 11, 0.28);
+      --warning-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      --warning-card-text: #92400e;
+      --critical-card-bg: linear-gradient(180deg, rgba(254, 226, 226, 0.92), rgba(254, 242, 242, 0.84));
+      --critical-card-border: rgba(239, 68, 68, 0.26);
+      --critical-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      --critical-card-text: #991b1b;
+
+      --stall-soft: rgba(249, 115, 22, 0.14);
+      --stall-text: #c2410c;
+      --progress-track-bg: rgba(148, 163, 184, 0.2);
+      --progress-main-color: #0f766e;
+      --progress-runtime-color: #b45309;
     }
 
     * { box-sizing: border-box; }
@@ -42,6 +190,7 @@ DASHBOARD_HTML = """<!doctype html>
       font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       min-height: 100vh;
       -webkit-font-smoothing: antialiased;
+      transition: background 0.25s ease, color 0.25s ease;
     }
 
     .shell {
@@ -114,7 +263,7 @@ DASHBOARD_HTML = """<!doctype html>
       font-size: clamp(2.2rem, 4vw, 3rem);
       line-height: 1.1;
       margin-bottom: 16px;
-      background: linear-gradient(135deg, #fff 0%, #cbd5e1 100%);
+      background: var(--heading-gradient);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
@@ -171,7 +320,7 @@ DASHBOARD_HTML = """<!doctype html>
       border: 1px solid var(--glass-border);
       border-radius: var(--radius-sm);
       padding: 12px 10px;
-      background: rgba(255,255,255,0.04);
+      background: var(--surface-raised);
       color: var(--text-muted);
       font-size: 13px;
       font-weight: 700;
@@ -181,7 +330,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     .mobile-nav-button.active {
       background: var(--accent-soft);
-      border-color: rgba(56, 189, 248, 0.32);
+      border-color: var(--accent-border);
       color: var(--text-main);
     }
 
@@ -203,7 +352,7 @@ DASHBOARD_HTML = """<!doctype html>
       border: 1px solid var(--glass-border);
       border-radius: var(--radius-sm);
       padding: 10px 18px;
-      background: rgba(255,255,255,0.05);
+      background: var(--surface-emphasis);
       color: var(--text-main);
       font-weight: 600;
       font-size: 14px;
@@ -215,29 +364,29 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .button:hover:not(:disabled) {
-      background: rgba(255,255,255,0.1);
-      border-color: rgba(255,255,255,0.2);
+      background: var(--surface-hover);
+      border-color: var(--surface-hover-border);
       transform: translateY(-1px);
     }
-    
+
     .button.primary {
       background: var(--accent);
-      color: #0f172a;
+      color: var(--accent-contrast);
       border: none;
     }
     .button.primary:hover:not(:disabled) {
       background: var(--accent-hover);
-      box-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
+      box-shadow: var(--accent-shadow);
     }
 
     .button.danger {
       background: var(--danger-soft);
       color: var(--danger);
-      border-color: rgba(239, 68, 68, 0.28);
+      border-color: var(--danger-border);
     }
     .button.danger:hover:not(:disabled) {
       background: rgba(239, 68, 68, 0.2);
-      box-shadow: 0 4px 12px rgba(239, 68, 68, 0.18);
+      box-shadow: var(--danger-shadow);
     }
 
     .button.small {
@@ -258,13 +407,13 @@ DASHBOARD_HTML = """<!doctype html>
       border-radius: 999px;
       font-size: 13px;
       font-weight: 600;
-      background: rgba(255,255,255,0.05);
+      background: var(--surface-emphasis);
       color: var(--text-muted);
       border: 1px solid var(--glass-border);
     }
-    .status-pill.ok { background: var(--success-soft); color: var(--success); border-color: rgba(16, 185, 129, 0.3); }
-    .status-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: rgba(245, 158, 11, 0.3); }
-    .status-pill.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(239, 68, 68, 0.3); }
+    .status-pill.ok { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
+    .status-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
+    .status-pill.danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
 
     /* Layout */
     .layout {
@@ -287,7 +436,7 @@ DASHBOARD_HTML = """<!doctype html>
       border: 1px solid transparent;
       border-radius: var(--radius-sm);
       padding: 16px;
-      background: rgba(255,255,255,0.03);
+      background: var(--surface-muted);
       cursor: pointer;
       transition: all 0.2s ease;
       position: relative;
@@ -295,12 +444,12 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .target-card:hover {
-      background: rgba(255,255,255,0.06);
+      background: var(--surface-hover);
     }
 
     .target-card.active {
-      background: rgba(56, 189, 248, 0.1);
-      border-color: rgba(56, 189, 248, 0.3);
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
     }
     
     .target-card.active::before {
@@ -368,7 +517,7 @@ DASHBOARD_HTML = """<!doctype html>
       width: 28px;
       height: 28px;
       border-radius: 50%;
-      background: rgba(255,255,255,0.05);
+      background: var(--surface-emphasis);
     }
     .panel.collapsed .collapse-icon {
       transform: rotate(-90deg);
@@ -402,7 +551,7 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       padding: 4px 10px;
       border-radius: 999px;
-      background: rgba(255,255,255,0.06);
+      background: var(--surface-hover);
       border: 1px solid var(--glass-border);
       color: var(--text-muted);
       font-size: 12px;
@@ -410,13 +559,13 @@ DASHBOARD_HTML = """<!doctype html>
     }
     .template-chip.warn {
       background: var(--warning-soft);
-      border-color: rgba(245, 158, 11, 0.3);
+      border-color: var(--warning-border);
       color: var(--warning);
     }
     .template-chip.target-chip {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.28);
-      color: #c8f1ff;
+      background: var(--accent-strong-soft);
+      border-color: var(--accent-strong-border);
+      color: var(--accent-text-soft);
     }
     .template-preview {
       min-height: 280px;
@@ -431,14 +580,14 @@ DASHBOARD_HTML = """<!doctype html>
 
     /* Cards */
     .data-card {
-      background: rgba(255,255,255,0.03);
+      background: var(--surface-muted);
       border: 1px solid var(--glass-border);
       border-radius: var(--radius-sm);
       padding: 20px;
       transition: transform 0.2s ease, background 0.2s ease;
     }
     .data-card:hover {
-      background: rgba(255,255,255,0.05);
+      background: var(--surface-emphasis);
       transform: translateY(-2px);
     }
 
@@ -490,12 +639,12 @@ DASHBOARD_HTML = """<!doctype html>
       text-transform: uppercase;
       font-size: 12px;
       letter-spacing: 0.05em;
-      background: rgba(255,255,255,0.02);
+      background: var(--surface-soft);
     }
-    tr:hover td { background: rgba(255,255,255,0.03); }
+    tr:hover td { background: var(--surface-muted); }
 
     .queue-tag {
-      background: rgba(56, 189, 248, 0.1);
+      background: var(--accent-soft);
       color: var(--accent);
       padding: 4px 10px;
       border-radius: 6px;
@@ -549,8 +698,8 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .input-control {
-      background: rgba(15, 23, 42, 0.6);
-      border: 1px solid rgba(255,255,255,0.1);
+      background: var(--field-bg);
+      border: 1px solid var(--surface-strong-border);
       border-radius: var(--radius-sm);
       color: var(--text-main);
       padding: 12px 14px;
@@ -592,16 +741,16 @@ DASHBOARD_HTML = """<!doctype html>
       margin-top: 16px;
       border-radius: var(--radius-sm);
       padding: 16px;
-      background: rgba(0,0,0,0.2);
+      background: var(--result-bg);
       border: 1px solid var(--glass-border);
       white-space: pre-wrap;
       font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
       font-size: 13px;
       line-height: 1.6;
     }
-    
-    .submit-result.success { border-color: rgba(16, 185, 129, 0.3); color: var(--success); }
-    .submit-result.error { border-color: rgba(239, 68, 68, 0.3); color: var(--danger); }
+
+    .submit-result.success { border-color: var(--success-border); color: var(--success); }
+    .submit-result.error { border-color: var(--danger-border); color: var(--danger); }
     .hidden { display: none !important; }
     .muted { color: var(--text-muted); }
 
@@ -624,7 +773,7 @@ DASHBOARD_HTML = """<!doctype html>
     .run-group-card {
       border: 1px solid var(--glass-border);
       border-radius: var(--radius-sm);
-      background: rgba(255,255,255,0.02);
+      background: var(--surface-soft);
       padding: 16px;
       margin-bottom: 14px;
     }
@@ -657,20 +806,20 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       padding: 14px;
       border-radius: var(--radius-sm);
-      border: 1px solid rgba(255,255,255,0.08);
-      background: rgba(15, 23, 42, 0.35);
+      border: 1px solid var(--surface-border);
+      background: var(--field-panel-bg);
       cursor: pointer;
       transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
     }
 
     .run-attempt-row:hover {
-      background: rgba(255,255,255,0.05);
+      background: var(--surface-emphasis);
       transform: translateY(-1px);
     }
 
     .run-attempt-row.active {
-      border-color: rgba(56, 189, 248, 0.3);
-      background: rgba(56, 189, 248, 0.1);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
     }
 
     .run-detail-shell {
@@ -727,9 +876,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-summary-card {
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.36);
+      background: var(--field-elevated-bg);
       padding: 14px 16px;
       display: grid;
       gap: 8px;
@@ -759,9 +908,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-section {
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
-      background: rgba(255,255,255,0.02);
+      background: var(--surface-soft);
       overflow: hidden;
     }
 
@@ -785,7 +934,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-section-toggle:hover {
-      background: rgba(255,255,255,0.04);
+      background: var(--surface-raised);
     }
 
     .run-detail-section-heading {
@@ -829,9 +978,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-detail-tab {
       appearance: none;
-      border: 1px solid rgba(255,255,255,0.08);
+      border: 1px solid var(--surface-border);
       border-radius: 999px;
-      background: rgba(255,255,255,0.03);
+      background: var(--surface-muted);
       color: var(--text-main);
       padding: 8px 12px;
       font-size: 13px;
@@ -840,19 +989,19 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-tab:hover {
-      background: rgba(255,255,255,0.06);
+      background: var(--surface-hover);
     }
 
     .run-detail-tab.active {
-      background: rgba(15, 118, 110, 0.2);
-      border-color: rgba(45, 212, 191, 0.35);
-      color: #d8fff7;
+      background: var(--tab-active-bg);
+      border-color: var(--tab-active-border);
+      color: var(--tab-active-text);
     }
 
     .run-detail-tab-panel {
-      border: 1px solid rgba(255,255,255,0.06);
+      border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.22);
+      background: var(--field-muted-bg);
       padding: 14px;
       display: grid;
       gap: 12px;
@@ -873,9 +1022,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-inline-details,
     .run-detail-subgroup {
-      border: 1px solid rgba(255,255,255,0.06);
+      border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.24);
+      background: var(--field-subtle-bg);
       overflow: hidden;
     }
 
@@ -897,7 +1046,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-inline-details[open] summary,
     .run-detail-subgroup[open] summary {
-      border-bottom: 1px solid rgba(255,255,255,0.06);
+      border-bottom: 1px solid var(--surface-border);
     }
 
     .run-inline-details-body,
@@ -921,9 +1070,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-key-item {
-      border: 1px solid rgba(255,255,255,0.06);
+      border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.3);
+      background: var(--field-panel-bg);
       padding: 12px 14px;
       display: grid;
       gap: 6px;
@@ -931,36 +1080,36 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-key-item-primary {
-      border-color: rgba(56, 189, 248, 0.28);
-      background: linear-gradient(180deg, rgba(8, 47, 73, 0.55), rgba(15, 23, 42, 0.32));
-      box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.08);
+      border-color: var(--primary-card-border);
+      background: var(--primary-card-bg);
+      box-shadow: var(--primary-card-shadow);
     }
 
     .run-key-item-warning {
-      border-color: rgba(245, 158, 11, 0.34);
-      background: linear-gradient(180deg, rgba(69, 26, 3, 0.52), rgba(15, 23, 42, 0.34));
-      box-shadow: inset 0 1px 0 rgba(253, 186, 116, 0.08);
+      border-color: var(--warning-card-border);
+      background: var(--warning-card-bg);
+      box-shadow: var(--warning-card-shadow);
     }
 
     .run-key-item-critical {
-      border-color: rgba(239, 68, 68, 0.38);
-      background: linear-gradient(180deg, rgba(69, 10, 10, 0.58), rgba(15, 23, 42, 0.36));
-      box-shadow: inset 0 1px 0 rgba(252, 165, 165, 0.08);
+      border-color: var(--critical-card-border);
+      background: var(--critical-card-bg);
+      box-shadow: var(--critical-card-shadow);
     }
 
     .run-key-item-primary .form-label,
     .run-key-item-primary .run-key-value {
-      color: #e0f2fe;
+      color: var(--primary-card-text);
     }
 
     .run-key-item-warning .form-label,
     .run-key-item-warning .run-key-value {
-      color: #fde68a;
+      color: var(--warning-card-text);
     }
 
     .run-key-item-critical .form-label,
     .run-key-item-critical .run-key-value {
-      color: #fecaca;
+      color: var(--critical-card-text);
     }
 
     .run-key-value {
@@ -984,8 +1133,8 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-reason-item {
       border-radius: var(--radius-sm);
-      background: rgba(15, 23, 42, 0.35);
-      border: 1px solid rgba(255,255,255,0.06);
+      background: var(--field-panel-bg);
+      border: 1px solid var(--surface-border);
       padding: 12px 14px;
       line-height: 1.5;
     }
@@ -1051,6 +1200,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="toolbar-row">
           <button id="refreshButton" class="button">⟳ 刷新快照</button>
           <button id="autoButton" class="button">自动刷新：开启</button>
+          <button id="themeButton" class="button">主题：浅色</button>
         </div>
         <div class="toolbar-row mass-actions">
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
@@ -1509,7 +1659,11 @@ DASHBOARD_HTML = """<!doctype html>
     // Targeted DOM updates to prevent focus/state destruction on auto-refresh
     const updateElementHTML = (el, newHtml) => { if (el && el.innerHTML !== newHtml) { el.innerHTML = newHtml; } };
     const updateElementText = (el, newText) => { if (el && el.textContent !== newText) { el.textContent = newText; } };
-    
+
+    const themeStorageKey = "autosimlab.dashboard.theme";
+    const themeModes = new Set(["light", "dark"]);
+    const initialThemeMode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+
     // Core state
     const state = {
       targets: [],
@@ -1542,6 +1696,7 @@ DASHBOARD_HTML = """<!doctype html>
       selectedRunId: null,
       selectedRunDetail: null,
       mobileRunView: "list",
+      themeMode: initialThemeMode,
       runDetailSections: {},
       runDetailTab: null,
       runElectronicTab: null,
@@ -1569,6 +1724,7 @@ DASHBOARD_HTML = """<!doctype html>
       targetRail: document.getElementById("targetRail"),
       refreshButton: document.getElementById("refreshButton"),
       autoButton: document.getElementById("autoButton"),
+      themeButton: document.getElementById("themeButton"),
       statusPill: document.getElementById("statusPill"),
       lastUpdated: document.getElementById("lastUpdated"),
       clientError: document.getElementById("clientError"),
@@ -1727,6 +1883,34 @@ DASHBOARD_HTML = """<!doctype html>
       MAX_CELL_ITER: /&CELL_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
     };
     const mobileRunViews = new Set(["list", "detail"]);
+    const normalizeThemeMode = (value) => {
+      const mode = String(value || "").trim().toLowerCase();
+      return themeModes.has(mode) ? mode : "light";
+    };
+    const syncThemeButton = () => {
+      if (!els.themeButton) return;
+      const current = normalizeThemeMode(state.themeMode);
+      const next = current === "light" ? "深色" : "浅色";
+      els.themeButton.textContent = `主题：${current === "light" ? "浅色" : "深色"}`;
+      els.themeButton.setAttribute("aria-label", `切换到${next}主题`);
+      els.themeButton.setAttribute("title", `切换到${next}主题`);
+      els.themeButton.setAttribute("aria-pressed", String(current === "light"));
+    };
+    const applyThemeMode = (value, {persist = true} = {}) => {
+      const mode = normalizeThemeMode(value);
+      state.themeMode = mode;
+      document.documentElement.dataset.theme = mode;
+      syncThemeButton();
+      if (!persist) return;
+      try {
+        localStorage.setItem(themeStorageKey, mode);
+      } catch (err) {
+        // Ignore storage failures; the theme still applies for this session.
+      }
+    };
+    const toggleThemeMode = () => {
+      applyThemeMode(state.themeMode === "light" ? "dark" : "light");
+    };
     const normalizeMobileFocus = (value) => {
       const focus = String(value || "").trim().toLowerCase();
       return mobileFocuses.has(focus) ? focus : "runs";
@@ -2135,14 +2319,14 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:10px">
           <div class="muted" style="font-size:12px; margin-bottom:6px">${escapeHtml(title)} (${escapeHtml(unit)})</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:560px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:560px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <polyline fill="none" stroke="${escapeHtml(color)}" stroke-width="2.5" points="${polyline}"/>
-            <text x="${padL}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 10}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(maxY.toFixed(digits)))}</text>
-            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(String(minY.toFixed(digits)))}</text>
+            <text x="${padL}" y="${height - 10}" fill="var(--chart-label)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 10}" fill="var(--chart-label)" font-size="11">${escapeHtml(xLabel)} ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(String(maxY.toFixed(digits)))}</text>
+            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(String(minY.toFixed(digits)))}</text>
           </svg>
         </div>
       `;
@@ -2342,7 +2526,7 @@ DASHBOARD_HTML = """<!doctype html>
       const info = getOptimizationStatusDisplay(ionicProgress, curves);
       if (!info.latest) return "";
       return `
-        <div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:${info.status.bg}; color:${info.status.color}; border:1px solid rgba(255,255,255,0.08); font-weight:700;">
+        <div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:${info.status.bg}; color:${info.status.color}; border:1px solid var(--surface-border); font-weight:700;">
           ${escapeHtml(info.status.text)}
         </div>
       `;
@@ -2362,9 +2546,9 @@ DASHBOARD_HTML = """<!doctype html>
         const statusColor = item.converged === true ? "var(--success)" : (item.converged === false ? "var(--danger)" : "var(--text-main)");
         const tags = [];
         if (analysis.bottleneckMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:var(--warning-soft); color:var(--warning); font-size:11px;">bottleneck</span>`);
-        if (analysis.stalledMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:rgba(249,115,22,0.12); color:#fdba74; font-size:11px;">stall</span>`);
+        if (analysis.stalledMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:var(--stall-soft); color:var(--stall-text); font-size:11px;">stall</span>`);
         return `
-          <div style="display:grid; grid-template-columns:minmax(0,1.8fr) minmax(120px,0.8fr) minmax(120px,0.8fr) 70px; gap:10px; align-items:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; padding:8px 0; border-top:1px solid rgba(255,255,255,0.06);">
+          <div style="display:grid; grid-template-columns:minmax(0,1.8fr) minmax(120px,0.8fr) minmax(120px,0.8fr) 70px; gap:10px; align-items:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; padding:8px 0; border-top:1px solid var(--surface-border);">
             <div style="display:flex; align-items:center; gap:8px; min-width:0;">
               <span>${escapeHtml(item.label)}</span>
               ${tags.join("")}
@@ -2461,14 +2645,14 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Convergence history (log scale)</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             ${polylines}
-            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatScientific(maxY, 1))}</text>
-            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatScientific(minY, 1))}</text>
+            <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(maxY, 1))}</text>
+            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(minY, 1))}</text>
           </svg>
           <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
         </div>
@@ -2505,15 +2689,15 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Energy vs optimization step</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${polyline}"/>
             ${highlighted}
-            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxY, 6))}</text>
-            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minY, 6))}</text>
+            <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxY, 6))}</text>
+            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minY, 6))}</text>
           </svg>
           <div class="muted" style="font-size:12px; margin-top:8px;">Red points mark steps where Decrease in energy = NO or the reported dE is positive.</div>
         </div>
@@ -2573,18 +2757,18 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Cell parameters vs optimization step</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
-            <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+            <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             ${leftPolylines}
             ${volumePolyline}
-            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxLeft, 3))}</text>
-            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minLeft, 3))}</text>
-            <text x="${padL + chartW + 4}" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxRight, 3))}</text>
-            <text x="${padL + chartW + 4}" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minRight, 3))}</text>
+            <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxLeft, 3))}</text>
+            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minLeft, 3))}</text>
+            <text x="${padL + chartW + 4}" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxRight, 3))}</text>
+            <text x="${padL + chartW + 4}" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minRight, 3))}</text>
           </svg>
           <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
         </div>
@@ -3459,15 +3643,26 @@ DASHBOARD_HTML = """<!doctype html>
       return labels[value] || value || "-";
     }
 
-    function decisionBannerStyle(state) {
-      const palette = {
-        healthy: {bg: "rgba(34, 197, 94, 0.12)", border: "#16a34a", text: "#dcfce7"},
-        watch: {bg: "rgba(59, 130, 246, 0.12)", border: "#facc15", text: "#fef3c7"},
-        warning: {bg: "rgba(249, 115, 22, 0.14)", border: "#f97316", text: "#ffedd5"},
-        stalled: {bg: "rgba(239, 68, 68, 0.14)", border: "#ef4444", text: "#fee2e2"},
-        failed: {bg: "rgba(127, 29, 29, 0.3)", border: "#7f1d1d", text: "#fecaca"},
-      };
-      return palette[state] || {bg: "rgba(148, 163, 184, 0.12)", border: "#64748b", text: "#e2e8f0"};
+    function decisionBannerStyle(healthState) {
+      const lightTheme = normalizeThemeMode(state.themeMode || document.documentElement.dataset.theme) === "light";
+      const palette = lightTheme
+        ? {
+            healthy: {bg: "rgba(34, 197, 94, 0.1)", border: "#16a34a", text: "#166534"},
+            watch: {bg: "rgba(59, 130, 246, 0.08)", border: "#0ea5e9", text: "#0f766e"},
+            warning: {bg: "rgba(249, 115, 22, 0.1)", border: "#ea580c", text: "#9a3412"},
+            stalled: {bg: "rgba(239, 68, 68, 0.1)", border: "#dc2626", text: "#991b1b"},
+            failed: {bg: "rgba(127, 29, 29, 0.12)", border: "#991b1b", text: "#7f1d1d"},
+          }
+        : {
+            healthy: {bg: "rgba(34, 197, 94, 0.12)", border: "#16a34a", text: "#dcfce7"},
+            watch: {bg: "rgba(59, 130, 246, 0.12)", border: "#facc15", text: "#fef3c7"},
+            warning: {bg: "rgba(249, 115, 22, 0.14)", border: "#f97316", text: "#ffedd5"},
+            stalled: {bg: "rgba(239, 68, 68, 0.14)", border: "#ef4444", text: "#fee2e2"},
+            failed: {bg: "rgba(127, 29, 29, 0.3)", border: "#7f1d1d", text: "#fecaca"},
+          };
+      return palette[healthState] || (lightTheme
+        ? {bg: "rgba(148, 163, 184, 0.1)", border: "#64748b", text: "#334155"}
+        : {bg: "rgba(148, 163, 184, 0.12)", border: "#64748b", text: "#e2e8f0"});
     }
 
     function formatSeconds(value) {
@@ -3551,7 +3746,7 @@ DASHBOARD_HTML = """<!doctype html>
             <strong>${escapeHtml(primary || "-")}</strong>
             <span class="muted">${escapeHtml(secondary || "-")}</span>
           </div>
-          <div style="height:10px; border-radius:999px; background:rgba(148, 163, 184, 0.18); overflow:hidden">
+          <div style="height:10px; border-radius:999px; background:var(--progress-track-bg); overflow:hidden">
             <div style="height:100%; width:${percent.toFixed(2)}%; background:${color}; border-radius:999px"></div>
           </div>
         </div>
@@ -4291,15 +4486,15 @@ DASHBOARD_HTML = """<!doctype html>
       const supportsStepMetrics = Boolean(live.supports_step_metrics);
       const geometryOptimizationTask = String(live.task_family || "") === "geometry_optimization";
       const curveSpecs = [
-        {key: "energy_points", title: "Energy vs Step", color: "#0f766e", unit: "a.u.", digits: 6, xLabel: "step"},
-        {key: "temperature_points", title: "Temperature vs Step", color: "#c2551a", unit: "K", digits: 2, xLabel: "step"},
+        {key: "energy_points", title: "Energy vs Step", color: "var(--progress-main-color)", unit: "a.u.", digits: 6, xLabel: "step"},
+        {key: "temperature_points", title: "Temperature vs Step", color: "var(--progress-runtime-color)", unit: "K", digits: 2, xLabel: "step"},
         {key: "max_force_points", title: "Max Force vs Step", color: "#be123c", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
         {key: "rms_force_points", title: "RMS Force vs Step", color: "#e11d48", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
         {key: "max_gradient_points", title: "Max Gradient vs Step", color: "#1d4ed8", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
         {key: "rms_gradient_points", title: "RMS Gradient vs Step", color: "#2563eb", unit: "Ha/Bohr", digits: 6, xLabel: "step"},
         {key: "max_displacement_points", title: "Max Step Size vs Step", color: "#7c3aed", unit: "bohr", digits: 6, xLabel: "step"},
         {key: "rms_displacement_points", title: "RMS Step Size vs Step", color: "#8b5cf6", unit: "bohr", digits: 6, xLabel: "step"},
-        {key: "stress_or_pressure_points", title: "Stress / Pressure vs Step", color: "#0f766e", unit: "arb.", digits: 6, xLabel: "step"},
+        {key: "stress_or_pressure_points", title: "Stress / Pressure vs Step", color: "var(--progress-main-color)", unit: "arb.", digits: 6, xLabel: "step"},
         {key: "volume_points", title: "Volume vs Step", color: "#92400e", unit: "arb.", digits: 4, xLabel: "step"},
         {key: "scf_iteration_points", title: "SCF 迭代数 vs 步号", color: "#0ea5e9", unit: "iter", digits: 0, xLabel: "step"},
         {key: "latest_scf_energy_points", title: "最近一轮 SCF 能量 vs 迭代", color: "#0284c7", unit: "a.u.", digits: 8, xLabel: "iter"},
@@ -4436,7 +4631,7 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="run-summary-kicker">Main Progress</div>
             <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(`${mainProgressTitle} · ${progressSecondary}`)}</div>
-            ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "#0f766e")}
+            ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "var(--progress-main-color)")}
           </div>
         `,
         `
@@ -4444,7 +4639,7 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="run-summary-kicker">${runtimeTotal > 0 ? "Program Runtime / ETA" : "Current Phase"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
-            ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "#c2551a") : ""}
+            ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "var(--progress-runtime-color)") : ""}
           </div>
         `,
         `
@@ -4519,31 +4714,23 @@ DASHBOARD_HTML = """<!doctype html>
         ? (vibrationalTask
           ? renderRunKeyGridFromEntries(
               [
-                ["Completed Displacements", ionicProgress.current_step],
-                ["Target Displacements", ionicProgress.target_steps],
-                ["Average Disp Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
-                ["Est. Remaining", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
-                ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
+                ["Completed / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
+                ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
               "No displacement progress data yet."
             )
           : renderRunKeyGridFromEntries(
               [
-                ["Current Step", ionicProgress.current_step],
-                ["Target Steps", ionicProgress.target_steps],
-                ["Simulated Time", `${formatSimulationTimeFs(ionicProgress.simulated_time_current_fs)} / ${formatSimulationTimeFs(ionicProgress.simulated_time_target_fs)}`],
-                ["Average Step Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
-                ["Progress", hasDisplayValue(ionicProgress.progress_percent) ? `${formatNumeric(ionicProgress.progress_percent, 1)}%` : null],
+                ["Current / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
+                ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
               "No ionic progress data yet."
             ))
         : (mainProgressKind === "electronic"
           ? renderRunKeyGridFromEntries(
               [
-                ["当前 SCF 迭代数", electronicProgress.scf_iteration],
-                ["SCF 上限", electronicProgress.scf_iteration_limit],
-                ["接近上限比例", formatNumeric(electronicProgress.near_max_scf_ratio, 3)],
-                ["未收敛轮数", electronicProgress.scf_not_converged_count],
+                ["Current SCF / Limit", `${formatNumeric(electronicProgress.scf_iteration, 0)} / ${formatNumeric(electronicProgress.scf_iteration_limit, 0)}`],
+                ["Method", electronicProgress.scf_method],
               ],
               "No electronic progress data yet."
             )
@@ -4552,13 +4739,12 @@ DASHBOARD_HTML = """<!doctype html>
                 [
                   ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
                   ["Preview Ready", `${artifactReadiness.preview_ready_count ?? "-"} / ${artifactReadiness.previewable_required_count ?? "-"}`],
-                  ["All Required Ready", artifactReadiness.all_required_ready === true ? "yes" : (artifactReadiness.all_required_ready === false ? "no" : null)],
                 ],
                 "No artifact readiness data yet."
               )
             : `<div class="muted">No structured progress yet.</div>`));
       const mainProgressContent = `
-        ${progressKind === "none" ? `<div class="muted">No structured progress yet.</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "#0f766e")}
+        ${progressKind === "none" ? `<div class="muted">No structured progress yet.</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "var(--progress-main-color)")}
         ${mainProgressGrid}
       `;
       const scfStatusRaw = String(electronicProgress.last_scf_status || "").trim().toLowerCase();
@@ -4568,8 +4754,10 @@ DASHBOARD_HTML = """<!doctype html>
       const outlierCount = Number(electronicProgress.scf_iteration_outlier_count || 0);
       const outerScfTotal = Number(electronicProgress.outer_scf_total || 0);
       const innerMaxHits = Number(electronicProgress.inner_scf_max_hit_count || 0);
-      const scfProgressPercent = Number(electronicProgress.progress_percent || 0);
       const nearMaxRatioValue = Number(electronicProgress.near_max_scf_ratio || 0);
+      const scfIterationUsageRatio = hasDisplayValue(electronicProgress.near_max_scf_ratio)
+        ? Number(electronicProgress.near_max_scf_ratio || 0)
+        : (hasDisplayValue(electronicProgress.progress_percent) ? (Number(electronicProgress.progress_percent || 0) / 100.0) : 0);
       const lateRiseDetected = electronicProgress.scf_late_rise_detected === true;
       const methodConflictDetected = electronicProgress.scf_method_conflict === true;
       const showCompletedScfStatus = Boolean(scfStatusRaw && scfStatusRaw !== "running");
@@ -4578,7 +4766,7 @@ DASHBOARD_HTML = """<!doctype html>
         : ((scfStatusRaw === "inner_loop_max_hit" || innerMaxHits > 0) ? "warning" : "primary");
       const currentIterationTone = unconvergedCount > 0
         ? "critical"
-        : ((nearMaxRatioValue >= 0.9 || scfProgressPercent >= 90 || innerMaxHits > 0) ? "warning" : "primary");
+        : ((scfIterationUsageRatio >= 0.9 || innerMaxHits > 0) ? "warning" : "primary");
       const diagnosticTone = !scfDiagModeRaw
         ? "primary"
         : ([
@@ -4606,7 +4794,6 @@ DASHBOARD_HTML = """<!doctype html>
           ["未收敛轮数", electronicProgress.scf_not_converged_count, "明确未收敛的 SCF 轮数。只要不是 0，就说明至少有一部分能量或力暂时不该直接信。", {tone: unconvergedCount > 0 ? "critical" : "primary"}],
           ["当前/最近一轮迭代数", electronicProgress.scf_iteration, "当前这一轮或最近一轮 SCF 已经跑了多少次迭代。越接近 SCF 上限，说明这一步越难收敛。", {tone: currentIterationTone}],
           ["接近上限比例", formatNumeric(electronicProgress.near_max_scf_ratio, 3), "最近一轮 SCF 已经用了多少比例的 MAX_SCF。越接近 1，越接近撞上限。", {tone: currentIterationTone}],
-          ["这一轮迭代进度", hasDisplayValue(electronicProgress.progress_percent) ? `${formatNumeric(electronicProgress.progress_percent, 1)}%` : null, "当前这一个 SCF cycle 已经用掉多少迭代额度，不是整个任务总进度。", {tone: currentIterationTone}],
           ["平均迭代数 ± 波动", (hasDisplayValue(electronicProgress.scf_iteration_mean) || hasDisplayValue(electronicProgress.scf_iteration_std)) ? `${formatNumeric(electronicProgress.scf_iteration_mean, 1)} ± ${formatNumeric(electronicProgress.scf_iteration_std, 1)}` : null, "最近多轮 SCF 的平均迭代步数 ± 波动。均值大说明整体偏慢；波动大说明不同步之间难度不稳定。", {tone: "primary"}],
           ["异常偏慢轮数", electronicProgress.scf_iteration_outlier_count, "明显比平时更难的 SCF 轮数。当前规则是迭代步数高于平均值 + 3 倍标准差。", {tone: outlierCount > 0 ? "warning" : "primary"}],
           ["异常偏慢发生在", formatListValue(electronicProgress.scf_iteration_outlier_steps), "哪些步属于异常难收敛的 outlier。", {tone: outlierCount > 0 ? "warning" : "primary"}],
@@ -4628,9 +4815,7 @@ DASHBOARD_HTML = """<!doctype html>
           ["电子求解方法", electronicProgress.scf_method, "整体识别到的电子求解路线，常见是 OT 或对角化（DIAG）。"],
           ["收敛形状统计", formatCountMap(electronicProgress.scf_mode_counts), "不同粗粒度收敛形状在最近各轮里分别出现了多少次。"],
           ["诊断标签统计", formatCountMap(electronicProgress.scf_diagnostic_mode_counts), "不同自动诊断标签出现的次数。"],
-          ["方法统计", formatCountMap(electronicProgress.scf_method_counts), "OT、DIAG 或方法冲突分别出现了多少次。"],
           ["最近一轮收敛形状", formatScfPattern(electronicProgress.last_scf_mode), "最近一轮 SCF 的整体形状，比如单调下降、振荡但收敛、振荡且未收敛。"],
-          ["最近一轮求解方法", electronicProgress.last_scf_method, "最近一轮 SCF 实际识别到的求解方法。"],
           ["后期变难起点", electronicProgress.scf_late_rise_start_step, "从哪一个后期步开始，SCF 平均迭代数明显重新抬头。"],
           ["前期稳定均值", formatNumeric(electronicProgress.scf_late_rise_baseline_mean, 2), "前面相对稳定阶段的平均 SCF 迭代步数。"],
           ["后期窗口均值", formatNumeric(electronicProgress.scf_late_rise_late_mean, 2), "后期窗口里的平均 SCF 迭代步数。若比前期稳定均值高很多，说明后期电子求解在变难。"],
@@ -5928,6 +6113,7 @@ DASHBOARD_HTML = """<!doctype html>
     els.tPpn.addEventListener("input", () => { state.templatePpnDirty = true; });
     els.submitButton.addEventListener("click", submitUploadedTask);
     els.tSubBtn.addEventListener("click", submitGeneratedTask);
+    els.themeButton.addEventListener("click", toggleThemeMode);
     els.cp2kPreviewButton.addEventListener("click", previewCp2kSpecTask);
     els.cp2kExportLocalButton.addEventListener("click", exportCp2kSpecTaskLocal);
     els.cp2kSpecSubmitButton.addEventListener("click", submitCp2kSpecTask);
@@ -5946,6 +6132,7 @@ DASHBOARD_HTML = """<!doctype html>
     });
 
     // Boot
+    applyThemeMode(state.themeMode, {persist: false});
     applyMobileLayoutMode();
     startSessionHeartbeat();
     loadTargets().then(() => {
