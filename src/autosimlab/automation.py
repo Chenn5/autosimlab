@@ -1382,12 +1382,14 @@ class CP2KWorkflowAdapter:
                 live["scf_warning_count_recent"] = _safe_int(merged.get("scf_warning_count_recent"))
                 live["aimd_diagnostics"] = dict(merged.get("diagnostics") or live.get("aimd_diagnostics") or {})
             else:
-                decision = _evaluate_non_aimd_spec_health(task_id, report, metric_map, run_status=run.status)
+                decision = _evaluate_non_aimd_spec_health(cp2k_task_id, report, metric_map, run_status=run.status)
                 live["health_state"] = decision["health_state"]
                 live["recommendation"] = decision["recommendation"]
                 live["reasons"] = list(decision["reasons"])
                 live["why_items"] = list(decision.get("why_items") or [])
                 live["health_message"] = decision["health_message"]
+                live["non_aimd_diagnostics"] = dict(decision.get("diagnostics") or {})
+                live["non_aimd_diagnostics"] = dict(decision.get("diagnostics") or {})
             run.live_monitor = _refresh_monitor_contract(run, live)
             run.updated_at = now
             repo.update_run(run)
@@ -1615,6 +1617,7 @@ class CP2KWorkflowAdapter:
             live["reasons"] = list(decision["reasons"])
             live["why_items"] = list(decision.get("why_items") or [])
             live["health_message"] = decision["health_message"]
+            live["non_aimd_diagnostics"] = dict(decision.get("diagnostics") or {})
         run.live_monitor = _refresh_monitor_contract(run, live)
         run.updated_at = now
         repo.update_run(run)
@@ -1697,12 +1700,30 @@ class CP2KWorkflowAdapter:
             progress_values = metric_map.get("opt_step_progress")
             if progress_values is None:
                 progress_values = metric_map.get("cellopt_step_progress")
+            shared_values = metric_map.get("shared_scf_diagnostics") or metric_map.get("fatal_markers")
             if progress_values is not None:
-                current_step = _safe_int(progress_values.values.get("frame_count"))
-                if current_step <= 0:
-                    current_step = _safe_int(progress_values.values.get("step_count"))
-                if current_step <= 0 and diag_values is not None:
-                    current_step = _safe_int(diag_values.values.get("current_step"))
+                step_candidates: list[tuple[int, str]] = []
+                frame_count = _safe_int(progress_values.values.get("frame_count"))
+                if frame_count > 0:
+                    step_candidates.append((frame_count, f"{progress_values.metric_id}.frame_count"))
+                step_count = _safe_int(progress_values.values.get("step_count"))
+                if step_count > 0:
+                    step_candidates.append((step_count, f"{progress_values.metric_id}.step_count"))
+                if diag_values is not None:
+                    diag_step = _safe_int(diag_values.values.get("current_step"))
+                    if diag_step > 0:
+                        step_candidates.append((diag_step, f"{diag_values.metric_id}.current_step"))
+                if shared_values is not None:
+                    scf_cycle_count = _safe_int(shared_values.values.get("scf_cycle_count"))
+                    if scf_cycle_count > 0:
+                        # For GEO_OPT/CELL_OPT each SCF cycle corresponds to one ionic step, including the current in-progress step.
+                        step_candidates.append((scf_cycle_count, f"{shared_values.metric_id}.scf_cycle_count"))
+                    header_key = "cell_opt_step_if_detectable" if task_id.startswith("cell_opt_") else "geo_step_if_detectable"
+                    header_step = _safe_int(shared_values.values.get(header_key))
+                    if header_step > 0:
+                        step_candidates.append((header_step, f"{shared_values.metric_id}.{header_key}"))
+                current_step = max((value for value, _ in step_candidates), default=0)
+                current_step_source = next((source for value, source in step_candidates if value == current_step), None)
                 previous_step = _safe_int(live.get("current_step") or live.get("opt_step"))
                 if current_step > previous_step:
                     live["last_progress_at"] = now
@@ -1711,14 +1732,13 @@ class CP2KWorkflowAdapter:
                 total_steps = _safe_int(context.get("MAX_GEO_ITER") or context.get("MAX_CELL_ITER"))
                 live["target_steps"] = total_steps or live.get("target_steps")
                 live["target_optimization_steps"] = total_steps or live.get("target_optimization_steps")
-                live["progress_source"] = progress_values.metric_id
-            force_values = metric_map.get("force_convergence")
-            if force_values is not None:
-                live["max_force"] = force_values.values.get("latest_max_force")
-                live["rms_force"] = force_values.values.get("latest_rms_force")
+                live["progress_source"] = current_step_source or progress_values.metric_id
             if diag_values is not None:
+                live["opt_method"] = diag_values.values.get("latest_opt_method")
                 live["energy_current_au"] = _safe_float(diag_values.values.get("latest_energy_au"))
                 live["latest_energy_change_au"] = _safe_float(diag_values.values.get("latest_energy_change_au"))
+                live["energy_decrease"] = diag_values.values.get("latest_energy_decrease")
+                live["used_time_seconds"] = _safe_float(diag_values.values.get("latest_used_time_seconds"))
                 live["max_displacement"] = _safe_float(diag_values.values.get("latest_max_displacement"))
                 live["rms_displacement"] = _safe_float(diag_values.values.get("latest_rms_displacement"))
                 live["max_gradient"] = _safe_float(diag_values.values.get("latest_max_gradient"))
@@ -1736,6 +1756,16 @@ class CP2KWorkflowAdapter:
                 live["estimated_remaining_seconds"] = _safe_float(diag_values.values.get("estimated_remaining_seconds"))
                 live["average_step_duration_seconds"] = _safe_float(diag_values.values.get("average_step_seconds"))
                 live["latest_all_converged"] = diag_values.values.get("latest_all_converged")
+                live["all_converged"] = diag_values.values.get("latest_all_converged")
+                live["current_volume"] = _safe_float(
+                    _coalesce_present(diag_values.values.get("latest_volume"), live.get("current_volume"), live.get("latest_volume"))
+                )
+                live["latest_volume"] = _safe_float(
+                    _coalesce_present(diag_values.values.get("latest_volume"), live.get("latest_volume"))
+                )
+                live["lattice_a"] = _safe_float(_coalesce_present(diag_values.values.get("latest_a"), live.get("lattice_a")))
+                live["lattice_b"] = _safe_float(_coalesce_present(diag_values.values.get("latest_b"), live.get("lattice_b")))
+                live["lattice_c"] = _safe_float(_coalesce_present(diag_values.values.get("latest_c"), live.get("lattice_c")))
                 total_runtime = None
                 avg_seconds = _safe_float(live.get("average_step_duration_seconds"))
                 remaining_steps = _safe_float(live.get("remaining_steps_estimate"))
@@ -1807,7 +1837,7 @@ class CP2KWorkflowAdapter:
                 )
                 if latest_metric and live.get("last_step_duration_seconds") is None:
                     live["last_step_duration_seconds"] = latest_metric.duration_seconds
-                live["max_force"] = _safe_float(vib_values.values.get("initial_max_force"))
+                live["initial_max_force"] = _safe_float(vib_values.values.get("initial_max_force"))
                 live["dx_bohr"] = _safe_float(vib_values.values.get("dx_bohr"))
                 live["imaginary_mode_count"] = _safe_int(vib_values.values.get("imaginary_mode_count")) or None
                 live["quasi_zero_mode_count"] = _safe_int(vib_values.values.get("quasi_zero_mode_count")) or None
@@ -2016,12 +2046,58 @@ class CP2KWorkflowAdapter:
                 for key, value in dict(scf_values.values.get("scf_mode_counts") or {}).items()
                 if str(key).strip() and _safe_int(value) > 0
             }
+        if isinstance(scf_values.values.get("scf_diagnostic_mode_counts"), dict):
+            live["scf_diagnostic_mode_counts"] = {
+                str(key): _safe_int(value)
+                for key, value in dict(scf_values.values.get("scf_diagnostic_mode_counts") or {}).items()
+                if str(key).strip() and _safe_int(value) > 0
+            }
+        if isinstance(scf_values.values.get("scf_method_counts"), dict):
+            live["scf_method_counts"] = {
+                str(key): _safe_int(value)
+                for key, value in dict(scf_values.values.get("scf_method_counts") or {}).items()
+                if str(key).strip() and _safe_int(value) > 0
+            }
+        if scf_values.values.get("scf_method"):
+            live["scf_method"] = scf_values.values.get("scf_method")
+        if scf_values.values.get("scf_method_conflict") is not None:
+            live["scf_method_conflict"] = bool(scf_values.values.get("scf_method_conflict"))
+        if scf_values.values.get("scf_smearing_enabled") is not None:
+            live["scf_smearing_enabled"] = bool(scf_values.values.get("scf_smearing_enabled"))
+        if scf_values.values.get("scf_electronic_temperature_k") is not None:
+            live["scf_electronic_temperature_k"] = _safe_float(scf_values.values.get("scf_electronic_temperature_k"))
+        if scf_values.values.get("scf_added_mos") is not None:
+            live["scf_added_mos"] = _safe_int(scf_values.values.get("scf_added_mos")) or None
+        if scf_values.values.get("ot_minimizer"):
+            live["ot_minimizer"] = scf_values.values.get("ot_minimizer")
+        if scf_values.values.get("ot_preconditioner"):
+            live["ot_preconditioner"] = scf_values.values.get("ot_preconditioner")
+        if scf_values.values.get("ot_linesearch"):
+            live["ot_linesearch"] = scf_values.values.get("ot_linesearch")
+        if scf_values.values.get("ot_energy_gap") is not None:
+            live["ot_energy_gap"] = _safe_float(scf_values.values.get("ot_energy_gap"))
+        if scf_values.values.get("diag_mixing_method"):
+            live["diag_mixing_method"] = scf_values.values.get("diag_mixing_method")
+        if scf_values.values.get("diag_alpha") is not None:
+            live["diag_alpha"] = _safe_float(scf_values.values.get("diag_alpha"))
+        if scf_values.values.get("diag_nbuffer") is not None:
+            live["diag_nbuffer"] = _safe_int(scf_values.values.get("diag_nbuffer")) or None
+        if scf_values.values.get("last_scf_method"):
+            live["last_scf_method"] = scf_values.values.get("last_scf_method")
         if scf_values.values.get("last_scf_mode"):
             live["last_scf_mode"] = scf_values.values.get("last_scf_mode")
+        if scf_values.values.get("last_scf_diagnostic_mode"):
+            live["last_scf_diagnostic_mode"] = scf_values.values.get("last_scf_diagnostic_mode")
         if scf_values.values.get("last_scf_density_change") is not None:
             live["last_scf_density_change"] = _safe_float(scf_values.values.get("last_scf_density_change"))
         if scf_values.values.get("last_scf_energy_delta") is not None:
             live["last_scf_energy_delta"] = _safe_float(scf_values.values.get("last_scf_energy_delta"))
+        if scf_values.values.get("outer_scf_total") is not None:
+            live["outer_scf_total"] = _safe_int(scf_values.values.get("outer_scf_total")) or None
+        if scf_values.values.get("outer_scf_iteration_total") is not None:
+            live["outer_scf_iteration_total"] = _safe_int(scf_values.values.get("outer_scf_iteration_total")) or None
+        if scf_values.values.get("outer_scf_fraction") is not None:
+            live["outer_scf_fraction"] = _safe_float(scf_values.values.get("outer_scf_fraction"))
         if scf_values.values.get("scf_late_rise_detected") is not None:
             live["scf_late_rise_detected"] = bool(scf_values.values.get("scf_late_rise_detected"))
         if scf_values.values.get("scf_late_rise_start_step") is not None:
@@ -3258,6 +3334,7 @@ def _initial_live_monitor(
         "total_energy_drift_recent": None,
         "scf_warning_count_recent": 0,
         "aimd_diagnostics": {},
+        "non_aimd_diagnostics": {},
         "monitor_profile": monitor_profile,
         "run_type": run_type,
         "remote_files": {},
@@ -3303,6 +3380,8 @@ def _normalize_live_monitor(payload: dict[str, Any] | None) -> dict[str, Any]:
         base["task_signals"] = {}
     if not isinstance(base.get("aimd_diagnostics"), dict):
         base["aimd_diagnostics"] = {}
+    if not isinstance(base.get("non_aimd_diagnostics"), dict):
+        base["non_aimd_diagnostics"] = {}
     return base
 
 
@@ -3607,13 +3686,54 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
         if isinstance(scf_mode_counts_source, dict)
         else {}
     )
+    scf_diagnostic_mode_counts_source = _coalesce_present(live.get("scf_diagnostic_mode_counts"), existing.get("scf_diagnostic_mode_counts"))
+    scf_diagnostic_mode_counts = (
+        {
+            str(key): _safe_int(value)
+            for key, value in dict(scf_diagnostic_mode_counts_source or {}).items()
+            if str(key).strip() and _safe_int(value) > 0
+        }
+        if isinstance(scf_diagnostic_mode_counts_source, dict)
+        else {}
+    )
+    scf_method_counts_source = _coalesce_present(live.get("scf_method_counts"), existing.get("scf_method_counts"))
+    scf_method_counts = (
+        {
+            str(key): _safe_int(value)
+            for key, value in dict(scf_method_counts_source or {}).items()
+            if str(key).strip() and _safe_int(value) > 0
+        }
+        if isinstance(scf_method_counts_source, dict)
+        else {}
+    )
+    scf_method = str(_coalesce_present(live.get("scf_method"), existing.get("scf_method")) or "").strip() or None
+    scf_method_conflict = _coalesce_present(live.get("scf_method_conflict"), existing.get("scf_method_conflict"))
+    scf_smearing_enabled = _coalesce_present(live.get("scf_smearing_enabled"), existing.get("scf_smearing_enabled"))
+    scf_electronic_temperature_k = _safe_float(
+        _coalesce_present(live.get("scf_electronic_temperature_k"), existing.get("scf_electronic_temperature_k"))
+    )
+    scf_added_mos = _safe_int(_coalesce_present(live.get("scf_added_mos"), existing.get("scf_added_mos")))
+    ot_minimizer = str(_coalesce_present(live.get("ot_minimizer"), existing.get("ot_minimizer")) or "").strip() or None
+    ot_preconditioner = str(_coalesce_present(live.get("ot_preconditioner"), existing.get("ot_preconditioner")) or "").strip() or None
+    ot_linesearch = str(_coalesce_present(live.get("ot_linesearch"), existing.get("ot_linesearch")) or "").strip() or None
+    ot_energy_gap = _safe_float(_coalesce_present(live.get("ot_energy_gap"), existing.get("ot_energy_gap")))
+    diag_mixing_method = str(_coalesce_present(live.get("diag_mixing_method"), existing.get("diag_mixing_method")) or "").strip() or None
+    diag_alpha = _safe_float(_coalesce_present(live.get("diag_alpha"), existing.get("diag_alpha")))
+    diag_nbuffer = _safe_int(_coalesce_present(live.get("diag_nbuffer"), existing.get("diag_nbuffer")))
+    last_scf_method = str(_coalesce_present(live.get("last_scf_method"), existing.get("last_scf_method")) or "").strip() or None
     last_scf_mode = str(_coalesce_present(live.get("last_scf_mode"), existing.get("last_scf_mode")) or "").strip() or None
+    last_scf_diagnostic_mode = str(_coalesce_present(live.get("last_scf_diagnostic_mode"), existing.get("last_scf_diagnostic_mode")) or "").strip() or None
     last_scf_density_change = _safe_float(
         _coalesce_present(live.get("last_scf_density_change"), existing.get("last_scf_density_change"))
     )
     last_scf_energy_delta = _safe_float(
         _coalesce_present(live.get("last_scf_energy_delta"), existing.get("last_scf_energy_delta"))
     )
+    outer_scf_total = _safe_int(_coalesce_present(live.get("outer_scf_total"), existing.get("outer_scf_total")))
+    outer_scf_iteration_total = _safe_int(
+        _coalesce_present(live.get("outer_scf_iteration_total"), existing.get("outer_scf_iteration_total"))
+    )
+    outer_scf_fraction = _safe_float(_coalesce_present(live.get("outer_scf_fraction"), existing.get("outer_scf_fraction")))
     scf_late_rise_detected = _coalesce_present(
         live.get("scf_late_rise_detected"),
         existing.get("scf_late_rise_detected"),
@@ -3648,9 +3768,28 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
             scf_not_converged_steps,
             scf_iteration_outlier_steps,
             scf_mode_counts,
+            scf_diagnostic_mode_counts,
+            scf_method_counts,
+            scf_method,
+            bool(scf_method_conflict) if scf_method_conflict is not None else None,
+            bool(scf_smearing_enabled) if scf_smearing_enabled is not None else None,
+            scf_electronic_temperature_k,
+            scf_added_mos if scf_added_mos > 0 else None,
+            ot_minimizer,
+            ot_preconditioner,
+            ot_linesearch,
+            ot_energy_gap,
+            diag_mixing_method,
+            diag_alpha,
+            diag_nbuffer if diag_nbuffer > 0 else None,
+            last_scf_method,
             last_scf_mode,
+            last_scf_diagnostic_mode,
             last_scf_density_change,
             last_scf_energy_delta,
+            outer_scf_total if outer_scf_total > 0 else None,
+            outer_scf_iteration_total if outer_scf_iteration_total > 0 else None,
+            outer_scf_fraction,
             scf_late_rise_detected,
             scf_late_rise_start_step if scf_late_rise_start_step > 0 else None,
             scf_late_rise_baseline_mean,
@@ -3675,9 +3814,28 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "scf_iteration_outlier_count": scf_iteration_outlier_count if scf_iteration_outlier_count > 0 else None,
         "scf_iteration_outlier_steps": scf_iteration_outlier_steps,
         "scf_mode_counts": scf_mode_counts,
+        "scf_diagnostic_mode_counts": scf_diagnostic_mode_counts,
+        "scf_method_counts": scf_method_counts,
+        "scf_method": scf_method,
+        "scf_method_conflict": bool(scf_method_conflict) if scf_method_conflict is not None else None,
+        "scf_smearing_enabled": bool(scf_smearing_enabled) if scf_smearing_enabled is not None else None,
+        "scf_electronic_temperature_k": scf_electronic_temperature_k,
+        "scf_added_mos": scf_added_mos if scf_added_mos > 0 else None,
+        "ot_minimizer": ot_minimizer,
+        "ot_preconditioner": ot_preconditioner,
+        "ot_linesearch": ot_linesearch,
+        "ot_energy_gap": ot_energy_gap,
+        "diag_mixing_method": diag_mixing_method,
+        "diag_alpha": diag_alpha,
+        "diag_nbuffer": diag_nbuffer if diag_nbuffer > 0 else None,
+        "last_scf_method": last_scf_method,
         "last_scf_mode": last_scf_mode,
+        "last_scf_diagnostic_mode": last_scf_diagnostic_mode,
         "last_scf_density_change": last_scf_density_change,
         "last_scf_energy_delta": last_scf_energy_delta,
+        "outer_scf_total": outer_scf_total if outer_scf_total > 0 else None,
+        "outer_scf_iteration_total": outer_scf_iteration_total if outer_scf_iteration_total > 0 else None,
+        "outer_scf_fraction": outer_scf_fraction,
         "scf_late_rise_detected": bool(scf_late_rise_detected) if scf_late_rise_detected is not None else None,
         "scf_late_rise_start_step": scf_late_rise_start_step if scf_late_rise_start_step > 0 else None,
         "scf_late_rise_baseline_mean": scf_late_rise_baseline_mean,
@@ -3689,6 +3847,8 @@ def _monitor_electronic_progress(live: dict[str, Any]) -> dict[str, Any]:
 
 def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
     existing = _monitor_interface_dict(live.get("ionic_progress"))
+    task_family = str(live.get("task_family") or existing.get("task_family") or "").strip().lower()
+    is_vibrational = task_family == "vibrational_analysis"
     current_step = _safe_int(_coalesce_present(live.get("current_step"), live.get("opt_step"), existing.get("current_step")))
     target_steps = _safe_int(
         _coalesce_present(
@@ -3716,8 +3876,11 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
     temperature_target_k = _safe_float(
         _coalesce_present(live.get("temperature_target_k"), existing.get("temperature_target_k"))
     )
-    max_force = _safe_float(_coalesce_present(live.get("max_force"), existing.get("max_force")))
-    rms_force = _safe_float(_coalesce_present(live.get("rms_force"), existing.get("rms_force")))
+    energy_current_au = _safe_float(_coalesce_present(live.get("energy_current_au"), existing.get("energy_current_au")))
+    opt_method = str(_coalesce_present(live.get("opt_method"), existing.get("opt_method")) or "").strip() or None
+    energy_decrease = _coalesce_present(live.get("energy_decrease"), existing.get("energy_decrease"))
+    used_time_seconds = _safe_float(_coalesce_present(live.get("used_time_seconds"), existing.get("used_time_seconds")))
+    initial_max_force = _safe_float(_coalesce_present(live.get("initial_max_force"), existing.get("initial_max_force")))
     max_displacement = _safe_float(_coalesce_present(live.get("max_displacement"), existing.get("max_displacement")))
     rms_displacement = _safe_float(_coalesce_present(live.get("rms_displacement"), existing.get("rms_displacement")))
     max_gradient = _safe_float(_coalesce_present(live.get("max_gradient"), existing.get("max_gradient")))
@@ -3771,7 +3934,40 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
     lattice_alpha = _safe_float(_coalesce_present(live.get("lattice_alpha"), existing.get("lattice_alpha")))
     lattice_beta = _safe_float(_coalesce_present(live.get("lattice_beta"), existing.get("lattice_beta")))
     lattice_gamma = _safe_float(_coalesce_present(live.get("lattice_gamma"), existing.get("lattice_gamma")))
+    all_converged = _coalesce_present(
+        live.get("all_converged"),
+        live.get("latest_all_converged"),
+        existing.get("all_converged"),
+    )
+    convergence_checks: list[dict[str, Any]] = []
+    for metric_id, label, value, limit, converged in (
+        ("max_step", "Maximum step size", max_displacement, max_displacement_limit, max_displacement_converged),
+        ("rms_step", "RMS step size", rms_displacement, rms_displacement_limit, rms_displacement_converged),
+        ("max_grad", "Maximum gradient", max_gradient, max_gradient_limit, max_gradient_converged),
+        ("rms_grad", "RMS gradient", rms_gradient, rms_gradient_limit, rms_gradient_converged),
+    ):
+        if any(item is not None for item in (value, limit, converged)):
+            convergence_checks.append(
+                {
+                    "metric_id": metric_id,
+                    "label": label,
+                    "value": value,
+                    "limit": limit,
+                    "converged": converged,
+                }
+            )
+    pressure_check = None
+    if any(item is not None for item in (stress_or_pressure_current, stress_or_pressure_limit, stress_or_pressure_converged)):
+        pressure_check = {
+            "metric_id": "pressure",
+            "label": "Pressure deviation",
+            "value": stress_or_pressure_current,
+            "limit": stress_or_pressure_limit,
+            "converged": stress_or_pressure_converged,
+            "unit": "GPa",
+        }
     progress_percent = _progress_percent(current_step, target_steps) if current_step > 0 or target_steps > 0 else None
+    max_iter_reached = bool(target_steps > 0 and current_step >= target_steps and all_converged is False)
     available = any(
         value is not None
         for value in (
@@ -3781,8 +3977,11 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
             average_step_duration_seconds,
             temperature_current_k,
             temperature_target_k,
-            max_force,
-            rms_force,
+            energy_current_au,
+            opt_method,
+            energy_decrease,
+            used_time_seconds,
+            initial_max_force,
             max_displacement,
             rms_displacement,
             max_gradient,
@@ -3806,6 +4005,7 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
             stress_or_pressure_current,
             stress_or_pressure_limit,
             stress_or_pressure_converged,
+            all_converged,
             volume_current,
             lattice_a,
             lattice_b,
@@ -3824,8 +4024,11 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "simulated_time_target_fs": simulated_time_target_fs,
         "temperature_current_k": temperature_current_k,
         "temperature_target_k": temperature_target_k,
-        "max_force": max_force,
-        "rms_force": rms_force,
+        "energy_current_au": energy_current_au,
+        "opt_method": opt_method,
+        "energy_decrease": energy_decrease,
+        "used_time_seconds": used_time_seconds,
+        "initial_max_force": initial_max_force,
         "max_displacement": max_displacement,
         "rms_displacement": rms_displacement,
         "max_gradient": max_gradient,
@@ -3846,6 +4049,10 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "frequency_count": frequency_count if frequency_count > 0 else None,
         "expected_frequency_count": expected_frequency_count if expected_frequency_count > 0 else None,
         "remaining_steps_estimate": remaining_steps_estimate,
+        "all_converged": all_converged,
+        "max_iter_reached": max_iter_reached,
+        "convergence_checks": convergence_checks,
+        "pressure_check": pressure_check,
         "stress_or_pressure_current": stress_or_pressure_current,
         "stress_or_pressure_limit": stress_or_pressure_limit,
         "stress_or_pressure_converged": stress_or_pressure_converged,
@@ -3856,6 +4063,7 @@ def _monitor_ionic_progress(live: dict[str, Any]) -> dict[str, Any]:
         "lattice_alpha": lattice_alpha,
         "lattice_beta": lattice_beta,
         "lattice_gamma": lattice_gamma,
+        "task_family": task_family or None,
     }
 
 
@@ -4097,6 +4305,8 @@ def _monitor_task_signals(live: dict[str, Any], schema: Any, artifacts: list[dic
         signals["artifact_readiness"] = readiness
     if isinstance(live.get("aimd_diagnostics"), dict) and live.get("aimd_diagnostics"):
         signals["aimd_diagnostics"] = dict(live.get("aimd_diagnostics") or {})
+    if isinstance(live.get("non_aimd_diagnostics"), dict) and live.get("non_aimd_diagnostics"):
+        signals["non_aimd_diagnostics"] = dict(live.get("non_aimd_diagnostics") or {})
     if isinstance(live.get("top_pdos_series_near_fermi"), list) and live.get("top_pdos_series_near_fermi"):
         signals["top_pdos_series_near_fermi"] = list(live.get("top_pdos_series_near_fermi") or [])
     if live.get("pulay_risk"):
@@ -5999,6 +6209,85 @@ def _load_cp2k_single_point_live_curves(run: RunRecord, *, max_points: int = 400
     }
 
 
+def _merge_cp2k_opt_steps_with_aux_tables(
+    optimization_steps: list[dict[str, Any]],
+    cell_values: dict[str, Any],
+    stress_values: dict[str, Any],
+) -> list[dict[str, Any]]:
+    cell_by_step = {
+        _safe_int(row.get("step")): row
+        for row in list(cell_values.get("rows") or [])
+        if _safe_int(row.get("step")) > 0
+    }
+    stress_by_step = {
+        _safe_int(row.get("step")): row
+        for row in list(stress_values.get("rows") or [])
+        if _safe_int(row.get("step")) > 0
+    }
+    merged: list[dict[str, Any]] = []
+    for step in optimization_steps:
+        payload = dict(step)
+        step_number = _safe_int(step.get("step_number"))
+        cell_row = cell_by_step.get(step_number) if step_number > 0 else None
+        stress_row = stress_by_step.get(step_number) if step_number > 0 else None
+        if cell_row:
+            payload.setdefault("lattice_a", cell_row.get("a"))
+            payload.setdefault("lattice_b", cell_row.get("b"))
+            payload.setdefault("lattice_c", cell_row.get("c"))
+            payload.setdefault("lattice_alpha", cell_row.get("alpha"))
+            payload.setdefault("lattice_beta", cell_row.get("beta"))
+            payload.setdefault("lattice_gamma", cell_row.get("gamma"))
+            payload.setdefault("volume", cell_row.get("volume"))
+        if stress_row:
+            payload.setdefault("stress_or_pressure", stress_row.get("stress_norm_or_pressure"))
+        merged.append(payload)
+    return merged
+
+
+def _serialize_cp2k_opt_step(step: dict[str, Any]) -> dict[str, Any]:
+    convergence: dict[str, Any] = {}
+    for key, value_key, limit_key, converged_key in (
+        ("max_step", "max_displacement", "max_displacement_limit", "max_displacement_converged"),
+        ("rms_step", "rms_displacement", "rms_displacement_limit", "rms_displacement_converged"),
+        ("max_grad", "max_gradient", "max_gradient_limit", "max_gradient_converged"),
+        ("rms_grad", "rms_gradient", "rms_gradient_limit", "rms_gradient_converged"),
+    ):
+        if any(step.get(name) is not None for name in (value_key, limit_key, converged_key)):
+            convergence[key] = {
+                "value": step.get(value_key),
+                "limit": step.get(limit_key),
+                "converged": step.get(converged_key),
+            }
+    if any(step.get(name) is not None for name in ("stress_or_pressure", "stress_or_pressure_limit", "stress_or_pressure_converged")):
+        convergence["pressure"] = {
+            "value": step.get("pressure_deviation_gpa", step.get("stress_or_pressure")),
+            "limit": step.get("pressure_tolerance_gpa", step.get("stress_or_pressure_limit")),
+            "converged": step.get("stress_or_pressure_converged"),
+        }
+    flags = [
+        item.get("converged")
+        for item in convergence.values()
+        if isinstance(item, dict) and item.get("converged") is not None
+    ]
+    return {
+        "step_number": _safe_int(step.get("step_number")) or None,
+        "opt_method": step.get("opt_method"),
+        "total_energy": _safe_float(step.get("total_energy")),
+        "energy_change": _safe_float(step.get("energy_change")),
+        "energy_decrease": step.get("energy_decrease"),
+        "used_time": _safe_float(step.get("used_time") if step.get("used_time") is not None else step.get("wall_time")),
+        "convergence": convergence,
+        "all_converged": step.get("all_converged") if step.get("all_converged") is not None else (all(bool(item) for item in flags) if flags else None),
+        "lattice_a": _safe_float(step.get("lattice_a")),
+        "lattice_b": _safe_float(step.get("lattice_b")),
+        "lattice_c": _safe_float(step.get("lattice_c")),
+        "lattice_alpha": _safe_float(step.get("lattice_alpha")),
+        "lattice_beta": _safe_float(step.get("lattice_beta")),
+        "lattice_gamma": _safe_float(step.get("lattice_gamma")),
+        "volume": _safe_float(step.get("volume")),
+    }
+
+
 def _load_cp2k_geometry_live_curves(run: RunRecord, *, max_points: int = 400) -> dict[str, Any]:
     main_output = _existing_cp2k_curve_path(
         run,
@@ -6021,10 +6310,14 @@ def _load_cp2k_geometry_live_curves(run: RunRecord, *, max_points: int = 400) ->
         patterns=[r"-stress\.dat$"],
     )
     main_values = parse_cp2k_main_out([main_output]) if main_output is not None else {}
-    force_values = parse_cp2k_xyz_forces([force_path]) if force_path is not None else {}
     cell_values = parse_cp2k_cell_table([cell_path]) if cell_path is not None else {}
     stress_values = parse_cp2k_stress_table([stress_path]) if stress_path is not None else {}
-    optimization_steps = list(main_values.get("optimization_steps") or [])
+    optimization_steps = _merge_cp2k_opt_steps_with_aux_tables(
+        list(main_values.get("optimization_steps") or []),
+        cell_values,
+        stress_values,
+    )
+    opt_steps = [_serialize_cp2k_opt_step(step) for step in optimization_steps]
     scf_cycles = list(main_values.get("scf_cycles") or [])
     latest_cycle_rows = list((scf_cycles[-1] if scf_cycles else {}).get("iteration_rows") or [])
     source_paths = [
@@ -6033,6 +6326,9 @@ def _load_cp2k_geometry_live_curves(run: RunRecord, *, max_points: int = 400) ->
         if path is not None and path.exists()
     ]
     payload = {
+        "opt_steps": opt_steps,
+        "latest_step": _safe_int(opt_steps[-1].get("step_number")) if opt_steps else None,
+        "all_converged": opt_steps[-1].get("all_converged") if opt_steps else None,
         "energy_points": _curve_points_from_series(
             optimization_steps,
             x_key="step_number",
@@ -6063,24 +6359,16 @@ def _load_cp2k_geometry_live_curves(run: RunRecord, *, max_points: int = 400) ->
             y_key="rms_gradient",
             max_points=max_points,
         ),
-        "max_force_points": _curve_points_from_values(
-            list(force_values.get("max_force_by_step") or []),
-            max_points=max_points,
-        ),
-        "rms_force_points": _curve_points_from_values(
-            list(force_values.get("rms_force_by_step") or []),
-            max_points=max_points,
-        ),
         "volume_points": _curve_points_from_series(
-            list(cell_values.get("rows") or []),
-            x_key="step",
+            optimization_steps,
+            x_key="step_number",
             y_key="volume",
             max_points=max_points,
         ),
         "stress_or_pressure_points": _curve_points_from_series(
-            list(stress_values.get("rows") or []),
-            x_key="step",
-            y_key="stress_norm_or_pressure",
+            optimization_steps,
+            x_key="step_number",
+            y_key="stress_or_pressure",
             max_points=max_points,
         ),
         "scf_iteration_points": _curve_points_from_series(
@@ -6110,6 +6398,7 @@ def _load_cp2k_geometry_live_curves(run: RunRecord, *, max_points: int = 400) ->
 
 def _parse_cp2k_output_step(text: str) -> int | None:
     patterns = [
+        r"^\s*OPT\|\s+Step number\s+(\d+)\b",
         r"^\s*STEP NUMBER\s+(\d+)\b",
         r"^\s*MD\|\s+Step number\s+(\d+)\b",
         r"^\s*STEP NO\.\s+(\d+)\b",
@@ -6275,6 +6564,184 @@ def _why_item(
 def _priority_suggestion(*steps: str | None) -> str | None:
     lines = [f"Priority {index}: {text}" for index, text in enumerate((step for step in steps if step), start=1)]
     return "\n".join(lines) if lines else None
+
+
+def _format_non_aimd_scf_pattern(mode: str | None) -> str:
+    value = str(mode or "").strip()
+    labels = {
+        "monotonic": "monotonic decay",
+        "monotonic_slow": "slow monotonic decay",
+        "oscillatory_converged": "oscillatory but converged",
+        "oscillatory_unconverged": "oscillatory and not converged",
+        "oscillatory_in_progress": "oscillatory (current cycle still running)",
+        "flat": "flat / no clear descent",
+    }
+    return labels.get(value, value or "-")
+
+
+def _non_aimd_scf_pattern_detail(task_id: str, last_scf_status: str) -> str:
+    is_optimization = task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_")
+    if is_optimization and last_scf_status == "running":
+        return "For GEO_OPT/CELL_OPT this is the electronic solve for the current optimization step, not a final non-convergence verdict."
+    if is_optimization:
+        return "For GEO_OPT/CELL_OPT this is the electronic-side early warning behind the current structural path."
+    return "This is the shared electronic early-warning signal across single-point, optimization, band, and DOS tasks."
+
+
+_NON_AIMD_DIAGNOSTIC_REGISTRY: dict[str, dict[str, str]] = {
+    "scf_method_conflict": {"title": "SCF Method Conflict", "section": "scf"},
+    "ot_normal": {"title": "OT Normal", "section": "scf"},
+    "ot_slow": {"title": "OT Slow Convergence", "section": "scf"},
+    "ot_energy_rise": {"title": "OT Energy Rise", "section": "scf"},
+    "ot_density_stagnation": {"title": "OT Density Stagnation", "section": "scf"},
+    "ot_density_oscillation": {"title": "OT Density Oscillation", "section": "scf"},
+    "outer_scf_frequent": {"title": "OUTER_SCF Activity", "section": "scf"},
+    "outer_scf_not_converged": {"title": "OUTER_SCF Failure", "section": "scf"},
+    "diag_direct_converged": {"title": "DIAG Direct Convergence", "section": "scf"},
+    "diag_oscillatory_converging": {"title": "DIAG Oscillatory Convergence", "section": "scf"},
+    "diag_oscillatory_diverging": {"title": "DIAG Oscillation Growth", "section": "scf"},
+    "diag_slow": {"title": "DIAG Slow Convergence", "section": "scf"},
+    "diag_charge_sloshing": {"title": "Charge Sloshing", "section": "scf"},
+    "diag_not_converged": {"title": "DIAG Not Converged", "section": "scf"},
+    "smearing_missing": {"title": "SMEARING Setup", "section": "scf"},
+    "smearing_temp_low": {"title": "SMEARING Temperature", "section": "scf"},
+    "smearing_temp_high": {"title": "SMEARING Temperature", "section": "scf"},
+    "smearing_temp_extreme": {"title": "SMEARING Temperature", "section": "scf"},
+    "added_mos_low": {"title": "ADDED_MOS Buffer", "section": "scf"},
+    "added_mos_high": {"title": "ADDED_MOS Buffer", "section": "scf"},
+    "method_switch_to_diag": {"title": "Method Suitability", "section": "scf"},
+    "method_switch_to_ot": {"title": "Method Suitability", "section": "scf"},
+    "geo_success": {"title": "Optimization Converged", "section": "geometry"},
+    "geo_only_max_gradient": {"title": "Optimization Not Converged", "section": "geometry"},
+    "geo_only_max_displacement": {"title": "Optimization Not Converged", "section": "geometry"},
+    "geo_all_unconverged": {"title": "Optimization Not Converged", "section": "geometry"},
+    "geo_energy_oscillation_scf": {"title": "Energy Oscillation", "section": "geometry"},
+    "geo_energy_oscillation_step": {"title": "Energy Oscillation", "section": "geometry"},
+    "geo_energy_spike_scf": {"title": "Energy Spike", "section": "geometry"},
+    "geo_energy_spike_step": {"title": "Energy Spike", "section": "geometry"},
+    "geo_energy_slowdown": {"title": "Convergence Stall", "section": "geometry"},
+    "geo_too_many_steps": {"title": "Too Many Ionic Steps", "section": "geometry"},
+    "geo_stall_or_diverge": {"title": "Convergence Stall", "section": "geometry"},
+    "cell_pulay_risk": {"title": "Pulay Stress Risk", "section": "cell"},
+    "cell_volume_trend": {"title": "Volume Trend", "section": "cell"},
+    "cell_symmetry_drift": {"title": "Symmetry Drift", "section": "cell"},
+}
+
+
+def _non_aimd_diag_entry(
+    diag_id: str,
+    *,
+    status: str,
+    summary: str,
+    evidence: str | None = None,
+    conclusion: str | None = None,
+    suggestion: str | None = None,
+) -> dict[str, Any]:
+    meta = _NON_AIMD_DIAGNOSTIC_REGISTRY.get(diag_id, {})
+    return {
+        "id": diag_id,
+        "title": meta.get("title") or diag_id,
+        "section": meta.get("section") or "other",
+        "status": status,
+        "summary": summary,
+        "evidence": evidence,
+        "conclusion": conclusion,
+        "suggestion": suggestion,
+    }
+
+
+def _build_non_aimd_diagnostics(entries: list[dict[str, Any]]) -> dict[str, Any]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        section = str(entry.get("section") or "other")
+        grouped.setdefault(section, []).append(dict(entry))
+    return {
+        "registry": [
+            {"id": key, "title": value["title"], "section": value["section"]}
+            for key, value in _NON_AIMD_DIAGNOSTIC_REGISTRY.items()
+        ],
+        "entries": entries,
+        "sections": grouped,
+    }
+
+
+def _non_aimd_diagnostic_id_for_why_item(
+    title: str,
+    *,
+    scf_method: str | None,
+    scf_diag_mode: str | None,
+    unconverged_metrics: list[str] | None = None,
+    energy_pattern: str | None = None,
+) -> str | None:
+    if title == "SCF Method Conflict":
+        return "scf_method_conflict"
+    if title == "SCF Not Converged":
+        if scf_diag_mode in {
+            "ot_energy_rise",
+            "ot_density_oscillation",
+            "ot_density_stagnation",
+            "diag_charge_sloshing",
+            "diag_oscillatory_diverging",
+            "diag_not_converged",
+        }:
+            return scf_diag_mode
+        if scf_method == "ot":
+            return "ot_not_converged"
+        if scf_method == "diag":
+            return "diag_not_converged"
+        return "diag_not_converged"
+    if title == "OT Energy Rise":
+        return "ot_energy_rise"
+    if title == "OT Density Oscillation":
+        return "ot_density_oscillation"
+    if title == "OT Density Stagnation":
+        return "ot_density_stagnation"
+    if title == "OT Slow Convergence":
+        return "ot_slow"
+    if title == "Charge Sloshing":
+        return "diag_charge_sloshing"
+    if title == "DIAG Oscillation Growth":
+        return "diag_oscillatory_diverging"
+    if title == "DIAG Oscillatory Convergence":
+        return "diag_oscillatory_converging"
+    if title == "DIAG Slow Convergence":
+        return "diag_slow"
+    if title == "SMEARING Setup":
+        return "smearing_missing"
+    if title == "SMEARING Temperature":
+        return "smearing_temp_high"
+    if title == "ADDED_MOS Buffer":
+        return "added_mos_low"
+    if title == "OUTER_SCF Activity":
+        return "outer_scf_frequent"
+    if title == "Late SCF Re-Hardening":
+        return "outer_scf_frequent"
+    if title == "Optimization Not Converged":
+        metrics = set(unconverged_metrics or [])
+        if metrics == {"max_gradient"}:
+            return "geo_only_max_gradient"
+        if metrics == {"max_displacement"}:
+            return "geo_only_max_displacement"
+        return "geo_all_unconverged"
+    if title == "Energy Oscillation":
+        if scf_diag_mode in {"ot_energy_rise", "ot_density_oscillation", "ot_density_stagnation", "diag_charge_sloshing", "diag_oscillatory_diverging"}:
+            return "geo_energy_oscillation_scf"
+        return "geo_energy_oscillation_step"
+    if title == "Energy Spike":
+        if scf_diag_mode in {"ot_energy_rise", "ot_density_oscillation", "ot_density_stagnation", "diag_charge_sloshing", "diag_oscillatory_diverging"}:
+            return "geo_energy_spike_scf"
+        return "geo_energy_spike_step"
+    if title == "Convergence Stall":
+        return "geo_energy_slowdown" if energy_pattern == "slowdown" else "geo_stall_or_diverge"
+    if title == "Too Many Ionic Steps":
+        return "geo_too_many_steps"
+    if title == "Pulay Stress Risk":
+        return "cell_pulay_risk"
+    if title == "Volume Trend":
+        return "cell_volume_trend"
+    if title == "Symmetry Drift":
+        return "cell_symmetry_drift"
+    return None
 
 
 def _sort_aimd_why_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -7624,53 +8091,258 @@ def _evaluate_non_aimd_spec_health(
     mapped = _spec_report_to_live_health(report.status)
     reasons: list[str] = []
     why_items: list[dict[str, Any]] = []
+    scf_method: str | None = None
+    scf_diag_mode: str | None = None
+    latest_unconverged_metrics: list[str] = []
+    latest_energy_pattern: str | None = None
 
     shared = metric_map.get("shared_scf_diagnostics")
     if shared is not None:
         scf_values = shared.values
+        scf_status = str(scf_values.get("last_scf_status") or "").strip().lower()
         scf_not_converged = _safe_int(scf_values.get("scf_not_converged_count"))
         scf_outliers = _safe_int(scf_values.get("scf_iteration_outlier_count"))
         scf_mode = str(scf_values.get("last_scf_mode") or "").strip()
+        scf_diag_mode = str(scf_values.get("last_scf_diagnostic_mode") or "").strip() or None
+        scf_method = str(scf_values.get("scf_method") or "").strip().lower() or None
+        scf_method_conflict = bool(scf_values.get("scf_method_conflict"))
         scf_mean = _safe_float(scf_values.get("scf_iteration_mean"))
         scf_std = _safe_float(scf_values.get("scf_iteration_std"))
+        scf_last_steps = _safe_int(scf_values.get("last_scf_steps"))
+        outer_scf_total = _safe_int(scf_values.get("outer_scf_total"))
+        outer_scf_fraction = _safe_float(scf_values.get("outer_scf_fraction"))
+        smearing_enabled = (
+            bool(scf_values.get("scf_smearing_enabled"))
+            if scf_values.get("scf_smearing_enabled") is not None
+            else None
+        )
+        electronic_temperature = _safe_float(scf_values.get("scf_electronic_temperature_k"))
+        added_mos = _safe_int(scf_values.get("scf_added_mos"))
+        ot_minimizer = str(scf_values.get("ot_minimizer") or "").strip() or None
+        ot_preconditioner = str(scf_values.get("ot_preconditioner") or "").strip() or None
+        ot_linesearch = str(scf_values.get("ot_linesearch") or "").strip() or None
+        ot_energy_gap = _safe_float(scf_values.get("ot_energy_gap"))
+        diag_alpha = _safe_float(scf_values.get("diag_alpha"))
+        diag_mixing_method = str(scf_values.get("diag_mixing_method") or "").strip() or None
+        diag_nbuffer = _safe_int(scf_values.get("diag_nbuffer"))
         scf_late_rise = bool(scf_values.get("scf_late_rise_detected"))
+        if scf_method_conflict:
+            reasons.append("SCF method markers conflict between OT and diagonalization, so the solver identity should be cleaned up before trusting method-specific advice.")
+            why_items.append(
+                _why_item(
+                    "SCF Method Conflict",
+                    measured="OT and DIAG markers both detected",
+                    detail="The current output exposes conflicting SCF method markers, which usually means the setup or echoed input should be checked before tuning parameters.",
+                    suggestion=_priority_suggestion(
+                        "If the system needs partial occupations, keep DIAG + SMEARING and remove OT-specific assumptions.",
+                        "If it is a wide-gap insulator, keep OT and strip DIAG-only mixing settings.",
+                    ),
+                    status="warning",
+                )
+            )
         if scf_not_converged > 0:
-            reasons.append("At least one SCF cycle did not converge, so the downstream forces and energies are not trustworthy.")
+            reason = "At least one SCF cycle did not converge, so the downstream forces and energies are not trustworthy."
+            if scf_method == "ot" and scf_diag_mode == "ot_energy_rise":
+                reason = "OT SCF is explicitly raising energy while also failing to converge, which is a severe instability for direct minimization."
+            elif scf_method == "ot" and scf_diag_mode == "ot_density_oscillation":
+                reason = "OT SCF is not converging and the density sequence is oscillating, which is consistent with DIIS instability."
+            elif scf_method == "ot" and scf_diag_mode == "ot_density_stagnation":
+                reason = "OT SCF is not converging and the density change has stalled above EPS_SCF."
+            elif scf_method == "diag" and scf_diag_mode == "diag_charge_sloshing":
+                reason = "Diagonalization SCF is not converging and the oscillation pattern looks like charge sloshing."
+            elif scf_method == "diag" and scf_diag_mode == "diag_oscillatory_diverging":
+                reason = "Diagonalization SCF is not converging and the oscillation amplitude is still growing."
+            reasons.append(reason)
             why_items.append(
                 _why_item(
                     "SCF Not Converged",
                     measured=f"{scf_not_converged} unconverged cycle(s)",
                     thresholds="any occurrence is severe",
-                    detail="Non-AIMD tasks still require trustworthy SCF before any force, stress, band, or DOS quantity can be interpreted.",
+                    detail=reason,
                     suggestion=_priority_suggestion(
-                        "Adjust the SCF setup before rerunning.",
-                        "Check EPS_SCF / MAX_SCF, OT minimizer or diagonalization mixing, smearing, spin, and initial guess together.",
+                        (
+                            f"Switch OT MINIMIZER {ot_minimizer or 'DIIS'} -> CG or retune PRECONDITIONER {ot_preconditioner or '-'}."
+                            if scf_method == "ot"
+                            else (
+                                f"Reduce ALPHA from {diag_alpha:.3f} and use {diag_mixing_method or 'BROYDEN_MIXING'} with a larger buffer."
+                                if scf_method == "diag" and diag_alpha is not None
+                                else "Reduce mixing aggressiveness and recheck SMEARING / ADDED_MOS."
+                            )
+                        ),
+                        (
+                            f"Retune LINESEARCH {ot_linesearch or '-'} or add ENERGY_GAP {max(ot_energy_gap or 0.05, 0.05):.2f} if this is a small-gap OT case."
+                            if scf_method == "ot"
+                            else (
+                                f"Increase ADDED_MOS beyond {added_mos} and keep SMEARING in a reasonable range."
+                                if scf_method == "diag" and added_mos > 0
+                                else "Recheck spin, charge, and starting guess together."
+                            )
+                        ),
                     ),
                     status="warning",
                 )
             )
-        elif scf_mode in {"oscillatory_converged", "oscillatory_unconverged", "monotonic_slow"} or scf_outliers > 0 or scf_late_rise:
-            reasons.append("SCF is technically proceeding, but the iteration pattern already shows oscillation, slow decay, or outlier cycles.")
+        elif scf_diag_mode or scf_mode in {"oscillatory_converged", "oscillatory_unconverged", "oscillatory_in_progress", "monotonic_slow"} or scf_outliers > 0 or scf_late_rise:
+            reason = None
+            title = None
+            suggestion = None
+            if scf_method == "ot":
+                if scf_diag_mode == "ot_energy_rise":
+                    title = "OT Energy Rise"
+                    reason = "OT SCF energy is rising, which should not happen for a healthy direct-minimization solve."
+                    suggestion = _priority_suggestion(
+                        f"Reduce LINESEARCH / STEPSIZE first{f' (current {ot_linesearch})' if ot_linesearch else ''}.",
+                        "If that is insufficient, tighten EPS_DEFAULT.",
+                        "If the system actually needs partial occupations, switch to diagonalization.",
+                    )
+                elif scf_diag_mode == "ot_density_oscillation":
+                    title = "OT Density Oscillation"
+                    reason = "OT density changes are oscillating, which is consistent with DIIS subspace instability."
+                    suggestion = _priority_suggestion(
+                        f"Switch OT MINIMIZER {ot_minimizer or 'DIIS'} -> CG.",
+                        f"Retune PRECONDITIONER {ot_preconditioner or '-'} before spending more walltime.",
+                        "If this is a small-gap case, add a modest ENERGY_GAP.",
+                    )
+                elif scf_diag_mode == "ot_density_stagnation":
+                    title = "OT Density Stagnation"
+                    reason = "OT density changes have stopped decaying above EPS_SCF, so the solve is trapped in a stagnant regime."
+                    suggestion = _priority_suggestion(
+                        f"Switch OT MINIMIZER {ot_minimizer or 'DIIS'} -> CG.",
+                        "Rebuild a better starting guess or restart from the last stable structure.",
+                        "If this is a small-gap case, add or increase ENERGY_GAP.",
+                    )
+                elif scf_diag_mode == "ot_slow" or scf_outliers > 0:
+                    title = "OT Slow Convergence"
+                    reason = "OT SCF is converging, but the iteration count is already in the slow-convergence regime."
+                    suggestion = _priority_suggestion(
+                        f"Retune PRECONDITIONER {ot_preconditioner or '-'} first.",
+                        f"If OT MINIMIZER is {ot_minimizer or 'DIIS'}, try CG for robustness.",
+                        "Only keep spending walltime if the ionic trajectory is otherwise healthy.",
+                    )
+            elif scf_method == "diag":
+                if scf_diag_mode == "diag_charge_sloshing":
+                    title = "Charge Sloshing"
+                    reason = "Diagonalization SCF shows classic charge sloshing: near-two-step oscillation without meaningful amplitude decay."
+                    suggestion = _priority_suggestion(
+                        f"Reduce ALPHA from {diag_alpha:.3f}." if diag_alpha is not None else "Reduce ALPHA first.",
+                        f"Use {diag_mixing_method or 'BROYDEN_MIXING'} with a larger buffer ({diag_nbuffer or 8} -> {max(diag_nbuffer or 8, 15)}).",
+                        "Raise SMEARING temperature moderately and increase ADDED_MOS if the system is metallic or near-metallic.",
+                    )
+                elif scf_diag_mode == "diag_oscillatory_diverging":
+                    title = "DIAG Oscillation Growth"
+                    reason = "Diagonalization SCF oscillations are growing instead of damping out."
+                    suggestion = _priority_suggestion(
+                        f"Reduce ALPHA from {diag_alpha:.3f}." if diag_alpha is not None else "Reduce ALPHA first.",
+                        f"Switch to {diag_mixing_method or 'BROYDEN_MIXING'} and increase the history buffer.",
+                        "Recheck SMEARING and ADDED_MOS before retrying.",
+                    )
+                elif scf_diag_mode == "diag_oscillatory_converging":
+                    title = "DIAG Oscillatory Convergence"
+                    reason = "Diagonalization SCF is oscillatory but still damping toward convergence."
+                    suggestion = _priority_suggestion(
+                        "This is often acceptable, but reduce ALPHA if the oscillation amplitude stays large.",
+                        "Keep watching whether walltime and ionic stability also degrade.",
+                    )
+                elif scf_diag_mode == "diag_slow" or scf_outliers > 0:
+                    title = "DIAG Slow Convergence"
+                    reason = "Diagonalization SCF is converging too slowly for the current setup."
+                    suggestion = _priority_suggestion(
+                        f"If ALPHA is very small ({diag_alpha:.3f}), increase it slightly." if diag_alpha is not None and diag_alpha < 0.2 else "Retune ALPHA first.",
+                        "If ADDED_MOS is tight, increase it before rerunning.",
+                        "If this is a wide-gap insulator, consider switching to OT.",
+                    )
+            if title is None:
+                title = "SCF Convergence Pattern"
+                reason = (
+                    "The current ionic step is still inside SCF, so keep watching until this step finishes."
+                    if (task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_")) and scf_status == "running"
+                    else "SCF is technically proceeding, but the iteration pattern already shows oscillation, slow decay, or outlier cycles."
+                )
+                suggestion = None if (task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_")) and scf_status == "running" else _priority_suggestion(
+                    "Keep watching this step before changing the SCF setup.",
+                    "If the same pattern repeats over later ionic steps, then tune the electronic solver.",
+                )
+            reasons.append(reason)
             why_items.append(
                 _why_item(
-                    "SCF Convergence Pattern",
+                    title,
                     measured=(
-                        f"mode={scf_mode or '-'}"
+                        (f"method={scf_method}" if scf_method else f"pattern={_format_non_aimd_scf_pattern(scf_mode)}")
+                        + (f" · diagnostic={scf_diag_mode}" if scf_diag_mode else "")
                         + (
-                            f" · μ={scf_mean:.1f} ± {scf_std:.1f} iter"
-                            if scf_mean is not None and scf_std is not None
-                            else ""
+                            f" · current={scf_last_steps} iter"
+                            if scf_status == "running" and scf_last_steps > 0
+                            else (
+                                f" · μ={scf_mean:.1f} ± {scf_std:.1f} iter"
+                                if scf_mean is not None and scf_std is not None
+                                else ""
+                            )
                         )
                         + (f" · outliers={scf_outliers}" if scf_outliers > 0 else "")
                     ),
-                    thresholds="oscillation / slow decay / > μ+3σ outlier cycle(s)",
-                    detail="This is the shared electronic early-warning signal across single-point, optimization, band, and DOS tasks.",
-                    suggestion=_priority_suggestion(
-                        "If OT is oscillating, switch the minimizer or retune the preconditioner.",
-                        "If diagonalization is oscillating, lower the mixing aggressiveness and recheck smearing / spin setup.",
-                        "If it is only slow, improve the preconditioner or the starting guess before spending more walltime.",
-                    ),
+                    detail=reason,
+                    suggestion=suggestion,
                     status="watch" if shared.status == "warn" else "healthy",
+                )
+            )
+        if scf_method == "diag":
+            if smearing_enabled is False:
+                reasons.append("Diagonalization is running without an explicit SMEARING setup, which is a poor default for metallic or near-metallic cases.")
+                why_items.append(
+                    _why_item(
+                        "SMEARING Setup",
+                        measured="SMEARING missing",
+                        detail="For diagonalization workflows, missing SMEARING is a common cause of unstable or misleading convergence on metallic-risk systems.",
+                        suggestion=_priority_suggestion(
+                            "Enable SMEARING before rerunning.",
+                            "Start with a moderate electronic temperature rather than an extreme value.",
+                        ),
+                        status="warning",
+                    )
+                )
+            elif electronic_temperature is not None and (electronic_temperature < 100.0 or electronic_temperature > 1000.0):
+                reasons.append("The current SMEARING temperature is outside the usual stable range for diagonalization-based SCF.")
+                why_items.append(
+                    _why_item(
+                        "SMEARING Temperature",
+                        measured=f"{electronic_temperature:.1f} K",
+                        detail="Very low SMEARING temperatures under-smooth the Fermi surface, while very high values can distort occupations.",
+                        suggestion=_priority_suggestion(
+                            "Keep ELECTRONIC_TEMPERATURE roughly in the 100-1000 K range unless you have a specific reason not to.",
+                            "If charge sloshing is present, increase it moderately rather than jumping to extreme values.",
+                        ),
+                        status="watch",
+                    )
+                )
+            if added_mos > 0 and added_mos < 10:
+                reasons.append("ADDED_MOS looks small for a diagonalization-based workflow, so the unoccupied-state buffer may be too tight.")
+                why_items.append(
+                    _why_item(
+                        "ADDED_MOS Buffer",
+                        measured=f"ADDED_MOS={added_mos}",
+                        detail="When DIAG convergence is slow or oscillatory, too-small ADDED_MOS is a common bottleneck.",
+                        suggestion=_priority_suggestion(
+                            f"Increase ADDED_MOS beyond {added_mos}.",
+                            "Re-evaluate convergence before changing more expensive settings.",
+                        ),
+                        status="watch",
+                    )
+                )
+        if outer_scf_total > 3:
+            reasons.append("OUTER_SCF is being triggered repeatedly, which means the inner SCF setup is no longer sufficient.")
+            why_items.append(
+                _why_item(
+                    "OUTER_SCF Activity",
+                    measured=(
+                        f"{outer_scf_total} trigger(s)"
+                        + (f" · {outer_scf_fraction * 100.0:.1f}% of cycles" if outer_scf_fraction is not None else "")
+                    ),
+                    detail="Occasional OUTER_SCF use can be acceptable, but repeated triggering means the inner solve is under-configured for the current structures.",
+                    suggestion=_priority_suggestion(
+                        "Increase inner MAX_SCF first.",
+                        "Then retune OT / mixing parameters before letting walltime grow further.",
+                    ),
+                    status="watch",
                 )
             )
         if scf_late_rise and (task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_")):
@@ -7704,6 +8376,8 @@ def _evaluate_non_aimd_spec_health(
         current_step = _safe_int(geo_values.get("current_step"))
         unconverged = list(geo_values.get("latest_unconverged_metrics") or [])
         energy_pattern = str(geo_values.get("energy_pattern") or "").strip()
+        latest_unconverged_metrics = list(unconverged)
+        latest_energy_pattern = energy_pattern or None
         if geo_values.get("latest_all_converged") is False and report.status in {"STOP_RECOMMENDED", "FAILED"}:
             reasons.append("Geometry optimization hit its step budget without satisfying all ionic convergence criteria.")
             suggestion = _priority_suggestion(
@@ -8121,12 +8795,44 @@ def _evaluate_non_aimd_spec_health(
             )
         )
     why_items = _sort_non_aimd_why_items(why_items)
+    diagnostic_entries = []
+    for item in why_items:
+        title = str(item.get("title") or "").strip()
+        diag_id = _non_aimd_diagnostic_id_for_why_item(
+            title,
+            scf_method=scf_method,
+            scf_diag_mode=scf_diag_mode,
+            unconverged_metrics=latest_unconverged_metrics,
+            energy_pattern=latest_energy_pattern,
+        )
+        if not diag_id:
+            continue
+        diagnostic_entries.append(
+            _non_aimd_diag_entry(
+                diag_id,
+                status=str(item.get("status") or "watch"),
+                summary=str(item.get("measured") or title),
+                evidence=str(item.get("thresholds") or "").strip() or None,
+                conclusion=str(item.get("detail") or "").strip() or None,
+                suggestion=str(item.get("suggestion") or "").strip() or None,
+            )
+        )
+    if report.status == "FINISHED_OK" and not diagnostic_entries and (task_id.startswith("geo_opt_") or task_id.startswith("cell_opt_")):
+        diagnostic_entries.append(
+            _non_aimd_diag_entry(
+                "geo_success",
+                status="healthy",
+                summary="All ionic convergence checks are satisfied.",
+                conclusion="The latest optimization step satisfies the available convergence criteria.",
+            )
+        )
     health_message = _spec_health_message(report.status, mapped["recommendation"], reasons, run_status=run_status)
     return {
         "health_state": mapped["health_state"],
         "recommendation": mapped["recommendation"],
         "reasons": reasons,
         "why_items": why_items,
+        "diagnostics": _build_non_aimd_diagnostics(diagnostic_entries),
         "health_message": health_message,
     }
 
@@ -8134,28 +8840,42 @@ def _evaluate_non_aimd_spec_health(
 def _sort_non_aimd_why_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     order = {
         "SCF Not Converged": 0,
-        "SCF Convergence Pattern": 1,
-        "Optimization Not Converged": 2,
-        "Energy Spike": 3,
-        "Energy Oscillation": 4,
-        "Convergence Stall": 5,
-        "Pulay Stress Risk": 6,
-        "Volume Trend": 7,
-        "Symmetry Drift": 8,
-        "Flat Bands Near Fermi": 9,
-        "Band Continuity Jumps": 10,
-        "DOS Roughness": 11,
-        "Too Many Ionic Steps": 12,
-        "Incomplete Vibrational Run": 13,
-        "Displacement SCF Failure": 14,
-        "Structure Not Fully Optimized": 15,
-        "Displacement Step Size": 16,
-        "Displacement Energy Asymmetry": 17,
-        "Imaginary Frequencies": 18,
-        "Zero-Mode Count": 19,
-        "Frequency Distribution": 20,
-        "IR/Raman Intensity Check": 21,
-        "Thermodynamic Consistency": 22,
+        "SCF Method Conflict": 1,
+        "OT Energy Rise": 2,
+        "OT Density Oscillation": 3,
+        "OT Density Stagnation": 4,
+        "OT Slow Convergence": 5,
+        "Charge Sloshing": 6,
+        "DIAG Oscillation Growth": 7,
+        "DIAG Oscillatory Convergence": 8,
+        "DIAG Slow Convergence": 9,
+        "SMEARING Setup": 10,
+        "SMEARING Temperature": 11,
+        "ADDED_MOS Buffer": 12,
+        "OUTER_SCF Activity": 13,
+        "SCF Convergence Pattern": 14,
+        "Late SCF Re-Hardening": 15,
+        "Optimization Not Converged": 16,
+        "Energy Spike": 17,
+        "Energy Oscillation": 18,
+        "Convergence Stall": 19,
+        "Pulay Stress Risk": 20,
+        "Volume Trend": 21,
+        "Symmetry Drift": 22,
+        "Flat Bands Near Fermi": 23,
+        "Band Continuity Jumps": 24,
+        "DOS Roughness": 25,
+        "Too Many Ionic Steps": 26,
+        "Incomplete Vibrational Run": 27,
+        "Displacement SCF Failure": 28,
+        "Structure Not Fully Optimized": 29,
+        "Displacement Step Size": 30,
+        "Displacement Energy Asymmetry": 31,
+        "Imaginary Frequencies": 32,
+        "Zero-Mode Count": 33,
+        "Frequency Distribution": 34,
+        "IR/Raman Intensity Check": 35,
+        "Thermodynamic Consistency": 36,
         "Structured Monitor Trigger": 99,
     }
     return sorted(items, key=lambda item: order.get(str(item.get("title") or ""), 50))

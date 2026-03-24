@@ -17,6 +17,7 @@ from autosimlab import automation as automation_module
 from autosimlab.automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunRepository, RunSpec
 from autosimlab.cp2k import Cp2kLaunchService, Cp2kTaskRepository, PreparedStructure
 from autosimlab.cp2k.context import build_render_context
+from autosimlab.cp2k.models import MetricEvaluation, MonitorReport
 from autosimlab.monitoring import detect_cp2k_monitor_context, monitor_schema
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
 from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
@@ -871,6 +872,187 @@ def test_parse_cp2k_main_out_counts_not_converged_without_reported_steps() -> No
         assert payload["scf_cycles"][0]["iterations_count"] == 1
 
 
+def test_parse_cp2k_main_out_marks_active_oscillatory_cycle_as_running() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    " --------  Informations at step =     4 ------------",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                    "  2 OT DIIS     0.80E-01    0.4     0.02000000   -9.8000000",
+                    "  3 OT DIIS     0.80E-01    0.5     0.01500000  -10.1000000",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=180, eps_scf=1.0e-6)
+        assert payload["last_scf_status"] == "running"
+        assert payload["last_scf_steps"] == 3
+        assert payload["scf_not_converged_count"] == 0
+        assert payload["last_scf_mode"] == "oscillatory_in_progress"
+        assert payload["last_scf_diagnostic_mode"] == "ot_in_progress"
+
+
+def test_parse_cp2k_main_out_extracts_optimization_steps_from_alternative_headers() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    " OPTIMIZATION STEP:     1",
+                    "  Total Energy         =       -10.100000000",
+                    "  Real energy change   =        -0.100000000",
+                    "  Max. step size       =         0.0020000000",
+                    "  Conv. limit for step =         0.0030000000",
+                    "  Convergence in step  =                   YES",
+                    " STEP NUMBER 2",
+                    "  Total Energy         =       -10.200000000",
+                    "  Real energy change   =        -0.100000000",
+                    "  Max. gradient        =         0.0003000000",
+                    "  Conv. limit for grad =         0.0004500000",
+                    "  Convergence in grad  =                   YES",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80)
+        assert payload["optimization_step_count"] == 2
+        assert payload["optimization_latest_step"] == 2
+        assert payload["geo_step_if_detectable"] == 2
+
+
+def test_parse_cp2k_main_out_extracts_opt_block_convergence_bundle() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "OPTIMIZATION STEP:      12",
+                    "OPT| **************************************************************************",
+                    "OPT| Step number                                                             12",
+                    "OPT| Optimization method                                                  LBFGS",
+                    "OPT| Total energy [hartree]                                    -3501.0258571334",
+                    "OPT| Effective energy change [hartree]                            -0.0001989588",
+                    "OPT| Decrease in energy                                                     YES",
+                    "OPT| Used time [s]                                                       98.206",
+                    "OPT| Maximum step size                                             0.0284084430",
+                    "OPT| Convergence limit for maximum step size                       0.0012000000",
+                    "OPT| Maximum step size is converged                                          NO",
+                    "OPT| RMS step size                                                 0.0039486633",
+                    "OPT| Convergence limit for RMS step size                           0.0008000000",
+                    "OPT| RMS step size is converged                                              NO",
+                    "OPT| Maximum gradient                                              0.0011883960",
+                    "OPT| Convergence limit for maximum gradient                        0.0004500000",
+                    "OPT| Maximum gradient is converged                                           NO",
+                    "OPT| RMS gradient                                                  0.0002532811",
+                    "OPT| Convergence limit for RMS gradient                            0.0003000000",
+                    "OPT| RMS gradient is converged                                              YES",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80)
+        [step] = payload["optimization_steps"]
+        assert payload["optimization_step_count"] == 1
+        assert payload["optimization_latest_step"] == 12
+        assert payload["optimization_latest_opt_method"] == "LBFGS"
+        assert payload["optimization_latest_energy_decrease"] is True
+        assert step["convergence"]["max_step"]["limit"] == 0.0012
+        assert step["convergence"]["max_grad"]["value"] == 0.001188396
+        assert step["convergence"]["rms_grad"]["converged"] is True
+        assert step["all_converged"] is False
+
+
+def test_parse_cp2k_main_out_detects_ot_energy_rise_mode() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "&OT",
+                    "  MINIMIZER DIIS",
+                    "  PRECONDITIONER FULL_ALL",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                    "  2 OT DIIS     0.80E-01    0.4     0.02000000   -9.8000000",
+                    "  3 OT DIIS     0.80E-01    0.5     0.01500000  -10.1000000",
+                    "  *** SCF run converged in    35 steps ***",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=80, eps_scf=1.0e-6)
+        assert payload["scf_method"] == "ot"
+        assert payload["last_scf_diagnostic_mode"] == "ot_energy_rise"
+        assert payload["ot_minimizer"] == "DIIS"
+
+
+def test_parse_cp2k_ot_iteration_line_uses_total_energy_not_delta_e() -> None:
+    from autosimlab.cp2k.parsers import _parse_cp2k_scf_iteration_line
+
+    row = _parse_cp2k_scf_iteration_line(
+        "    26 OT CG       0.22E-01    2.7     0.00000103     -3501.0306867097 -3.20E-08"
+    )
+
+    assert row is not None
+    assert row["density_change"] == 0.00000103
+    assert row["energy"] == -3501.0306867097
+    assert row["energy_change"] == -3.20e-08
+
+
+def test_parse_cp2k_main_out_detects_diag_charge_sloshing_and_settings() -> None:
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "case.out"
+        path.write_text(
+            "\n".join(
+                [
+                    "&DIAGONALIZATION",
+                    "&SMEAR",
+                    "  ELECTRONIC_TEMPERATURE 300",
+                    "ADDED_MOS 8",
+                    "METHOD BROYDEN_MIXING",
+                    "ALPHA 0.30",
+                    "NBROYDEN 8",
+                    "SCF WAVEFUNCTION OPTIMIZATION",
+                    "  1 P_Mix/Diag. 0.30E+00    0.5     -10.0000000    -1.00E-01",
+                    "  2 P_Mix/Diag. 0.30E+00    0.4      -9.8000000     2.00E-01",
+                    "  3 P_Mix/Diag. 0.30E+00    0.5     -10.0500000    -2.50E-01",
+                    "  4 P_Mix/Diag. 0.30E+00    0.4      -9.8200000     2.30E-01",
+                    "  *** SCF run converged in    60 steps ***",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        from autosimlab.cp2k.parsers import parse_cp2k_main_out
+
+        payload = parse_cp2k_main_out([path], max_scf=120, eps_scf=1.0e-6)
+        assert payload["scf_method"] == "diag"
+        assert payload["last_scf_diagnostic_mode"] == "diag_charge_sloshing"
+        assert payload["scf_smearing_enabled"] is True
+        assert payload["scf_added_mos"] == 8
+        assert payload["diag_alpha"] == 0.3
+
+
 def test_parse_cp2k_main_out_flags_late_scf_rehardening() -> None:
     with TemporaryDirectory() as tmp:
         path = Path(tmp) / "case.out"
@@ -891,6 +1073,96 @@ def test_parse_cp2k_main_out_flags_late_scf_rehardening() -> None:
         payload = parse_cp2k_main_out([path], max_scf=80)
         assert payload["scf_late_rise_detected"] is True
         assert payload["scf_late_rise_start_step"] == 5
+
+
+def test_evaluate_non_aimd_health_uses_geopt_in_progress_scf_wording() -> None:
+    report = MonitorReport(
+        task_id="geo_opt_periodic_gamma_ot",
+        status="RUNNING_WARN",
+        reasons=[],
+        metric_results=[],
+    )
+    metric_map = {
+        "shared_scf_diagnostics": MetricEvaluation(
+            metric_id="shared_scf_diagnostics",
+            what="SCF 收敛健康检查",
+            parser="cp2k_main_out",
+            status="warn",
+            source_files=[],
+            values={
+                "last_scf_status": "running",
+                "last_scf_mode": "oscillatory_in_progress",
+                "last_scf_steps": 83,
+                "scf_not_converged_count": 0,
+                "scf_iteration_outlier_count": 0,
+                "scf_iteration_mean": 83.0,
+                "scf_iteration_std": 0.0,
+                "scf_late_rise_detected": False,
+            },
+        )
+    }
+
+    decision = automation_module._evaluate_non_aimd_spec_health(
+        "geo_opt_periodic_gamma_ot",
+        report,
+        metric_map,
+        run_status="running",
+    )
+
+    assert decision["health_state"] == "watch"
+    assert decision["reasons"][0] == "The current ionic step is still inside SCF, so keep watching until this step finishes."
+    [item] = decision["why_items"]
+    assert item["title"] == "SCF Convergence Pattern"
+    assert item["measured"] == "pattern=oscillatory (current cycle still running) · current=83 iter"
+    assert item.get("suggestion") is None
+    assert item["detail"] == "The current ionic step is still inside SCF, so keep watching until this step finishes."
+
+
+def test_evaluate_non_aimd_health_flags_diag_sloshing_smearing_and_added_mos() -> None:
+    report = MonitorReport(
+        task_id="sp_periodic_kpoints_smearing",
+        status="RUNNING_WARN",
+        reasons=[],
+        metric_results=[],
+    )
+    metric_map = {
+        "shared_scf_diagnostics": MetricEvaluation(
+            metric_id="shared_scf_diagnostics",
+            what="SCF 收敛健康检查",
+            parser="cp2k_main_out",
+            status="warn",
+            source_files=[],
+            values={
+                "scf_method": "diag",
+                "last_scf_status": "converged",
+                "last_scf_mode": "oscillatory_converged",
+                "last_scf_diagnostic_mode": "diag_charge_sloshing",
+                "scf_not_converged_count": 0,
+                "scf_iteration_outlier_count": 0,
+                "scf_iteration_mean": 60.0,
+                "scf_iteration_std": 0.0,
+                "scf_late_rise_detected": False,
+                "scf_smearing_enabled": False,
+                "scf_added_mos": 8,
+                "diag_alpha": 0.3,
+                "diag_mixing_method": "BROYDEN_MIXING",
+            },
+        )
+    }
+
+    decision = automation_module._evaluate_non_aimd_spec_health(
+        "sp_periodic_kpoints_smearing",
+        report,
+        metric_map,
+        run_status="running",
+    )
+
+    why_titles = {item["title"] for item in decision["why_items"]}
+    diag_ids = {item["id"] for item in decision["diagnostics"]["entries"]}
+    assert "Charge Sloshing" in why_titles
+    assert "SMEARING Setup" in why_titles
+    assert "ADDED_MOS Buffer" in why_titles
+    assert {"diag_charge_sloshing", "smearing_missing", "added_mos_low"} <= diag_ids
 
 
 def test_evaluate_cp2k_aimd_health_flags_inner_loop_max_hit_as_early_warning() -> None:
@@ -1724,13 +1996,170 @@ def test_cp2k_live_monitor_populates_non_aimd_why_items_and_progress(tmp_path: P
     assert run.live_monitor["ionic_progress"]["max_gradient"] == 0.00055
     assert run.live_monitor["ionic_progress"]["max_gradient_limit"] == 0.00045
     assert run.live_monitor["ionic_progress"]["max_gradient_converged"] is False
+    assert "max_force" not in run.live_monitor["ionic_progress"]
+    assert "rms_force" not in run.live_monitor["ionic_progress"]
+    checks = {item["metric_id"]: item for item in run.live_monitor["ionic_progress"]["convergence_checks"]}
+    assert checks["max_step"]["limit"] == 0.003
+    assert checks["max_grad"]["value"] == 0.00055
+    assert checks["max_grad"]["converged"] is False
     assert run.live_monitor["ionic_progress"]["max_displacement_limit"] == 0.003
     assert run.live_monitor["ionic_progress"]["max_displacement_converged"] is True
     assert run.live_monitor["ionic_progress"]["latest_energy_change_au"] == 0.011
+    diag_ids = {item["id"] for item in run.live_monitor["non_aimd_diagnostics"]["entries"]}
+    assert "geo_energy_spike_step" in diag_ids
     detail = service.get_run_detail(run.run_id)
     assert detail["live_curves"]["energy_points"][-1]["value"] == -10.089
-    assert detail["live_curves"]["max_force_points"][-1]["value"] == 0.12
+    assert detail["live_curves"]["opt_steps"][-1]["step_number"] == 2
+    assert detail["live_curves"]["opt_steps"][-1]["convergence"]["max_grad"]["value"] == 0.00055
+    assert detail["live_curves"]["opt_steps"][-1]["convergence"]["max_grad"]["limit"] == 0.00045
+    assert detail["live_curves"]["opt_steps"][-1]["convergence"]["max_grad"]["converged"] is False
     assert detail["live_curves"]["latest_scf_energy_points"][-1]["value"] == -10.1
+
+
+def test_cp2k_live_monitor_uses_main_output_step_when_trajectory_lags(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1000000",
+                "  *** SCF run converged in    2 steps ***",
+                " OPTIMIZATION STEP:     1",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "  Used time            =               12.000",
+                "  Max. step size       =         0.0020000000",
+                "  Conv. limit for step =         0.0030000000",
+                "  Convergence in step  =                   YES",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0500000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1500000",
+                "  *** SCF run converged in    2 steps ***",
+                " STEP NUMBER 2",
+                "  Total Energy         =       -10.150000000",
+                "  Real energy change   =        -0.050000000",
+                "  Used time            =               11.000",
+                "  Max. step size       =         0.0018000000",
+                "  Conv. limit for step =         0.0030000000",
+                "  Convergence in step  =                   YES",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.1200000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.2000000",
+                "  *** SCF run converged in    2 steps ***",
+                " OPTIMIZATION STEP:     3",
+                "  Total Energy         =       -10.200000000",
+                "  Real energy change   =        -0.050000000",
+                "  Used time            =               10.000",
+                "  Max. step size       =         0.0015000000",
+                "  Conv. limit for step =         0.0030000000",
+                "  Convergence in step  =                   YES",
+            ]
+        )
+        + "\n",
+        f"{project}-geo.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
+        f"{project}-forces.xyz": "1\nstep 1\nH 0.0 0.0 0.15\n",
+        f"{project}.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 1200, "mtime": 10},
+        f"{project}-geo.extxyz": {"size": 40, "mtime": 10},
+        f"{project}-forces.xyz": {"size": 40, "mtime": 10},
+        f"{project}.restart": {"size": 10, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["current_step"] == 3
+    assert run.live_monitor["ionic_progress"]["current_step"] == 3
+    assert run.live_monitor["progress_source"] == "geo_opt_diagnostics.current_step"
+
+
+def test_cp2k_live_monitor_uses_scf_cycle_count_for_in_progress_ionic_step(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "\n".join(
+            [
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0000000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1000000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     1 ------------",
+                "  Total Energy         =       -10.100000000",
+                "  Real energy change   =        -0.100000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.0500000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.1500000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     2 ------------",
+                "  Total Energy         =       -10.150000000",
+                "  Real energy change   =        -0.050000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.1200000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.2000000",
+                "  *** SCF run converged in    2 steps ***",
+                " --------  Informations at step =     3 ------------",
+                "  Total Energy         =       -10.200000000",
+                "  Real energy change   =        -0.050000000",
+                "SCF WAVEFUNCTION OPTIMIZATION",
+                "  1 OT DIIS     0.80E-01    0.3     0.01000000  -10.1800000",
+                "  2 OT DIIS     0.80E-01    0.4     0.00010000  -10.2500000",
+            ]
+        )
+        + "\n",
+        f"{project}-geo.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
+        f"{project}-forces.xyz": "1\nstep 1\nH 0.0 0.0 0.15\n",
+        f"{project}.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.monitor_files = {
+        f"{project}.out": {"size": 1200, "mtime": 10},
+        f"{project}-geo.extxyz": {"size": 40, "mtime": 10},
+        f"{project}-forces.xyz": {"size": 40, "mtime": 10},
+        f"{project}.restart": {"size": 10, "mtime": 10},
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+
+    assert run.live_monitor["electronic_progress"]["scf_cycle_count"] == 4
+    assert run.live_monitor["current_step"] == 4
+    assert run.live_monitor["ionic_progress"]["current_step"] == 4
+    assert run.live_monitor["progress_source"] == "shared_scf_diagnostics.scf_cycle_count"
 
 
 def test_cp2k_live_monitor_recovers_spec_monitor_when_inputs_context_is_missing(tmp_path: Path) -> None:

@@ -2085,6 +2085,449 @@ DASHBOARD_HTML = """<!doctype html>
       `;
     }
 
+    function formatScientific(value, digits = 2) {
+      if (value === null || value === undefined || value === "" || Number.isNaN(Number(value))) return "-";
+      return Number(value).toExponential(digits).replace("e", "E");
+    }
+
+    function buildFallbackOptimizationStep(ionicProgress) {
+      const checks = Array.isArray(ionicProgress?.convergence_checks) ? ionicProgress.convergence_checks : [];
+      const convergence = {};
+      checks.forEach((item) => {
+        const key = String(item?.metric_id || "").trim();
+        if (!key) return;
+        convergence[key] = {
+          value: item?.value ?? null,
+          limit: item?.limit ?? null,
+          converged: item?.converged ?? null,
+        };
+      });
+      if (ionicProgress?.pressure_check) {
+        convergence.pressure = {
+          value: ionicProgress.pressure_check.value ?? null,
+          limit: ionicProgress.pressure_check.limit ?? null,
+          converged: ionicProgress.pressure_check.converged ?? null,
+        };
+      }
+      if (!Object.keys(convergence).length && !hasDisplayValue(ionicProgress?.current_step)) return null;
+      return {
+        step_number: ionicProgress?.current_step ?? null,
+        opt_method: ionicProgress?.opt_method ?? null,
+        total_energy: ionicProgress?.energy_current_au ?? null,
+        energy_change: ionicProgress?.latest_energy_change_au ?? null,
+        energy_decrease: ionicProgress?.energy_decrease ?? null,
+        used_time: ionicProgress?.used_time_seconds ?? null,
+        convergence,
+        all_converged: ionicProgress?.all_converged ?? null,
+        lattice_a: ionicProgress?.lattice_a ?? null,
+        lattice_b: ionicProgress?.lattice_b ?? null,
+        lattice_c: ionicProgress?.lattice_c ?? null,
+        lattice_alpha: ionicProgress?.lattice_alpha ?? null,
+        lattice_beta: ionicProgress?.lattice_beta ?? null,
+        lattice_gamma: ionicProgress?.lattice_gamma ?? null,
+        volume: ionicProgress?.volume_current ?? null,
+      };
+    }
+
+    function getOptimizationSteps(curves, ionicProgress) {
+      const steps = Array.isArray(curves?.opt_steps) ? curves.opt_steps.filter((item) => hasDisplayValue(item?.step_number)) : [];
+      if (steps.length) return steps;
+      const fallback = buildFallbackOptimizationStep(ionicProgress);
+      return fallback ? [fallback] : [];
+    }
+
+    function getOptimizationChecks(step, ionicProgress = {}) {
+      const convergence = step?.convergence && typeof step.convergence === "object" ? step.convergence : {};
+      const checks = [
+        {metric_id: "max_step", label: "Maximum step size", unit: "bohr", payload: convergence.max_step},
+        {metric_id: "rms_step", label: "RMS step size", unit: "bohr", payload: convergence.rms_step},
+        {metric_id: "max_grad", label: "Maximum gradient", unit: "Ha/Bohr", payload: convergence.max_grad},
+        {metric_id: "rms_grad", label: "RMS gradient", unit: "Ha/Bohr", payload: convergence.rms_grad},
+      ].map((item) => ({
+        metric_id: item.metric_id,
+        label: item.label,
+        unit: item.unit,
+        value: item.payload?.value ?? null,
+        limit: item.payload?.limit ?? null,
+        converged: item.payload?.converged ?? null,
+      })).filter((item) => hasDisplayValue(item.value) || hasDisplayValue(item.limit) || item.converged === true || item.converged === false);
+      if (convergence.pressure || ionicProgress?.pressure_check) {
+        const payload = convergence.pressure || ionicProgress.pressure_check;
+        checks.push({
+          metric_id: "pressure",
+          label: "Pressure deviation",
+          unit: payload?.unit || "GPa",
+          value: payload?.value ?? null,
+          limit: payload?.limit ?? null,
+          converged: payload?.converged ?? null,
+        });
+      }
+      return checks;
+    }
+
+    function analyzeOptimizationSteps(optSteps) {
+      const baseMetricIds = ["max_step", "rms_step", "max_grad", "rms_grad"];
+      const reboundStepsByMetric = {};
+      const stalledMetrics = new Set();
+      const energyIncreaseSteps = new Set();
+      baseMetricIds.forEach((metricId) => {
+        reboundStepsByMetric[metricId] = [];
+        const series = optSteps
+          .map((step) => ({stepNumber: Number(step?.step_number), value: Number(step?.convergence?.[metricId]?.value)}))
+          .filter((item) => Number.isFinite(item.stepNumber) && Number.isFinite(item.value) && item.value > 0);
+        for (let index = 1; index < series.length; index += 1) {
+          if (series[index].value > series[index - 1].value) reboundStepsByMetric[metricId].push(series[index].stepNumber);
+        }
+        const tail = series.slice(-10);
+        if (tail.length >= 10) {
+          let stalled = true;
+          for (let index = 1; index < tail.length; index += 1) {
+            const prev = tail[index - 1].value;
+            const curr = tail[index].value;
+            if (!(prev > 0) || Math.abs(curr - prev) / prev >= 0.01) {
+              stalled = false;
+              break;
+            }
+          }
+          if (stalled) stalledMetrics.add(metricId);
+        }
+      });
+      optSteps.forEach((step) => {
+        if (step?.energy_decrease === false || Number(step?.energy_change) > 0) {
+          energyIncreaseSteps.add(Number(step?.step_number));
+        }
+      });
+      const bottleneckMetrics = new Set();
+      const tail = optSteps.slice(-5);
+      if (tail.length >= 5) {
+        const unresolved = tail.map((step) => baseMetricIds.filter((metricId) => step?.convergence?.[metricId]?.converged === false));
+        const unique = new Set(unresolved.map((items) => (items.length === 1 ? items[0] : "")));
+        if (unique.size === 1) {
+          const onlyMetric = Array.from(unique)[0];
+          if (onlyMetric) bottleneckMetrics.add(onlyMetric);
+        }
+      }
+      const latest = optSteps[optSteps.length - 1] || {};
+      return {
+        reboundStepsByMetric,
+        stalledMetrics,
+        bottleneckMetrics,
+        energyIncreaseSteps,
+        tooManySteps: Number(latest?.step_number) > 100 && latest?.all_converged === false,
+      };
+    }
+
+    function renderOptimizationHowToRead(ionicProgress, curves, cellOptTask) {
+      const optSteps = getOptimizationSteps(curves, ionicProgress);
+      const latest = optSteps[optSteps.length - 1];
+      if (!latest) return "";
+      const checks = getOptimizationChecks(latest, ionicProgress);
+      if (!checks.length) return "";
+      const baseChecks = checks.filter((item) => item.metric_id !== "pressure");
+      const yesCount = baseChecks.filter((item) => item.converged === true).length;
+      const totalCount = baseChecks.length;
+      const unresolved = baseChecks.filter((item) => item.converged === false).map((item) => item.label);
+      const analysis = analyzeOptimizationSteps(optSteps);
+      const bottleneck = Array.from(analysis.bottleneckMetrics).map((metricId) => {
+        const item = baseChecks.find((check) => check.metric_id === metricId);
+        return item?.label || metricId;
+      }).filter(Boolean);
+      const formula = `${yesCount} / ${totalCount} convergence metrics are currently YES${cellOptTask && checks.find((item) => item.metric_id === "pressure") ? ` · pressure ${checks.find((item) => item.metric_id === "pressure")?.converged === true ? "YES" : "NO"}` : ""}`;
+      const explanation = cellOptTask
+        ? "GEO_OPT / CELL_OPT 要同时看 Maximum/RMS step size 和 Maximum/RMS gradient；CELL_OPT 还要额外看 pressure deviation。实线是当前值，虚线是 limit，降到虚线以下才算达标。"
+        : "GEO_OPT 要同时看 Maximum/RMS step size 和 Maximum/RMS gradient。实线是当前值，虚线是 limit，降到虚线以下才算达标。";
+      let conclusion = "当前还在收敛过程中。";
+      if (latest?.all_converged === true) conclusion = "最新一步的收敛指标已经全部达标，可以把它视为已收敛。";
+      else if (bottleneck.length) conclusion = `当前最明显的瓶颈指标是 ${bottleneck.join(", ")}。`;
+      else if (unresolved.length) conclusion = `当前还没过线的指标主要是 ${unresolved.join(", ")}。`;
+      return renderDiagnosticInterpretation("How To Read", formula, explanation, conclusion);
+    }
+
+    function getOptimizationStatusDisplay(ionicProgress, curves) {
+      const optSteps = getOptimizationSteps(curves, ionicProgress);
+      const latest = optSteps[optSteps.length - 1];
+      const checks = latest ? getOptimizationChecks(latest, ionicProgress) : [];
+      const allConverged = Boolean(latest && (latest?.all_converged === true || (checks.length && checks.every((item) => item.converged === true))));
+      const maxIterReached = Boolean(
+        ionicProgress?.max_iter_reached
+        || (latest && Number(ionicProgress?.target_steps) > 0 && Number(latest?.step_number) >= Number(ionicProgress?.target_steps) && allConverged === false)
+      );
+      const status = allConverged
+        ? {
+            text: "✓ 优化已收敛",
+            tone: "success",
+            color: "var(--success)",
+            bg: "var(--success-soft)",
+          }
+        : (maxIterReached
+          ? {
+              text: "✗ 优化未收敛",
+              tone: "danger",
+              color: "var(--danger)",
+              bg: "var(--danger-soft)",
+            }
+          : {
+              text: "继续优化",
+              tone: "watch",
+              color: "var(--warning)",
+              bg: "var(--warning-soft)",
+            });
+      return {latest, checks, allConverged, maxIterReached, status};
+    }
+
+    function renderOptimizationStatusSummary(ionicProgress, curves) {
+      const info = getOptimizationStatusDisplay(ionicProgress, curves);
+      if (!info.latest) return "";
+      return `
+        <div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:${info.status.bg}; color:${info.status.color}; border:1px solid rgba(255,255,255,0.08); font-weight:700;">
+          ${escapeHtml(info.status.text)}
+        </div>
+      `;
+    }
+
+    function renderOptimizationStatusCard(ionicProgress, curves) {
+      const info = getOptimizationStatusDisplay(ionicProgress, curves);
+      const latest = info.latest;
+      if (!latest) return `<div class="muted">No optimization convergence block parsed yet.</div>`;
+      const checks = info.checks;
+      if (!checks.length) return `<div class="muted">No optimization convergence block parsed yet.</div>`;
+      const optSteps = getOptimizationSteps(curves, ionicProgress);
+      const analysis = analyzeOptimizationSteps(optSteps);
+      const rows = checks.map((item) => {
+        const valueGood = Number.isFinite(Number(item.value)) && Number.isFinite(Number(item.limit)) ? Number(item.value) <= Number(item.limit) : null;
+        const valueColor = valueGood === true ? "var(--success)" : (valueGood === false ? "var(--danger)" : "var(--text-main)");
+        const statusColor = item.converged === true ? "var(--success)" : (item.converged === false ? "var(--danger)" : "var(--text-main)");
+        const tags = [];
+        if (analysis.bottleneckMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:var(--warning-soft); color:var(--warning); font-size:11px;">bottleneck</span>`);
+        if (analysis.stalledMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:rgba(249,115,22,0.12); color:#fdba74; font-size:11px;">stall</span>`);
+        return `
+          <div style="display:grid; grid-template-columns:minmax(0,1.8fr) minmax(120px,0.8fr) minmax(120px,0.8fr) 70px; gap:10px; align-items:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; padding:8px 0; border-top:1px solid rgba(255,255,255,0.06);">
+            <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+              <span>${escapeHtml(item.label)}</span>
+              ${tags.join("")}
+            </div>
+            <div style="color:${valueColor};">${escapeHtml(formatNumeric(item.value, 10))}</div>
+            <div class="muted">limit ${escapeHtml(formatNumeric(item.limit, 10))}</div>
+            <div style="color:${statusColor}; font-weight:700;">${escapeHtml(item.converged === true ? "YES" : (item.converged === false ? "NO" : "-"))}</div>
+          </div>
+        `;
+      }).join("");
+      const pressureRow = checks.find((item) => item.metric_id === "pressure");
+      const tooManySteps = analysis.tooManySteps
+        ? `<div style="margin-top:10px; color:var(--warning); font-size:12px;">优化步数已经超过 100，而且还没有全部达标。</div>`
+        : "";
+      const header = `Step ${escapeHtml(String(latest?.step_number ?? "-"))} | ${escapeHtml(String(latest?.opt_method || "-"))} | Energy: ${escapeHtml(formatNumeric(latest?.total_energy, 6))} Ha | dE: ${escapeHtml(formatScientific(latest?.energy_change, 2))} Ha`;
+      const usedTime = hasDisplayValue(latest?.used_time) ? `<div class="muted" style="font-size:12px; margin-top:6px;">Used time: ${escapeHtml(formatSeconds(latest.used_time))}</div>` : "";
+      const energyNote = latest?.energy_decrease === false
+        ? `<div style="margin-top:8px; color:var(--danger); font-size:12px;">最新一步 Decrease in energy = NO。</div>`
+        : "";
+      return `
+        <div class="run-key-item" style="gap:10px;">
+          <div class="run-key-value" style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px;">${escapeHtml(header)}</div>
+          ${usedTime}
+          <div style="display:grid; gap:0;">${rows}</div>
+          ${energyNote}
+          ${pressureRow ? "" : ""}
+          ${tooManySteps}
+        </div>
+      `;
+    }
+
+    function renderOptimizationConvergenceChart(curves, ionicProgress) {
+      const optSteps = getOptimizationSteps(curves, ionicProgress);
+      const metricDefs = [
+        {metricId: "max_step", label: "Maximum step size", color: "#f97316"},
+        {metricId: "rms_step", label: "RMS step size", color: "#fb7185"},
+        {metricId: "max_grad", label: "Maximum gradient", color: "#38bdf8"},
+        {metricId: "rms_grad", label: "RMS gradient", color: "#22c55e"},
+      ];
+      const series = metricDefs.map((def) => {
+        const points = optSteps
+          .map((step) => ({
+            stepNumber: Number(step?.step_number),
+            value: Number(step?.convergence?.[def.metricId]?.value),
+          }))
+          .filter((item) => Number.isFinite(item.stepNumber) && Number.isFinite(item.value) && item.value > 0);
+        const limit = [...optSteps].reverse().map((step) => Number(step?.convergence?.[def.metricId]?.limit)).find((value) => Number.isFinite(value) && value > 0);
+        return {...def, points, limit};
+      }).filter((item) => item.points.length >= 2 && Number.isFinite(item.limit));
+      if (!series.length) return `<div class="muted">No convergence history parsed yet.</div>`;
+      const analysis = analyzeOptimizationSteps(optSteps);
+      const width = 640;
+      const height = 260;
+      const padL = 58;
+      const padR = 18;
+      const padT = 26;
+      const padB = 40;
+      const chartW = width - padL - padR;
+      const chartH = height - padT - padB;
+      const xValues = series.flatMap((item) => item.points.map((point) => point.stepNumber));
+      const yValues = series.flatMap((item) => item.points.map((point) => point.value)).concat(series.map((item) => item.limit));
+      const positiveY = yValues.filter((value) => Number.isFinite(value) && value > 0);
+      const minX = Math.min(...xValues);
+      const maxX = Math.max(...xValues);
+      const minY = Math.min(...positiveY);
+      const maxY = Math.max(...positiveY);
+      const spanX = (maxX - minX) || 1;
+      const logMin = Math.log10(minY);
+      const logMax = Math.log10(maxY);
+      const logSpan = (logMax - logMin) || 1;
+      const xFor = (stepNumber) => padL + ((stepNumber - minX) / spanX) * chartW;
+      const yFor = (value) => padT + chartH - ((Math.log10(value) - logMin) / logSpan) * chartH;
+      const polylines = series.map((item) => {
+        const polyline = item.points.map((point) => `${xFor(point.stepNumber).toFixed(2)},${yFor(point.value).toFixed(2)}`).join(" ");
+        const limitY = yFor(item.limit);
+        const rebounds = (analysis.reboundStepsByMetric[item.metricId] || [])
+          .map((stepNumber) => item.points.find((point) => point.stepNumber === stepNumber))
+          .filter(Boolean)
+          .map((point) => `<circle cx="${xFor(point.stepNumber).toFixed(2)}" cy="${yFor(point.value).toFixed(2)}" r="3.5" fill="var(--danger)"/>`)
+          .join("");
+        return `
+          <line x1="${padL}" y1="${limitY.toFixed(2)}" x2="${(padL + chartW).toFixed(2)}" y2="${limitY.toFixed(2)}" stroke="${item.color}" stroke-width="1.4" stroke-dasharray="6 5" opacity="0.55"/>
+          <polyline fill="none" stroke="${item.color}" stroke-width="2.5" points="${polyline}"/>
+          ${rebounds}
+        `;
+      }).join("");
+      const legend = series.map((item) => `
+        <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text-muted);">
+          <span style="width:16px; height:2px; background:${item.color}; display:inline-block;"></span>
+          <span>${escapeHtml(item.label)}</span>
+          <span class="muted">limit ${escapeHtml(formatScientific(item.limit, 2))}</span>
+        </div>
+      `).join("");
+      return `
+        <div style="margin-top:12px;">
+          <div class="muted" style="font-size:12px; margin-bottom:6px;">Convergence history (log scale)</div>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            ${polylines}
+            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatScientific(maxY, 1))}</text>
+            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatScientific(minY, 1))}</text>
+          </svg>
+          <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
+        </div>
+      `;
+    }
+
+    function renderOptimizationEnergyChart(curves, ionicProgress) {
+      const optSteps = getOptimizationSteps(curves, ionicProgress).filter((step) => Number.isFinite(Number(step?.step_number)) && Number.isFinite(Number(step?.total_energy)));
+      if (optSteps.length < 2) return `<div class="muted">No optimization energy trend parsed yet.</div>`;
+      const analysis = analyzeOptimizationSteps(optSteps);
+      const width = 640;
+      const height = 240;
+      const padL = 58;
+      const padR = 18;
+      const padT = 26;
+      const padB = 40;
+      const chartW = width - padL - padR;
+      const chartH = height - padT - padB;
+      const xs = optSteps.map((item) => Number(item.step_number));
+      const ys = optSteps.map((item) => Number(item.total_energy));
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanX = (maxX - minX) || 1;
+      const spanY = (maxY - minY) || 1;
+      const xFor = (stepNumber) => padL + ((stepNumber - minX) / spanX) * chartW;
+      const yFor = (value) => padT + chartH - ((value - minY) / spanY) * chartH;
+      const polyline = optSteps.map((step) => `${xFor(Number(step.step_number)).toFixed(2)},${yFor(Number(step.total_energy)).toFixed(2)}`).join(" ");
+      const highlighted = optSteps
+        .filter((step) => analysis.energyIncreaseSteps.has(Number(step.step_number)))
+        .map((step) => `<circle cx="${xFor(Number(step.step_number)).toFixed(2)}" cy="${yFor(Number(step.total_energy)).toFixed(2)}" r="3.5" fill="var(--danger)"/>`)
+        .join("");
+      return `
+        <div style="margin-top:12px;">
+          <div class="muted" style="font-size:12px; margin-bottom:6px;">Energy vs optimization step</div>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${polyline}"/>
+            ${highlighted}
+            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxY, 6))}</text>
+            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minY, 6))}</text>
+          </svg>
+          <div class="muted" style="font-size:12px; margin-top:8px;">Red points mark steps where Decrease in energy = NO or the reported dE is positive.</div>
+        </div>
+      `;
+    }
+
+    function renderCellOptLatticeChart(curves, ionicProgress) {
+      const optSteps = getOptimizationSteps(curves, ionicProgress).filter((step) => Number.isFinite(Number(step?.step_number)));
+      const leftSeries = [
+        {label: "a", color: "#38bdf8", points: optSteps.filter((step) => Number.isFinite(Number(step?.lattice_a))).map((step) => ({stepNumber: Number(step.step_number), value: Number(step.lattice_a)}))},
+        {label: "b", color: "#22c55e", points: optSteps.filter((step) => Number.isFinite(Number(step?.lattice_b))).map((step) => ({stepNumber: Number(step.step_number), value: Number(step.lattice_b)}))},
+        {label: "c", color: "#f97316", points: optSteps.filter((step) => Number.isFinite(Number(step?.lattice_c))).map((step) => ({stepNumber: Number(step.step_number), value: Number(step.lattice_c)}))},
+      ].filter((item) => item.points.length >= 2);
+      const volumeSeries = optSteps.filter((step) => Number.isFinite(Number(step?.volume))).map((step) => ({stepNumber: Number(step.step_number), value: Number(step.volume)}));
+      if (!leftSeries.length && volumeSeries.length < 2) return "";
+      const width = 640;
+      const height = 240;
+      const padL = 58;
+      const padR = 46;
+      const padT = 26;
+      const padB = 40;
+      const chartW = width - padL - padR;
+      const chartH = height - padT - padB;
+      const xValues = optSteps.map((item) => Number(item.step_number));
+      const minX = Math.min(...xValues);
+      const maxX = Math.max(...xValues);
+      const spanX = (maxX - minX) || 1;
+      const leftValues = leftSeries.flatMap((item) => item.points.map((point) => point.value));
+      const rightValues = volumeSeries.map((point) => point.value);
+      const minLeft = leftValues.length ? Math.min(...leftValues) : 0;
+      const maxLeft = leftValues.length ? Math.max(...leftValues) : 1;
+      const minRight = rightValues.length ? Math.min(...rightValues) : 0;
+      const maxRight = rightValues.length ? Math.max(...rightValues) : 1;
+      const spanLeft = (maxLeft - minLeft) || 1;
+      const spanRight = (maxRight - minRight) || 1;
+      const xFor = (stepNumber) => padL + ((stepNumber - minX) / spanX) * chartW;
+      const yLeftFor = (value) => padT + chartH - ((value - minLeft) / spanLeft) * chartH;
+      const yRightFor = (value) => padT + chartH - ((value - minRight) / spanRight) * chartH;
+      const leftPolylines = leftSeries.map((item) => {
+        const polyline = item.points.map((point) => `${xFor(point.stepNumber).toFixed(2)},${yLeftFor(point.value).toFixed(2)}`).join(" ");
+        return `<polyline fill="none" stroke="${item.color}" stroke-width="2.5" points="${polyline}"/>`;
+      }).join("");
+      const volumePolyline = volumeSeries.length >= 2
+        ? `<polyline fill="none" stroke="#eab308" stroke-width="2.5" points="${volumeSeries.map((point) => `${xFor(point.stepNumber).toFixed(2)},${yRightFor(point.value).toFixed(2)}`).join(" ")}"/>`
+        : "";
+      const legend = leftSeries.map((item) => `
+        <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text-muted);">
+          <span style="width:16px; height:2px; background:${item.color}; display:inline-block;"></span>
+          <span>${escapeHtml(item.label)} (A)</span>
+        </div>
+      `).join("") + (volumeSeries.length >= 2 ? `
+        <div style="display:flex; align-items:center; gap:8px; font-size:12px; color:var(--text-muted);">
+          <span style="width:16px; height:2px; background:#eab308; display:inline-block;"></span>
+          <span>Volume (A^3)</span>
+        </div>
+      ` : "");
+      return `
+        <div style="margin-top:12px;">
+          <div class="muted" style="font-size:12px; margin-bottom:6px;">Cell parameters vs optimization step</div>
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08)">
+            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="rgba(255,255,255,0.35)" stroke-width="1.5"/>
+            ${leftPolylines}
+            ${volumePolyline}
+            <text x="${padL}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(minX))}</text>
+            <text x="${padL + chartW - 72}" y="${height - 12}" fill="rgba(255,255,255,0.72)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+            <text x="8" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxLeft, 3))}</text>
+            <text x="8" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minLeft, 3))}</text>
+            <text x="${padL + chartW + 4}" y="${padT + 8}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(maxRight, 3))}</text>
+            <text x="${padL + chartW + 4}" y="${padT + chartH}" fill="rgba(255,255,255,0.72)" font-size="11">${escapeHtml(formatNumeric(minRight, 3))}</text>
+          </svg>
+          <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
+        </div>
+      `;
+    }
+
     // Status helpers
     function setStatus(text, kind = "") {
       updateElementText(els.statusPill, text);
@@ -2988,6 +3431,7 @@ DASHBOARD_HTML = """<!doctype html>
       const text = String(status || "").trim().toLowerCase();
       if (!text && !innerMaxHitCount) return "-";
       if (text === "not_converged") return "Not converged";
+      if (text === "running") return "Running";
       if (text === "inner_loop_max_hit") {
         return `Inner MAX_SCF hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps} steps)` : ""}`;
       }
@@ -2996,6 +3440,43 @@ DASHBOARD_HTML = """<!doctype html>
       }
       if (text === "converged") return "Converged";
       return status || "-";
+    }
+
+    function formatScfPattern(mode) {
+      const text = String(mode || "").trim().toLowerCase();
+      if (!text) return "-";
+      const labels = {
+        monotonic: "Monotonic decay",
+        monotonic_slow: "Slow monotonic decay",
+        oscillatory_converged: "Oscillatory but converged",
+        oscillatory_unconverged: "Oscillatory and not converged",
+        oscillatory_in_progress: "Oscillatory (in progress)",
+        flat: "Flat / no clear descent",
+      };
+      return labels[text] || mode;
+    }
+
+    function formatScfDiagnosticMode(mode) {
+      const text = String(mode || "").trim().toLowerCase();
+      if (!text) return "-";
+      const labels = {
+        ot_in_progress: "OT in progress",
+        ot_normal: "OT normal",
+        ot_slow: "OT slow",
+        ot_energy_rise: "OT energy rise",
+        ot_density_stagnation: "OT density stagnation",
+        ot_density_oscillation: "OT density oscillation",
+        ot_not_converged: "OT not converged",
+        diag_in_progress: "DIAG in progress",
+        diag_direct_converged: "DIAG direct convergence",
+        diag_oscillatory_converging: "DIAG oscillatory convergence",
+        diag_oscillatory_diverging: "DIAG oscillation growth",
+        diag_slow: "DIAG slow",
+        diag_charge_sloshing: "Charge sloshing",
+        diag_not_converged: "DIAG not converged",
+        scf_method_conflict: "Method conflict",
+      };
+      return labels[text] || mode;
     }
 
     function renderProgressBar(label, fraction, primary, secondary, color) {
@@ -3060,21 +3541,103 @@ DASHBOARD_HTML = """<!doctype html>
       return renderRunKeyItem(artifact?.label || artifact?.kind || "Artifact", `${status}${path}`);
     }
 
+    function formatWhyStatus(value) {
+      const text = String(value || "").trim().toLowerCase();
+      const labels = {
+        watch: "继续观察",
+        warning: "需要处理",
+        healthy: "情况正常",
+        failed: "已失败",
+      };
+      return labels[text] || value || "-";
+    }
+
+    function formatWhyTitle(title, measured) {
+      const rawTitle = String(title || "").trim();
+      const rawMeasured = String(measured || "").trim().toLowerCase();
+      if (rawTitle === "SCF Convergence Pattern") {
+        if (rawMeasured.includes("oscillatory")) return "电子收敛有振荡迹象";
+        if (rawMeasured.includes("slow") || rawMeasured.includes("monotonic")) return "电子收敛偏慢";
+        return "电子收敛需要继续观察";
+      }
+      const labels = {
+        "SCF Not Converged": "有电子步未收敛",
+        "Late SCF Re-Hardening": "后期电子收敛再次变难",
+        "Optimization Not Converged": "结构优化还没收敛",
+        "Energy Spike": "优化能量出现异常上跳",
+        "Energy Oscillation": "优化路径在来回震荡",
+        "Convergence Stall": "优化开始停滞",
+        "Too Many Ionic Steps": "优化步数偏多",
+        "Pulay Stress Risk": "可能存在 Pulay stress 风险",
+      };
+      return labels[rawTitle] || rawTitle || "Rule";
+    }
+
+    function summarizeWhyItem(item) {
+      const title = String(item?.title || "").trim();
+      const measured = String(item?.measured || "").trim();
+      const detail = String(item?.detail || "").trim();
+      if (title === "SCF Convergence Pattern") {
+        if (/current=\\d+/i.test(measured)) return "当前离子步的 SCF 还在进行中，先继续观察。";
+      }
+      if (title === "SCF Convergence Pattern") {
+        const currentMatch = measured.match(/current=([0-9.]+)\\s*iter/i);
+        const avgMatch = measured.match(/μ=([0-9.]+)\\s*±\\s*([0-9.]+)\\s*iter/i);
+        const oscillatory = /oscillatory/i.test(measured);
+        const slow = /slow/i.test(measured) || /monotonic/i.test(measured);
+        if (currentMatch) {
+          if (oscillatory) return `当前这个优化步的 SCF 已经跑到 ${currentMatch[1]} 次迭代，仍有明显振荡。`;
+          if (slow) return `当前这个优化步的 SCF 已经跑到 ${currentMatch[1]} 次迭代，收敛明显偏慢。`;
+          return `当前这个优化步的 SCF 已经跑到 ${currentMatch[1]} 次迭代，建议继续观察。`;
+        }
+        if (avgMatch) {
+          if (oscillatory) return `近期 SCF 周期整体有振荡迹象，平均约 ${avgMatch[1]} ± ${avgMatch[2]} 次迭代。`;
+          if (slow) return `近期 SCF 周期整体收敛偏慢，平均约 ${avgMatch[1]} ± ${avgMatch[2]} 次迭代。`;
+        }
+      }
+      if (title === "SCF Not Converged") {
+        const countMatch = measured.match(/([0-9]+)\\s+unconverged cycle/i);
+        if (countMatch) return `已经出现 ${countMatch[1]} 个明确未收敛的 SCF 周期，后续力和能量暂时不能直接信。`;
+      }
+      return detail;
+    }
+
     function renderWhyItem(item) {
-      const title = item?.title || "Rule";
-      const measured = item?.measured || "-";
-      const thresholds = item?.thresholds ? `<div class="muted" style="font-size:12px;">Thresholds: ${escapeHtml(String(item.thresholds))}</div>` : "";
-      const detail = item?.detail ? `<div class="muted" style="font-size:12px;">${escapeHtml(String(item.detail))}</div>` : "";
-      const suggestion = item?.suggestion ? `<div class="muted" style="font-size:12px; white-space:pre-line;"><strong>Suggested change:</strong> ${escapeHtml(String(item.suggestion))}</div>` : "";
-      const status = item?.status ? `<div class="run-summary-kicker" style="font-size:11px;">${escapeHtml(String(item.status))}</div>` : "";
+      const rawTitle = item?.title || "Rule";
+      const measured = String(item?.measured || "").trim();
+      const detailText = String(item?.detail || "").trim();
+      const summaryText = summarizeWhyItem(item);
+      const displayTitle = formatWhyTitle(rawTitle, measured);
+      const inProgressScfWhy = rawTitle === "SCF Convergence Pattern" && /current=\\d+/i.test(measured);
+      const displayDetail = !inProgressScfWhy && detailText && detailText !== summaryText
+        ? `<div class="muted" style="font-size:12px;">${escapeHtml(detailText)}</div>`
+        : "";
+      const suggestion = (!inProgressScfWhy && item?.suggestion) ? `<div class="muted" style="font-size:12px; white-space:pre-line;"><strong>建议处理：</strong> ${escapeHtml(String(item.suggestion))}</div>` : "";
+      const status = item?.status ? `<div class="run-summary-kicker" style="font-size:11px;">${escapeHtml(formatWhyStatus(String(item.status)))}</div>` : "";
+      const technicalRows = [];
+      if (measured) {
+        technicalRows.push(`<div class="muted" style="font-size:12px;"><strong>Observed:</strong> ${escapeHtml(measured)}</div>`);
+      }
+      if (item?.thresholds) {
+        technicalRows.push(`<div class="muted" style="font-size:12px;"><strong>Thresholds:</strong> ${escapeHtml(String(item.thresholds))}</div>`);
+      }
+      const technical = technicalRows.length ? `
+        <details class="run-inline-details" style="margin-top:4px;">
+          <summary>
+            <span class="run-summary-kicker">技术细节</span>
+            <span class="run-detail-subgroup-summary">展开原始诊断字段</span>
+          </summary>
+          <div class="run-inline-details-body">${technicalRows.join("")}</div>
+        </details>
+      ` : "";
       return `
         <div class="run-key-item">
           ${status}
-          <span class="form-label">${escapeHtml(String(title))}</span>
-          <div class="run-key-value">${escapeHtml(String(measured))}</div>
-          ${thresholds}
-          ${detail}
+          <span class="form-label">${escapeHtml(String(displayTitle))}</span>
+          ${summaryText ? `<div class="run-key-value">${escapeHtml(summaryText)}</div>` : ""}
+          ${displayDetail}
           ${suggestion}
+          ${technical}
         </div>
       `;
     }
@@ -3386,6 +3949,76 @@ DASHBOARD_HTML = """<!doctype html>
       return renderDiagnosticsTabs(sections, activeTab);
     }
 
+    function renderNonAimdScfHowToRead(diag, electronicProgress) {
+      const entries = Array.isArray(diag?.entries) ? diag.entries.filter((entry) => entry?.section === "scf") : [];
+      if (!entries.length) return "";
+      const currentIter = Number(electronicProgress?.scf_iteration || NaN);
+      const method = String(electronicProgress?.scf_method || electronicProgress?.last_scf_method || "").trim().toUpperCase();
+      const running = String(electronicProgress?.last_scf_status || "").trim().toLowerCase() === "running";
+      const primary = entries[0];
+      if (running && Number.isFinite(currentIter) && currentIter > 0) {
+        return renderDiagnosticInterpretation(
+          "How To Read",
+          `${method || "SCF"} still in progress · current iter ≈ ${formatNumeric(currentIter, 0)}`,
+          "SCF 区先判断求解器类型，再看完整 SCF 块内部的能量/密度变化模式。当前这个块还没结束时，只给早期预警，不提前下最终故障结论。",
+          "现在主要看这一块能不能顺利收敛结束；如果后续多个离子步重复出现同样模式，再把它当成需要调参的稳定诊断。",
+        );
+      }
+      return renderDiagnosticInterpretation(
+        "How To Read",
+        `${method || "SCF"} · ${String(primary?.title || "-")}`,
+        "这里显示的是已经根据 solver 类型、块内变化模式和参数上下文整理过的 SCF 诊断结论，不是原始 monitor 键值。",
+        String(primary?.conclusion || primary?.summary || ""),
+      );
+    }
+
+    function renderNonAimdDiagnostics(diag, context = {}) {
+      if (!diag || typeof diag !== "object" || !Array.isArray(diag.entries) || !diag.entries.length) return "";
+      const sectionOrder = ["scf", "geometry", "cell", "other"];
+      const sectionLabels = {
+        scf: "SCF",
+        geometry: "Geometry",
+        cell: "Cell",
+        other: "Other",
+      };
+      const grouped = {};
+      diag.entries.forEach((entry) => {
+        const section = String(entry?.section || "other");
+        if (!grouped[section]) grouped[section] = [];
+        grouped[section].push(entry);
+      });
+      const sections = sectionOrder
+        .filter((section) => Array.isArray(grouped[section]) && grouped[section].length)
+        .map((section) => {
+          const entries = grouped[section];
+          const preview = entries.slice(0, 2).map((entry) => `${entry.title}: ${entry.summary || entry.conclusion || "-"}`).join(" · ");
+          const howToRead = section === "scf"
+            ? renderNonAimdScfHowToRead(diag, context.electronicProgress)
+            : ((section === "geometry" || section === "cell")
+              ? renderOptimizationHowToRead(context.ionicProgress, context.curves, Boolean(context.cellOptTask))
+              : "");
+          const cards = entries.map((entry) => `
+            <div class="run-reason-item">
+              <div class="run-summary-kicker">${escapeHtml(formatWhyStatus(String(entry.status || "watch")))}</div>
+              <div style="font-weight:700; line-height:1.5;">${escapeHtml(String(entry.title || "-"))}</div>
+              ${entry.summary ? `<div style="line-height:1.5;">${escapeHtml(String(entry.summary))}</div>` : ""}
+              ${entry.evidence ? `<div class="muted" style="font-size:13px; line-height:1.6;"><strong>Evidence:</strong> ${escapeHtml(String(entry.evidence))}</div>` : ""}
+              ${entry.conclusion ? `<div class="muted" style="font-size:13px; line-height:1.6;">${escapeHtml(String(entry.conclusion))}</div>` : ""}
+              ${entry.suggestion ? `<div class="muted" style="font-size:13px; line-height:1.6; white-space:pre-line;"><strong>Suggested:</strong> ${escapeHtml(String(entry.suggestion))}</div>` : ""}
+            </div>
+          `).join("");
+          return {
+            id: section,
+            label: sectionLabels[section] || section,
+            summary: preview,
+            content: `<div class="run-reason-list">${howToRead}${cards}</div>`,
+          };
+        });
+      if (!sections.length) return "";
+      const activeTab = getRunDiagnosticsTab(sections[0].id, sections);
+      return renderDiagnosticsTabs(sections, activeTab);
+    }
+
     function analysisFileUrl(runId, kind, name) {
       const params = new URLSearchParams();
       params.set("kind", kind);
@@ -3526,6 +4159,7 @@ DASHBOARD_HTML = """<!doctype html>
       const ionicProgress = live.ionic_progress && typeof live.ionic_progress === "object" ? live.ionic_progress : {};
       const artifactReadiness = live.artifact_readiness && typeof live.artifact_readiness === "object" ? live.artifact_readiness : {};
       const vibrationalTask = String(live.task_family || "") === "vibrational_analysis";
+      const cellOptTask = String(cp2kMeta.task_id || "").startsWith("cell_opt_");
       const hasMeaningfulElectronicDetail = Boolean(
         hasDisplayValue(electronicProgress.scf_iteration)
         || hasDisplayValue(electronicProgress.scf_iteration_limit)
@@ -3564,6 +4198,7 @@ DASHBOARD_HTML = """<!doctype html>
       const artifacts = Array.isArray(live.artifacts) ? live.artifacts : [];
       const supportsLiveCurves = Boolean(live.supports_live_curves);
       const supportsStepMetrics = Boolean(live.supports_step_metrics);
+      const geometryOptimizationTask = String(live.task_family || "") === "geometry_optimization";
       const curveSpecs = [
         {key: "energy_points", title: "Energy vs Step", color: "#0f766e", unit: "a.u.", digits: 6, xLabel: "step"},
         {key: "temperature_points", title: "Temperature vs Step", color: "#c2551a", unit: "K", digits: 2, xLabel: "step"},
@@ -3580,6 +4215,10 @@ DASHBOARD_HTML = """<!doctype html>
         {key: "latest_scf_density_change_points", title: "Latest SCF Density Change vs Iteration", color: "#0369a1", unit: "delta", digits: 8, xLabel: "iter"},
       ];
       const curveCharts = curveSpecs
+        .filter((spec) => !(
+          geometryOptimizationTask
+          && ["energy_points", "max_displacement_points", "rms_displacement_points", "max_gradient_points", "rms_gradient_points"].includes(spec.key)
+        ))
         .filter((spec) => Array.isArray(curves[spec.key]) && curves[spec.key].length >= 2)
         .map((spec) => renderTrendChart(curves[spec.key], spec));
       const curveChartsHtml = curveCharts.length
@@ -3844,8 +4483,26 @@ DASHBOARD_HTML = """<!doctype html>
           ["SCF Mean ± Std", (hasDisplayValue(electronicProgress.scf_iteration_mean) || hasDisplayValue(electronicProgress.scf_iteration_std)) ? `${formatNumeric(electronicProgress.scf_iteration_mean, 1)} ± ${formatNumeric(electronicProgress.scf_iteration_std, 1)}` : null],
           ["SCF Outlier Cycles", electronicProgress.scf_iteration_outlier_count],
           ["SCF Outlier Steps", formatListValue(electronicProgress.scf_iteration_outlier_steps)],
+          ["SCF Method", electronicProgress.scf_method],
+          ["Method Conflict", formatConvergenceFlag(electronicProgress.scf_method_conflict)],
+          ["SCF Logic Mode", formatScfDiagnosticMode(electronicProgress.last_scf_diagnostic_mode)],
           ["SCF Mode Counts", formatCountMap(electronicProgress.scf_mode_counts)],
-          ["SCF Pattern", electronicProgress.last_scf_mode],
+          ["SCF Logic Counts", formatCountMap(electronicProgress.scf_diagnostic_mode_counts)],
+          ["SCF Method Counts", formatCountMap(electronicProgress.scf_method_counts)],
+          ["SCF Pattern", formatScfPattern(electronicProgress.last_scf_mode)],
+          ["Last SCF Method", electronicProgress.last_scf_method],
+          ["OUTER_SCF Total", electronicProgress.outer_scf_total],
+          ["OUTER_SCF Fraction", hasDisplayValue(electronicProgress.outer_scf_fraction) ? `${formatNumeric(Number(electronicProgress.outer_scf_fraction) * 100.0, 1)}%` : null],
+          ["SMEARING", electronicProgress.scf_smearing_enabled === true ? "enabled" : (electronicProgress.scf_smearing_enabled === false ? "missing" : null)],
+          ["ELEC_TEMP (K)", formatNumeric(electronicProgress.scf_electronic_temperature_k, 1)],
+          ["ADDED_MOS", formatNumeric(electronicProgress.scf_added_mos, 0)],
+          ["OT MINIMIZER", electronicProgress.ot_minimizer],
+          ["OT PRECONDITIONER", electronicProgress.ot_preconditioner],
+          ["OT LINESEARCH", electronicProgress.ot_linesearch],
+          ["OT ENERGY_GAP", formatNumeric(electronicProgress.ot_energy_gap, 3)],
+          ["DIAG METHOD", electronicProgress.diag_mixing_method],
+          ["DIAG ALPHA", formatNumeric(electronicProgress.diag_alpha, 3)],
+          ["DIAG BUFFER", formatNumeric(electronicProgress.diag_nbuffer, 0)],
           ["Late SCF Rise", formatConvergenceFlag(electronicProgress.scf_late_rise_detected)],
           ["Late SCF Rise From", electronicProgress.scf_late_rise_start_step],
           ["Late SCF Baseline μ", formatNumeric(electronicProgress.scf_late_rise_baseline_mean, 2)],
@@ -3863,7 +4520,7 @@ DASHBOARD_HTML = """<!doctype html>
           ? [
               ["Completed / Target", `${formatNumeric(ionicProgress.current_step)} / ${formatNumeric(ionicProgress.target_steps)}`],
               ["DX (bohr)", formatNumeric(ionicProgress.dx_bohr, 4)],
-              ["Initial Max Force", formatNumeric(ionicProgress.max_force, 6)],
+              ["Initial Max Force", formatNumeric(ionicProgress.initial_max_force, 6)],
               ["Imaginary Modes", formatNumeric(ionicProgress.imaginary_mode_count, 0)],
               ["Quasi-Zero / Expected", `${formatNumeric(ionicProgress.quasi_zero_mode_count, 0)} / ${formatNumeric(ionicProgress.expected_zero_modes, 0)}`],
               ["Frequencies / Expected", `${formatNumeric(ionicProgress.frequency_count, 0)} / ${formatNumeric(ionicProgress.expected_frequency_count, 0)}`],
@@ -3875,35 +4532,32 @@ DASHBOARD_HTML = """<!doctype html>
               ["Enthalpy (kJ/mol)", formatNumeric(live.enthalpy_kj_mol, 3)],
               ["Gibbs (kJ/mol)", formatNumeric(live.gibbs_free_energy_kj_mol, 3)],
             ]
-          : [
-              ["Temperature / Target", `${formatNumeric(ionicProgress.temperature_current_k)} / ${formatNumeric(ionicProgress.temperature_target_k)}`],
-              ["Program Step Time", formatSeconds(live.cpu_time_per_step_median_recent ?? live.cpu_time_per_step)],
-              ["Last Step Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
-              ["Latest dE (a.u.)", formatNumeric(ionicProgress.latest_energy_change_au, 6)],
-              ["Max Force", formatNumeric(ionicProgress.max_force, 6)],
-              ["RMS Force", formatNumeric(ionicProgress.rms_force, 6)],
-              ["Max Step", formatNumeric(ionicProgress.max_displacement, 6)],
-              ["Max Step Limit", formatNumeric(ionicProgress.max_displacement_limit, 6)],
-              ["Step Converged", formatConvergenceFlag(ionicProgress.max_displacement_converged)],
-              ["RMS Step", formatNumeric(ionicProgress.rms_displacement, 6)],
-              ["RMS Step Limit", formatNumeric(ionicProgress.rms_displacement_limit, 6)],
-              ["RMS Step Converged", formatConvergenceFlag(ionicProgress.rms_displacement_converged)],
-              ["Max Gradient", formatNumeric(ionicProgress.max_gradient, 6)],
-              ["Max Gradient Limit", formatNumeric(ionicProgress.max_gradient_limit, 6)],
-              ["Gradient Converged", formatConvergenceFlag(ionicProgress.max_gradient_converged)],
-              ["RMS Gradient", formatNumeric(ionicProgress.rms_gradient, 6)],
-              ["RMS Gradient Limit", formatNumeric(ionicProgress.rms_gradient_limit, 6)],
-              ["RMS Gradient Converged", formatConvergenceFlag(ionicProgress.rms_gradient_converged)],
-              ["Est. Remaining Steps", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
-              ["Stress / Pressure", formatNumeric(ionicProgress.stress_or_pressure_current, 6)],
-              ["Stress / Pressure Limit", formatNumeric(ionicProgress.stress_or_pressure_limit, 6)],
-              ["Stress / Pressure Converged", formatConvergenceFlag(ionicProgress.stress_or_pressure_converged)],
-              ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
-              ["Lattice a/b/c", (hasDisplayValue(ionicProgress.lattice_a) || hasDisplayValue(ionicProgress.lattice_b) || hasDisplayValue(ionicProgress.lattice_c)) ? `${formatNumeric(ionicProgress.lattice_a, 4)} / ${formatNumeric(ionicProgress.lattice_b, 4)} / ${formatNumeric(ionicProgress.lattice_c, 4)}` : null],
-              ["Angles α/β/γ", (hasDisplayValue(ionicProgress.lattice_alpha) || hasDisplayValue(ionicProgress.lattice_beta) || hasDisplayValue(ionicProgress.lattice_gamma)) ? `${formatNumeric(ionicProgress.lattice_alpha, 3)} / ${formatNumeric(ionicProgress.lattice_beta, 3)} / ${formatNumeric(ionicProgress.lattice_gamma, 3)}` : null],
-            ],
+          : null,
         vibrationalTask ? "No displacement signals for this run." : "No ionic progress signals for this run."
       );
+      const optimizationIonicContent = !vibrationalTask ? `
+        ${renderOptimizationStatusSummary(ionicProgress, curves)}
+        ${renderRunKeyGridFromEntries(
+          [
+            ["Current / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
+            ["Program Step Time", formatSeconds(live.cpu_time_per_step_median_recent ?? live.cpu_time_per_step)],
+            ["Last Step Time", formatSeconds(ionicProgress.last_step_duration_seconds ?? live.last_step_duration_seconds)],
+            ["Average Step Time", formatSeconds(ionicProgress.average_step_duration_seconds ?? live.average_step_duration_seconds)],
+            ["Latest dE (Ha)", formatScientific(ionicProgress.latest_energy_change_au, 2)],
+            ["Used Time", formatSeconds(ionicProgress.used_time_seconds)],
+            ["Energy Decrease", formatConvergenceFlag(ionicProgress.energy_decrease)],
+            ["All Converged", formatConvergenceFlag(ionicProgress.all_converged)],
+            ["Est. Remaining Steps", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
+            ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
+          ],
+          "No ionic progress signals for this run."
+        )}
+        ${renderOptimizationStatusCard(ionicProgress, curves)}
+        ${renderOptimizationConvergenceChart(curves, ionicProgress)}
+        ${renderOptimizationEnergyChart(curves, ionicProgress)}
+        ${cellOptTask ? renderCellOptLatticeChart(curves, ionicProgress) : ""}
+      ` : "";
+      const ionicContentFinal = vibrationalTask ? ionicContent : optimizationIonicContent;
       const artifactReadinessGrid = renderRunKeyGridFromEntries(
         [
           ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
@@ -3921,16 +4575,16 @@ DASHBOARD_HTML = """<!doctype html>
         ${artifactItemsHtml}
       `;
       const aimdDiagnosticsHtml = renderAimdDiagnostics(live.aimd_diagnostics);
-      const rawCp2kMetrics = Array.isArray(live.cp2k_metric_results) ? live.cp2k_metric_results : [];
-      const rawCp2kMetricsHtml = rawCp2kMetrics.length
-        ? `<div class="run-key-grid">${rawCp2kMetrics.map(renderRawCp2kMetricItem).join("")}</div>`
+      const nonAimdDiagnosticsHtml = renderNonAimdDiagnostics(live.non_aimd_diagnostics, {electronicProgress, ionicProgress, curves, cellOptTask});
+      const geometryHowToRead = (!vibrationalTask && String(live.task_family || "") === "geometry_optimization")
+        ? renderOptimizationHowToRead(ionicProgress, curves, cellOptTask)
         : "";
       const groupedDiagnosticsFallback = String(live.task_family || "") === "aimd"
         ? "No grouped AIMD diagnostics yet."
         : "No grouped task diagnostics yet.";
+      const groupedDiagnosticsHtml = aimdDiagnosticsHtml || nonAimdDiagnosticsHtml || geometryHowToRead || `<div class='muted'>${groupedDiagnosticsFallback}</div>`;
       const diagnosticsContent = hasLive ? `
-        ${aimdDiagnosticsHtml || `<div class='muted'>${groupedDiagnosticsFallback}</div>`}
-        ${diagnosticsMetricsHtml || rawCp2kMetricsHtml || "<div class='muted'>No additional diagnostics.</div>"}
+        ${groupedDiagnosticsHtml}
       ` : `<div class="muted">No diagnostics yet.</div>`;
 
       const stepRows = stepMetrics.map(item => `
@@ -3964,12 +4618,12 @@ DASHBOARD_HTML = """<!doctype html>
         ? renderRunDetailSection("electronic", "Electronic", "SCF convergence and electronic status.", electronicContent, false)
         : "";
       const ionicSection = ionicProgress.available
-        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Stepwise structural / trajectory progress.", ionicContent, false)
+        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", ionicContentFinal, false)
         : "";
       const artifactSection = (artifactReadiness.available || artifacts.length)
         ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
         : "";
-      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", hasLive ? "Monitor internals and raw structured metrics." : "No diagnostics yet.", diagnosticsContent, false);
+      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", hasLive ? "Diagnostic evidence, interpretation, and how to read it." : "No diagnostics yet.", diagnosticsContent, false);
       const liveCurvesSection = supportsLiveCurves
         ? renderRunDetailSection("live-curves", "Live Curves", "Structured energy, force, SCF, and thermodynamic trends.", curveChartsHtml, false)
         : "";
@@ -3978,14 +4632,14 @@ DASHBOARD_HTML = """<!doctype html>
         : "";
       const detailTabs = [
         (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "Electronic", summary: "SCF convergence and electronic status.", content: electronicContent} : null,
-        ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Stepwise structural and trajectory signals.", content: ionicContent} : null,
+        ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", content: ionicContentFinal} : null,
         (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
-        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Advanced monitor internals and raw structured metrics.", content: diagnosticsContent} : null,
+        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Diagnostic evidence, interpretation, and how to read it.", content: diagnosticsContent} : null,
         supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "Structured energy, force, SCF, and thermodynamic trends.", content: curveChartsHtml} : null,
         supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `${stepMetrics.length} recent ionic step samples recorded.` : "No ionic step samples recorded yet.", content: stepTable} : null,
       ].filter(Boolean);
       const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())
-        ? "diagnostics"
+        ? (geometryOptimizationTask ? "ionic" : "diagnostics")
         : (mainProgressKind === "electronic" ? "electronic" : (mainProgressKind === "artifacts" ? "artifacts" : "ionic"));
       const activeDetailTab = getRunDetailTab(defaultDetailTab, detailTabs);
       const detailTabsPanel = renderRunDetailTabs(detailTabs, activeDetailTab);

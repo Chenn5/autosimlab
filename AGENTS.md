@@ -7,7 +7,8 @@
   - `submit -> queued/running -> live monitor -> postprocessing -> analysis -> writing report`
 - Current development focus:
   - make live monitoring robust across different simulation task types
-  - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path
+  - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path, but `geo_opt`/`cell_opt`/`band`/`pdos`/`vibrational` specs now also surface structured progress and health diagnostics
+  - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
   - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
@@ -22,10 +23,12 @@
   - `python3 scripts/autosimlab-net ...`
 - Local dashboard launcher:
   - `./AutoSimLab Local Testing.command`
+  - `./AutoSimLab Local Testing.app`
 - Local dashboard alias:
   - `./launch_dashboard.command`
 - Remote dashboard launcher:
   - `./AutoSimLab Remote Access.command`
+  - `./AutoSimLab Remote Access.app`
 - Remote dashboard alias:
   - `./launch_mobile_dashboard.command`
 - Stop launcher:

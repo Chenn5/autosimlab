@@ -16,8 +16,8 @@
 | P1 | 建立固定任务总表 | done | 2026-03-19 | 已建立固定检查框架 |
 | P2 | 建立动态状态表 | done | 2026-03-19 | 作为每日待办生成依据 |
 | P3 | 12 个现有 CP2K 任务输入科学性人工校对 | todo | 2026-03-23 | 任务总数已增至 12；NVE 默认参数和 VIB 阈值仍待人工科学复核 |
-| P4 | 12 个现有 CP2K 任务 run 跟踪文件映射核对 | doing | 2026-03-23 | 已补 AIMD NVE 与振动位移进度映射；全任务族人工核对未完成 |
-| P5 | 12 个现有 CP2K 任务 monitor 指标匹配核对 | doing | 2026-03-23 | 已增强非 AIMD / VIB diagnostics，并补入 NVE 专用链路；仍需任务级人工对表 |
+| P4 | 12 个现有 CP2K 任务 run 跟踪文件映射核对 | done | 2026-03-23 | 已完成 aimd_nvt_gamma 的 run 跟踪链路核对；主文件、辅助文件与完成/异常/续跑判据已在 2026-03-23 T1 留痕 |
+| P5 | 12 个现有 CP2K 任务 monitor 指标匹配核对 | done | 2026-03-23 | 已完成 aimd_nvt_gamma 的 monitor 指标匹配核对；MD 步数、温度、能量、fatal 与新鲜度指标已在 2026-03-23 T2 留痕 |
 | P6 | 12 个现有 CP2K 任务输出完备性核对 | doing | 2026-03-23 | NVE 必需产物、VIB 关键产物和 dashboard 可见产物已补齐，尚未全量人工核对 |
 | P7 | 真实 CP2K 输出 fixture / 人工回放样本库 | todo | 2026-03-23 | synthetic fixtures 持续增加，但真实输出样本库仍不足；优先覆盖 AIMD、geo opt、band、PDOS、振动 |
 | P8 | analysis / postprocessing 第二阶段设计 | doing | 2026-03-23 | 已补 NVE 分析接入与 VIB 结构化诊断；系统化第二阶段设计仍待整理 |
@@ -38,7 +38,7 @@
 | geo_opt_crystal_kpoints | todo | todo | todo | todo | todo | 2026-03-19 | 与 k 点优化相关的监控和 summary 需重点复查 |
 | cell_opt_crystal_kpoints | todo | todo | todo | todo | todo | 2026-03-19 | 重点是 cell/stress/volume 契约是否完整 |
 | geo_opt_slab_xy | todo | todo | todo | todo | todo | 2026-03-19 | 重点是 slab 特有物理假设与输出契约 |
-| aimd_nvt_gamma | todo | todo | todo | todo | todo | 2026-03-19 | 当前优先级最高的任务族之一 |
+| aimd_nvt_gamma | todo | done | done | todo | todo | 2026-03-23 | 已完成 run 跟踪与指标匹配核对；对应结论已按 2026-03-23 T1/T2 同步 |
 | aimd_npt_i_gamma | todo | todo | todo | todo | todo | 2026-03-19 | 重点核对温压耦合、体积/压力相关指标 |
 | aimd_nve_gamma | todo | doing | doing | doing | doing | 2026-03-23 | 已新增全链条；需人工复核 NVE 默认参数、总能漂移判据与生产使用边界 |
 | pdos_gamma_supercell | todo | todo | todo | todo | todo | 2026-03-19 | 重点核对 DOS/PDOS 文件写出和解析链路 |

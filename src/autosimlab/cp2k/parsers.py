@@ -106,19 +106,19 @@ def parse_cp2k_main_out(
         else:
             last_scf_status = "inner_loop_max_hit"
             last_scf_steps = last_inner_loop_max
-    geo_step = _last_regex_int(
-        text,
-        r"(?:Informations at step|OPTIMIZATION STEP:|STEP NUMBER)\s+(\d+)",
-    )
-    cell_opt_step = _last_regex_int(
-        text,
-        r"(?:CELL OPTIMIZATION STEP|Informations at step|STEP NUMBER)\s+(\d+)",
-    )
+    geo_step = _last_cp2k_optimization_step(text)
+    cell_opt_step = geo_step
     final_total_energy_au = _last_regex_float(
         text,
         r"ENERGY\|\s+Total FORCE_EVAL.*?([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)",
     )
     scf_cycles = _extract_cp2k_scf_cycles(text, eps_scf=eps_scf)
+    active_cycle = scf_cycles[-1] if scf_cycles and scf_cycles[-1].get("converged") is None else None
+    if active_cycle is not None:
+        last_scf_status = "running"
+        active_steps = _safe_int(active_cycle.get("iterations_count"))
+        if active_steps > 0:
+            last_scf_steps = active_steps
     if last_scf_steps is None and scf_cycles:
         last_cycle_steps = _safe_int(scf_cycles[-1].get("iterations_count"))
         if last_cycle_steps > 0:
@@ -127,6 +127,7 @@ def parse_cp2k_main_out(
     if max_scf and last_scf_steps is not None and max_scf > 0:
         near_max_scf_ratio = float(last_scf_steps) / float(max_scf)
     scf_summary = _summarize_scf_cycles(scf_cycles)
+    scf_context = _detect_cp2k_scf_context(text, scf_cycles)
     optimization_steps = _extract_cp2k_optimization_steps(text)
     optimization_summary = _summarize_optimization_steps(optimization_steps)
     return {
@@ -141,6 +142,7 @@ def parse_cp2k_main_out(
         "final_total_energy_au": final_total_energy_au,
         "scf_cycles": scf_cycles,
         **scf_summary,
+        **scf_context,
         "optimization_steps": optimization_steps,
         **optimization_summary,
         "geo_step_if_detectable": geo_step,
@@ -748,12 +750,9 @@ def _extract_cp2k_scf_cycles(text: str, *, eps_scf: float | None = None) -> list
     active: dict[str, Any] | None = None
     cycle_index = 0
     for raw_line in text.splitlines():
-        if step_match := re.search(
-            r"(?:Informations at step\s*=\s*|OPTIMIZATION STEP:\s*|CELL OPTIMIZATION STEP\s*[:=]\s*|STEP NUMBER\s+)(\d+)",
-            raw_line,
-            flags=re.IGNORECASE,
-        ):
-            current_step = int(step_match.group(1))
+        step_index = _match_cp2k_optimization_step_header(raw_line)
+        if step_index is not None:
+            current_step = step_index
         stripped = raw_line.rstrip()
         upper = stripped.upper()
         if "SCF WAVEFUNCTION OPTIMIZATION" in upper:
@@ -766,6 +765,7 @@ def _extract_cp2k_scf_cycles(text: str, *, eps_scf: float | None = None) -> list
                 "iterations": [],
                 "reported_steps": None,
                 "converged": None,
+                "outer_scf_iterations": 0,
             }
             continue
         iteration = _parse_cp2k_scf_iteration_line(stripped)
@@ -778,8 +778,17 @@ def _extract_cp2k_scf_cycles(text: str, *, eps_scf: float | None = None) -> list
                     "iterations": [],
                     "reported_steps": None,
                     "converged": None,
+                    "outer_scf_iterations": 0,
                 }
             active["iterations"].append(iteration)
+            continue
+        if outer_iter_match := re.search(r"outer\s+SCF\s+iter\s*=\s*(\d+)", stripped, flags=re.IGNORECASE):
+            if active is not None:
+                active["outer_scf_iterations"] = max(_safe_int(active.get("outer_scf_iterations")), _safe_int(outer_iter_match.group(1)))
+            continue
+        if outer_loop_match := re.search(r"outer\s+SCF\s+loop\s+converged\s+in\s+(\d+)\s+iterations?", stripped, flags=re.IGNORECASE):
+            if active is not None:
+                active["outer_scf_iterations"] = max(_safe_int(active.get("outer_scf_iterations")), _safe_int(outer_loop_match.group(1)))
             continue
         if converged_match := re.search(
             r"SCF run converged(?: in\s+(\d+)\s+steps)?",
@@ -794,6 +803,7 @@ def _extract_cp2k_scf_cycles(text: str, *, eps_scf: float | None = None) -> list
                     "iterations": [],
                     "reported_steps": None,
                     "converged": None,
+                    "outer_scf_iterations": 0,
                 }
             reported_steps = _safe_int(converged_match.group(1))
             active["reported_steps"] = reported_steps if reported_steps > 0 else None
@@ -814,6 +824,7 @@ def _extract_cp2k_scf_cycles(text: str, *, eps_scf: float | None = None) -> list
                     "iterations": [],
                     "reported_steps": None,
                     "converged": None,
+                    "outer_scf_iterations": 0,
                 }
             reported_steps = _safe_int(not_converged_match.group(1))
             active["reported_steps"] = reported_steps if reported_steps > 0 else None
@@ -846,6 +857,28 @@ def _parse_cp2k_scf_iteration_line(line: str) -> dict[str, Any] | None:
     if not method or not re.search(r"[A-Za-z]", method):
         return None
     numeric_tail.reverse()
+    method_upper = method.upper()
+    if "/DIAG" in method_upper or "DIAG." in method_upper:
+        charge_residual = numeric_tail[-3] if len(numeric_tail) >= 3 else None
+        energy = numeric_tail[-2] if len(numeric_tail) >= 2 else None
+        return {
+            "iteration": int(parts[0]),
+            "method": method,
+            "density_change": charge_residual,
+            "charge_residual": charge_residual,
+            "energy": energy,
+        }
+    if method_upper.startswith("OT"):
+        density_change = numeric_tail[-3] if len(numeric_tail) >= 5 else (numeric_tail[-2] if len(numeric_tail) >= 2 else None)
+        energy = numeric_tail[-2] if len(numeric_tail) >= 5 else (numeric_tail[-1] if len(numeric_tail) >= 1 else None)
+        energy_change = numeric_tail[-1] if len(numeric_tail) >= 5 else None
+        return {
+            "iteration": int(parts[0]),
+            "method": method,
+            "density_change": density_change,
+            "energy": energy,
+            "energy_change": energy_change,
+        }
     return {
         "iteration": int(parts[0]),
         "method": method,
@@ -859,7 +892,16 @@ def _finalize_cp2k_scf_cycle(raw: dict[str, Any], *, eps_scf: float | None = Non
     energies = [float(item["energy"]) for item in iterations if item.get("energy") is not None]
     density_changes = [float(item["density_change"]) for item in iterations if item.get("density_change") is not None]
     energy_diffs = [curr - prev for prev, curr in zip(energies, energies[1:])]
-    mode = _classify_cp2k_scf_mode(energy_diffs, converged=bool(raw.get("converged")), eps_scf=eps_scf)
+    scf_method = _infer_cp2k_scf_cycle_method(iterations)
+    mode = _classify_cp2k_scf_mode(energy_diffs, converged=raw.get("converged"), eps_scf=eps_scf)
+    diagnostic_mode = _classify_cp2k_scf_diagnostic_mode(
+        method=scf_method,
+        energy_diffs=energy_diffs,
+        density_changes=density_changes,
+        iteration_count=int(raw.get("reported_steps") if raw.get("reported_steps") is not None else len(iterations)),
+        converged=raw.get("converged"),
+        eps_scf=eps_scf,
+    )
     reported_steps = raw.get("reported_steps")
     return {
         "cycle_index": int(raw.get("cycle_index") or 0),
@@ -870,14 +912,18 @@ def _finalize_cp2k_scf_cycle(raw: dict[str, Any], *, eps_scf: float | None = Non
         "final_energy": energies[-1] if energies else None,
         "final_density_change": density_changes[-1] if density_changes else None,
         "last_energy_delta": energy_diffs[-1] if energy_diffs else None,
+        "scf_method": scf_method,
         "mode": mode,
+        "diagnostic_mode": diagnostic_mode,
+        "outer_scf_iterations": _safe_int(raw.get("outer_scf_iterations")) or 0,
+        "outer_scf_triggered": _safe_int(raw.get("outer_scf_iterations")) > 0,
     }
 
 
 def _classify_cp2k_scf_mode(
     energy_diffs: list[float],
     *,
-    converged: bool,
+    converged: bool | None,
     eps_scf: float | None,
 ) -> str | None:
     finite = [float(item) for item in energy_diffs if item is not None]
@@ -892,8 +938,147 @@ def _classify_cp2k_scf_mode(
             return "monotonic_slow"
         return "monotonic"
     if has_pos and has_neg:
-        return "oscillatory_converged" if converged else "oscillatory_unconverged"
+        if converged is True:
+            return "oscillatory_converged"
+        if converged is False:
+            return "oscillatory_unconverged"
+        return "oscillatory_in_progress"
     return "flat"
+
+
+def _infer_cp2k_scf_cycle_method(iterations: list[dict[str, Any]]) -> str | None:
+    methods = [str(item.get("method") or "").upper() for item in iterations]
+    has_ot = any(method.startswith("OT ") or method.startswith("OT") for method in methods)
+    has_diag = any("/DIAG" in method or "DIAG." in method for method in methods)
+    if has_ot and has_diag:
+        return "conflict"
+    if has_ot:
+        return "ot"
+    if has_diag:
+        return "diag"
+    return None
+
+
+def _alternating_ratio(values: list[float]) -> float:
+    if len(values) < 2:
+        return 0.0
+    signs = [1 if item > 0 else (-1 if item < 0 else 0) for item in values]
+    pairs = [(prev, curr) for prev, curr in zip(signs, signs[1:]) if prev and curr]
+    if not pairs:
+        return 0.0
+    changes = sum(1 for prev, curr in pairs if prev != curr)
+    return changes / len(pairs)
+
+
+def _classify_cp2k_scf_diagnostic_mode(
+    *,
+    method: str | None,
+    energy_diffs: list[float],
+    density_changes: list[float],
+    iteration_count: int,
+    converged: bool | None,
+    eps_scf: float | None,
+) -> str | None:
+    finite_energy = [float(item) for item in energy_diffs if item is not None]
+    finite_density = [float(item) for item in density_changes if item is not None]
+    if method == "ot":
+        if converged is None:
+            return "ot_in_progress"
+        has_energy_rise = any(item > 1.0e-10 for item in finite_energy)
+        density_diff = [curr - prev for prev, curr in zip(finite_density, finite_density[1:])]
+        is_density_oscillating = _alternating_ratio(density_diff) > 0.4
+        is_density_stagnant = False
+        if len(finite_density) >= 10:
+            recent = finite_density[-5:]
+            early = finite_density[-10:-5]
+            if early and recent and eps_scf not in {None, 0.0}:
+                is_density_stagnant = statistics.mean(recent) / max(statistics.mean(early), 1.0e-20) > 0.8 and recent[-1] > eps_scf
+        if has_energy_rise:
+            return "ot_energy_rise"
+        if is_density_oscillating:
+            return "ot_density_oscillation"
+        if is_density_stagnant:
+            return "ot_density_stagnation"
+        if iteration_count > 30:
+            return "ot_slow"
+        if converged is False:
+            return "ot_not_converged"
+        return "ot_normal"
+    if method == "diag":
+        if converged is None:
+            return "diag_in_progress"
+        if not finite_energy:
+            return "diag_not_converged" if converged is False else None
+        alternating = _alternating_ratio(finite_energy)
+        early_amp = statistics.mean(abs(item) for item in (finite_energy[: max(2, len(finite_energy) // 2)] or finite_energy))
+        recent_amp = statistics.mean(abs(item) for item in (finite_energy[-max(2, len(finite_energy) // 2) :] or finite_energy))
+        amplitude_growing = recent_amp > early_amp * 1.2 if early_amp > 0 else False
+        amplitude_shrinking = recent_amp < early_amp * 0.8 if early_amp > 0 else False
+        is_oscillating = any(item > 0 for item in finite_energy) and any(item < 0 for item in finite_energy)
+        if is_oscillating and alternating > 0.6 and not amplitude_shrinking:
+            return "diag_charge_sloshing"
+        if is_oscillating and amplitude_growing:
+            return "diag_oscillatory_diverging"
+        if is_oscillating and amplitude_shrinking:
+            return "diag_oscillatory_converging"
+        if iteration_count > 50:
+            return "diag_slow"
+        if converged is True and iteration_count < 30:
+            return "diag_direct_converged"
+        if converged is False:
+            return "diag_not_converged"
+        return "diag_unclassified"
+    if method == "conflict":
+        return "scf_method_conflict"
+    return None
+
+
+def _detect_cp2k_scf_context(text: str, cycles: list[dict[str, Any]]) -> dict[str, Any]:
+    head = "\n".join(text.splitlines()[:1000])
+    cycle_methods = {str(item.get("scf_method") or "").strip() for item in cycles if str(item.get("scf_method") or "").strip()}
+    ot_marker = bool(re.search(r"\bOT\s+(?:DIIS|CG|BROYDEN)\b|^\s*&OT\b", head, flags=re.IGNORECASE | re.MULTILINE))
+    diag_marker = bool(re.search(r"\b(?:P_Mix/Diag\.|Broy\./Diag\.)\b|^\s*&DIAGONALIZATION\b|^\s*ADDED_MOS\b|^\s*&SMEAR", head, flags=re.IGNORECASE | re.MULTILINE))
+    method_conflict = ("ot" in cycle_methods and "diag" in cycle_methods) or ("conflict" in cycle_methods) or (ot_marker and diag_marker and not cycle_methods)
+    scf_method = "unknown"
+    if method_conflict:
+        scf_method = "conflict"
+    elif len(cycle_methods) == 1:
+        scf_method = next(iter(cycle_methods))
+    elif ot_marker and not diag_marker:
+        scf_method = "ot"
+    elif diag_marker and not ot_marker:
+        scf_method = "diag"
+
+    def first_text(pattern: str) -> str | None:
+        match = re.search(pattern, head, flags=re.IGNORECASE | re.MULTILINE)
+        if not match:
+            return None
+        text_value = str(match.group(1) or "").strip()
+        return text_value or None
+
+    def first_int(pattern: str) -> int | None:
+        match = re.search(pattern, head, flags=re.IGNORECASE | re.MULTILINE)
+        return _safe_int(match.group(1)) if match else None
+
+    def first_float(pattern: str) -> float | None:
+        match = re.search(pattern, head, flags=re.IGNORECASE | re.MULTILINE)
+        return _safe_float(match.group(1)) if match else None
+
+    smearing_enabled = bool(re.search(r"^\s*&SMEAR", head, flags=re.IGNORECASE | re.MULTILINE))
+    return {
+        "scf_method": scf_method,
+        "scf_method_conflict": method_conflict,
+        "scf_smearing_enabled": smearing_enabled,
+        "scf_electronic_temperature_k": first_float(r"^\s*ELECTRONIC_TEMPERATURE(?:\s*\[K\])?\s+([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)"),
+        "scf_added_mos": first_int(r"^\s*ADDED_MOS\s+(\d+)\b"),
+        "ot_minimizer": first_text(r"^\s*MINIMIZER\s+([A-Za-z0-9_.+-]+)\s*$"),
+        "ot_preconditioner": first_text(r"^\s*PRECONDITIONER\s+([A-Za-z0-9_.+-]+)\s*$"),
+        "ot_linesearch": first_text(r"^\s*LINESEARCH\s+([A-Za-z0-9_.+-]+)\s*$"),
+        "ot_energy_gap": first_float(r"^\s*ENERGY_GAP\s+([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)"),
+        "diag_mixing_method": first_text(r"^\s*METHOD\s+([A-Za-z0-9_.+-]+)\s*$"),
+        "diag_alpha": first_float(r"^\s*ALPHA\s+([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)"),
+        "diag_nbuffer": first_int(r"^\s*(?:NBUFFER|NBROYDEN)\s+(\d+)\b"),
+    }
 
 
 def _summarize_scf_cycles(cycles: list[dict[str, Any]]) -> dict[str, Any]:
@@ -910,12 +1095,22 @@ def _summarize_scf_cycles(cycles: list[dict[str, Any]]) -> dict[str, Any]:
             if _safe_float(item.get("iterations_count")) is not None and float(item["iterations_count"]) > threshold
         ]
     mode_counts: dict[str, int] = {}
+    diagnostic_mode_counts: dict[str, int] = {}
+    method_counts: dict[str, int] = {}
     for item in cycles:
         mode = str(item.get("mode") or "").strip()
         if mode:
             mode_counts[mode] = mode_counts.get(mode, 0) + 1
+        diagnostic_mode = str(item.get("diagnostic_mode") or "").strip()
+        if diagnostic_mode:
+            diagnostic_mode_counts[diagnostic_mode] = diagnostic_mode_counts.get(diagnostic_mode, 0) + 1
+        method = str(item.get("scf_method") or "").strip()
+        if method:
+            method_counts[method] = method_counts.get(method, 0) + 1
     last = cycles[-1] if cycles else {}
     late_rise = _summarize_scf_late_rise(cycles)
+    outer_scf_total = sum(1 for item in cycles if item.get("outer_scf_triggered"))
+    outer_scf_iteration_total = sum(_safe_int(item.get("outer_scf_iterations")) for item in cycles)
     return {
         "scf_cycle_count": len(cycles),
         "scf_not_converged_count": sum(1 for item in cycles if item.get("converged") is False),
@@ -925,10 +1120,17 @@ def _summarize_scf_cycles(cycles: list[dict[str, Any]]) -> dict[str, Any]:
         "scf_iteration_outlier_count": len(outlier_steps),
         "scf_iteration_outlier_steps": outlier_steps,
         "scf_mode_counts": mode_counts,
+        "scf_diagnostic_mode_counts": diagnostic_mode_counts,
+        "scf_method_counts": method_counts,
+        "last_scf_method": last.get("scf_method"),
         "last_scf_mode": last.get("mode"),
+        "last_scf_diagnostic_mode": last.get("diagnostic_mode"),
         "last_scf_density_change": last.get("final_density_change"),
         "last_scf_energy": last.get("final_energy"),
         "last_scf_energy_delta": last.get("last_energy_delta"),
+        "outer_scf_total": outer_scf_total,
+        "outer_scf_iteration_total": outer_scf_iteration_total,
+        "outer_scf_fraction": (outer_scf_total / len(cycles)) if cycles else None,
         **late_rise,
     }
 
@@ -972,10 +1174,15 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
     current: dict[str, Any] | None = None
     rms_flag_context: str | None = None
     for raw_line in text.splitlines():
-        if header_match := re.search(r"Informations at step\s*=\s*(\d+)", raw_line, flags=re.IGNORECASE):
+        step_index = _match_cp2k_optimization_step_header(raw_line)
+        if step_index is not None:
+            if current is not None and _safe_int(current.get("step_number")) == step_index:
+                continue
             if current is not None:
-                steps.append(current)
-            current = {"step_number": int(header_match.group(1))}
+                finalized = _finalize_cp2k_optimization_step(current)
+                if _optimization_step_has_payload(finalized):
+                    steps.append(finalized)
+            current = {"step_number": int(step_index)}
             rms_flag_context = None
             continue
         if current is None:
@@ -983,7 +1190,19 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
         line = raw_line.strip()
         if not line:
             continue
+        text_value = _extract_rhs_text(line, "Optimization Method")
+        if text_value:
+            current["opt_method"] = text_value
+            continue
+        text_value = _extract_opt_rhs_text(line, "Optimization method")
+        if text_value:
+            current["opt_method"] = text_value
+            continue
         value = _extract_rhs_float(line, "Total Energy")
+        if value is not None:
+            current["total_energy"] = value
+            continue
+        value = _extract_opt_rhs_float(line, "Total energy [hartree]")
         if value is not None:
             current["total_energy"] = value
             continue
@@ -991,11 +1210,34 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
         if value is not None:
             current["energy_change"] = value
             continue
+        value = _extract_opt_rhs_float(line, "Effective energy change [hartree]")
+        if value is not None:
+            current["energy_change"] = value
+            continue
+        flag = _extract_rhs_flag(line, "Decrease expected")
+        if flag is not None:
+            current["energy_decrease"] = flag
+            continue
+        flag = _extract_opt_rhs_flag(line, "Decrease in energy")
+        if flag is not None:
+            current["energy_decrease"] = flag
+            continue
         value = _extract_rhs_float(line, "Used time")
         if value is not None:
             current["wall_time"] = value
+            current["used_time"] = value
+            continue
+        value = _extract_opt_rhs_float(line, "Used time [s]")
+        if value is not None:
+            current["wall_time"] = value
+            current["used_time"] = value
             continue
         value = _extract_rhs_float(line, "Max. step size")
+        if value is not None:
+            current["max_displacement"] = value
+            rms_flag_context = None
+            continue
+        value = _extract_opt_rhs_float(line, "Maximum step size")
         if value is not None:
             current["max_displacement"] = value
             rms_flag_context = None
@@ -1005,7 +1247,17 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
             current["rms_displacement"] = value
             rms_flag_context = "disp"
             continue
+        value = _extract_opt_rhs_float(line, "RMS step size")
+        if value is not None:
+            current["rms_displacement"] = value
+            rms_flag_context = "disp"
+            continue
         value = _extract_rhs_float(line, "Max. gradient")
+        if value is not None:
+            current["max_gradient"] = value
+            rms_flag_context = None
+            continue
+        value = _extract_opt_rhs_float(line, "Maximum gradient")
         if value is not None:
             current["max_gradient"] = value
             rms_flag_context = None
@@ -1015,12 +1267,27 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
             current["rms_gradient"] = value
             rms_flag_context = "grad"
             continue
+        value = _extract_opt_rhs_float(line, "RMS gradient")
+        if value is not None:
+            current["rms_gradient"] = value
+            rms_flag_context = "grad"
+            continue
         value = _extract_rhs_float(line, "Max. pressure change")
         if value is not None:
             current["stress_or_pressure"] = value
             rms_flag_context = None
             continue
+        value = _extract_opt_rhs_float(line, "Pressure deviation [GPa]")
+        if value is not None:
+            current["stress_or_pressure"] = value
+            current["pressure_deviation_gpa"] = value
+            rms_flag_context = None
+            continue
         value = _extract_rhs_float(line, "Conv. limit for step")
+        if value is not None:
+            current["max_displacement_limit"] = value
+            continue
+        value = _extract_opt_rhs_float(line, "Convergence limit for maximum step size")
         if value is not None:
             current["max_displacement_limit"] = value
             continue
@@ -1028,9 +1295,18 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
         if value is not None:
             current["max_gradient_limit"] = value
             continue
+        value = _extract_opt_rhs_float(line, "Convergence limit for maximum gradient")
+        if value is not None:
+            current["max_gradient_limit"] = value
+            continue
         value = _extract_rhs_float(line, "Conv. limit for pres")
         if value is not None:
             current["stress_or_pressure_limit"] = value
+            continue
+        value = _extract_opt_rhs_float(line, "Pressure tolerance [GPa]")
+        if value is not None:
+            current["stress_or_pressure_limit"] = value
+            current["pressure_tolerance_gpa"] = value
             continue
         value = _extract_rhs_float(line, "Conv. limit for RMS")
         if value is not None:
@@ -1039,7 +1315,19 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
             elif rms_flag_context == "grad":
                 current["rms_gradient_limit"] = value
             continue
+        value = _extract_opt_rhs_float(line, "Convergence limit for RMS step size")
+        if value is not None:
+            current["rms_displacement_limit"] = value
+            continue
+        value = _extract_opt_rhs_float(line, "Convergence limit for RMS gradient")
+        if value is not None:
+            current["rms_gradient_limit"] = value
+            continue
         flag = _extract_rhs_flag(line, "Convergence in step")
+        if flag is not None:
+            current["max_displacement_converged"] = flag
+            continue
+        flag = _extract_opt_rhs_flag(line, "Maximum step size is converged")
         if flag is not None:
             current["max_displacement_converged"] = flag
             continue
@@ -1047,7 +1335,15 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
         if flag is not None:
             current["max_gradient_converged"] = flag
             continue
+        flag = _extract_opt_rhs_flag(line, "Maximum gradient is converged")
+        if flag is not None:
+            current["max_gradient_converged"] = flag
+            continue
         flag = _extract_rhs_flag(line, "Convergence in press")
+        if flag is not None:
+            current["stress_or_pressure_converged"] = flag
+            continue
+        flag = _extract_opt_rhs_flag(line, "Pressure is converged")
         if flag is not None:
             current["stress_or_pressure_converged"] = flag
             continue
@@ -1058,15 +1354,41 @@ def _extract_cp2k_optimization_steps(text: str) -> list[dict[str, Any]]:
             elif rms_flag_context == "grad":
                 current["rms_gradient_converged"] = flag
             continue
+        flag = _extract_opt_rhs_flag(line, "RMS step size is converged")
+        if flag is not None:
+            current["rms_displacement_converged"] = flag
+            continue
+        flag = _extract_opt_rhs_flag(line, "RMS gradient is converged")
+        if flag is not None:
+            current["rms_gradient_converged"] = flag
+            continue
+        value = _extract_cell_vector_length(line, "a")
+        if value is not None:
+            current["lattice_a"] = value
+            continue
+        value = _extract_cell_vector_length(line, "b")
+        if value is not None:
+            current["lattice_b"] = value
+            continue
+        value = _extract_cell_vector_length(line, "c")
+        if value is not None:
+            current["lattice_c"] = value
+            continue
+        value = _extract_cell_volume(line)
+        if value is not None:
+            current["volume"] = value
+            continue
     if current is not None:
-        steps.append(current)
+        finalized = _finalize_cp2k_optimization_step(current)
+        if _optimization_step_has_payload(finalized):
+            steps.append(finalized)
     return steps
 
 
 def _summarize_optimization_steps(steps: list[dict[str, Any]]) -> dict[str, Any]:
     latest = steps[-1] if steps else {}
-    latest_all_converged = None
-    if latest:
+    latest_all_converged = latest.get("all_converged") if latest else None
+    if latest and latest_all_converged is None:
         flags = [
             latest.get("max_displacement_converged"),
             latest.get("rms_displacement_converged"),
@@ -1082,18 +1404,26 @@ def _summarize_optimization_steps(steps: list[dict[str, Any]]) -> dict[str, Any]
         "optimization_step_count": len(steps),
         "optimization_latest_step": latest.get("step_number"),
         "optimization_latest_all_converged": latest_all_converged,
+        "optimization_latest_opt_method": latest.get("opt_method"),
         "optimization_latest_energy": latest.get("total_energy"),
         "optimization_latest_energy_change": latest.get("energy_change"),
+        "optimization_latest_energy_decrease": latest.get("energy_decrease"),
+        "optimization_latest_used_time": latest.get("used_time"),
         "optimization_latest_max_displacement": latest.get("max_displacement"),
         "optimization_latest_rms_displacement": latest.get("rms_displacement"),
         "optimization_latest_max_gradient": latest.get("max_gradient"),
         "optimization_latest_rms_gradient": latest.get("rms_gradient"),
         "optimization_latest_stress_or_pressure": latest.get("stress_or_pressure"),
+        "optimization_latest_stress_or_pressure_limit": latest.get("stress_or_pressure_limit"),
         "optimization_latest_max_displacement_converged": latest.get("max_displacement_converged"),
         "optimization_latest_rms_displacement_converged": latest.get("rms_displacement_converged"),
         "optimization_latest_max_gradient_converged": latest.get("max_gradient_converged"),
         "optimization_latest_rms_gradient_converged": latest.get("rms_gradient_converged"),
         "optimization_latest_stress_or_pressure_converged": latest.get("stress_or_pressure_converged"),
+        "optimization_latest_volume": latest.get("volume"),
+        "optimization_latest_lattice_a": latest.get("lattice_a"),
+        "optimization_latest_lattice_b": latest.get("lattice_b"),
+        "optimization_latest_lattice_c": latest.get("lattice_c"),
     }
 
 
@@ -1111,6 +1441,125 @@ def _extract_rhs_flag(line: str, label: str) -> bool | None:
     if not match:
         return None
     return match.group(1).upper() == "YES"
+
+
+def _extract_rhs_text(line: str, label: str) -> str | None:
+    match = re.search(rf"^\s*{re.escape(label)}\s*=\s*(.+?)\s*$", line, flags=re.IGNORECASE)
+    if not match:
+        return None
+    text = str(match.group(1) or "").strip()
+    return text or None
+
+
+def _extract_opt_rhs_float(line: str, label: str) -> float | None:
+    match = re.search(
+        rf"^\s*OPT\|\s+{re.escape(label)}\s+([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)\s*$",
+        line,
+        flags=re.IGNORECASE,
+    )
+    return _safe_float(match.group(1)) if match else None
+
+
+def _extract_opt_rhs_flag(line: str, label: str) -> bool | None:
+    match = re.search(rf"^\s*OPT\|\s+{re.escape(label)}\s+(YES|NO)\s*$", line, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return match.group(1).upper() == "YES"
+
+
+def _extract_opt_rhs_text(line: str, label: str) -> str | None:
+    match = re.search(rf"^\s*OPT\|\s+{re.escape(label)}\s+(.+?)\s*$", line, flags=re.IGNORECASE)
+    if not match:
+        return None
+    text = str(match.group(1) or "").strip()
+    return text or None
+
+
+def _extract_cell_vector_length(line: str, axis: str) -> float | None:
+    match = re.search(
+        rf"^\s*CELL\|\s+Vector\s+{re.escape(axis)}\b.*?\|{re.escape(axis)}\|\s*=\s*([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)\s*$",
+        line,
+        flags=re.IGNORECASE,
+    )
+    return _safe_float(match.group(1)) if match else None
+
+
+def _extract_cell_volume(line: str) -> float | None:
+    match = re.search(
+        r"^\s*CELL\|\s+Volume\s+\[angstrom\^3\]\s*=\s*([+-]?\d+(?:\.\d+)?(?:[EeDd][+-]?\d+)?)\s*$",
+        line,
+        flags=re.IGNORECASE,
+    )
+    return _safe_float(match.group(1)) if match else None
+
+
+def _match_cp2k_optimization_step_header(raw_line: str) -> int | None:
+    match = re.search(
+        r"(?:Informations at step\s*=\s*|OPTIMIZATION STEP:\s*|CELL OPTIMIZATION STEP\s*[:=]\s*|STEP NUMBER\s+|OPT\|\s+Step number\s+)(\d+)",
+        raw_line,
+        flags=re.IGNORECASE,
+    )
+    return int(match.group(1)) if match else None
+
+
+def _last_cp2k_optimization_step(text: str) -> int | None:
+    last: int | None = None
+    for raw_line in text.splitlines():
+        step = _match_cp2k_optimization_step_header(raw_line)
+        if step is not None:
+            last = step
+    return last
+
+
+def _finalize_cp2k_optimization_step(step: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(step)
+    convergence: dict[str, dict[str, Any]] = {}
+    mapping = [
+        ("max_step", "max_displacement", "max_displacement_limit", "max_displacement_converged"),
+        ("rms_step", "rms_displacement", "rms_displacement_limit", "rms_displacement_converged"),
+        ("max_grad", "max_gradient", "max_gradient_limit", "max_gradient_converged"),
+        ("rms_grad", "rms_gradient", "rms_gradient_limit", "rms_gradient_converged"),
+    ]
+    for key, value_key, limit_key, converged_key in mapping:
+        if any(payload.get(name) is not None for name in (value_key, limit_key, converged_key)):
+            convergence[key] = {
+                "value": payload.get(value_key),
+                "limit": payload.get(limit_key),
+                "converged": payload.get(converged_key),
+            }
+    if any(payload.get(name) is not None for name in ("pressure_deviation_gpa", "pressure_tolerance_gpa", "stress_or_pressure_converged")):
+        convergence["pressure"] = {
+            "value": payload.get("pressure_deviation_gpa", payload.get("stress_or_pressure")),
+            "limit": payload.get("pressure_tolerance_gpa", payload.get("stress_or_pressure_limit")),
+            "converged": payload.get("stress_or_pressure_converged"),
+        }
+    payload["convergence"] = convergence
+    flags = [
+        item["converged"]
+        for item in convergence.values()
+        if isinstance(item, dict) and item.get("converged") is not None
+    ]
+    payload["all_converged"] = all(bool(item) for item in flags) if flags else None
+    return payload
+
+
+def _optimization_step_has_payload(step: dict[str, Any]) -> bool:
+    meaningful_keys = (
+        "opt_method",
+        "total_energy",
+        "energy_change",
+        "used_time",
+        "max_displacement",
+        "rms_displacement",
+        "max_gradient",
+        "rms_gradient",
+        "stress_or_pressure",
+        "volume",
+        "lattice_a",
+        "lattice_b",
+        "lattice_c",
+    )
+    return any(step.get(key) is not None for key in meaningful_keys) or bool(step.get("convergence"))
 
 
 def _extract_cp2k_band_rows(text: str) -> list[dict[str, Any]]:
@@ -1566,10 +2015,29 @@ def _empty_main_out_payload() -> dict[str, Any]:
         "scf_iteration_outlier_count": 0,
         "scf_iteration_outlier_steps": [],
         "scf_mode_counts": {},
+        "scf_diagnostic_mode_counts": {},
+        "scf_method_counts": {},
+        "scf_method": "unknown",
+        "scf_method_conflict": False,
+        "scf_smearing_enabled": False,
+        "scf_electronic_temperature_k": None,
+        "scf_added_mos": None,
+        "ot_minimizer": None,
+        "ot_preconditioner": None,
+        "ot_linesearch": None,
+        "ot_energy_gap": None,
+        "diag_mixing_method": None,
+        "diag_alpha": None,
+        "diag_nbuffer": None,
+        "last_scf_method": None,
         "last_scf_mode": None,
+        "last_scf_diagnostic_mode": None,
         "last_scf_density_change": None,
         "last_scf_energy": None,
         "last_scf_energy_delta": None,
+        "outer_scf_total": 0,
+        "outer_scf_iteration_total": 0,
+        "outer_scf_fraction": None,
         "scf_late_rise_detected": False,
         "scf_late_rise_start_step": None,
         "scf_late_rise_baseline_mean": None,
@@ -1579,18 +2047,26 @@ def _empty_main_out_payload() -> dict[str, Any]:
         "optimization_step_count": 0,
         "optimization_latest_step": None,
         "optimization_latest_all_converged": None,
+        "optimization_latest_opt_method": None,
         "optimization_latest_energy": None,
         "optimization_latest_energy_change": None,
+        "optimization_latest_energy_decrease": None,
+        "optimization_latest_used_time": None,
         "optimization_latest_max_displacement": None,
         "optimization_latest_rms_displacement": None,
         "optimization_latest_max_gradient": None,
         "optimization_latest_rms_gradient": None,
         "optimization_latest_stress_or_pressure": None,
+        "optimization_latest_stress_or_pressure_limit": None,
         "optimization_latest_max_displacement_converged": None,
         "optimization_latest_rms_displacement_converged": None,
         "optimization_latest_max_gradient_converged": None,
         "optimization_latest_rms_gradient_converged": None,
         "optimization_latest_stress_or_pressure_converged": None,
+        "optimization_latest_volume": None,
+        "optimization_latest_lattice_a": None,
+        "optimization_latest_lattice_b": None,
+        "optimization_latest_lattice_c": None,
         "geo_step_if_detectable": None,
         "cell_opt_step_if_detectable": None,
         "timing_summary_if_present": None,

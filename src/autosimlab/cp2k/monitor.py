@@ -316,13 +316,37 @@ class Cp2kMonitorService:
         not_converged_count = _safe_int(values.get("scf_not_converged_count"))
         outlier_count = _safe_int(values.get("scf_iteration_outlier_count"))
         last_mode = str(values.get("last_scf_mode") or "").strip()
+        diagnostic_mode = str(values.get("last_scf_diagnostic_mode") or "").strip()
+        method_conflict = bool(values.get("scf_method_conflict"))
+        outer_scf_total = _safe_int(values.get("outer_scf_total"))
+        smearing_enabled = bool(values.get("scf_smearing_enabled")) if values.get("scf_smearing_enabled") is not None else None
+        electronic_temperature = _safe_float(values.get("scf_electronic_temperature_k"))
+        added_mos = _safe_int(values.get("scf_added_mos"))
         late_rise_detected = bool(values.get("scf_late_rise_detected"))
         if not_converged_count > 0:
             status = "stop"
             reasons.append("Detected unconverged SCF cycles.")
-        elif late_rise_detected or last_mode in {"oscillatory_converged", "oscillatory_unconverged", "monotonic_slow"} or outlier_count > 0:
+        elif (
+            method_conflict
+            or diagnostic_mode in {
+                "ot_energy_rise",
+                "ot_density_oscillation",
+                "ot_density_stagnation",
+                "ot_slow",
+                "diag_charge_sloshing",
+                "diag_oscillatory_diverging",
+                "diag_slow",
+            }
+            or late_rise_detected
+            or last_mode in {"oscillatory_converged", "oscillatory_unconverged", "oscillatory_in_progress", "monotonic_slow"}
+            or outlier_count > 0
+            or outer_scf_total > 3
+            or (values.get("scf_method") == "diag" and smearing_enabled is False)
+            or (values.get("scf_method") == "diag" and electronic_temperature is not None and (electronic_temperature < 100.0 or electronic_temperature > 1000.0))
+            or (values.get("scf_method") == "diag" and added_mos > 0 and added_mos < 10)
+        ):
             status = "warn"
-            reasons.append("SCF convergence quality shows oscillation, slow decay, iteration outliers, or late-stage iteration growth.")
+            reasons.append("SCF convergence quality shows method-specific warning signals, iteration outliers, or problematic parameter choices.")
         return MetricEvaluation(
             metric_id="shared_scf_diagnostics",
             what="SCF 收敛健康检查",
@@ -580,8 +604,11 @@ def _summarize_non_aimd_opt_steps(steps: list[dict[str, Any]], *, include_stress
     )
     return {
         "current_step": current_step or None,
+        "latest_opt_method": latest.get("opt_method"),
         "latest_energy_au": latest.get("total_energy"),
         "latest_energy_change_au": latest.get("energy_change"),
+        "latest_energy_decrease": latest.get("energy_decrease"),
+        "latest_used_time_seconds": latest.get("used_time") if latest.get("used_time") is not None else latest.get("wall_time"),
         "latest_max_displacement": latest.get("max_displacement"),
         "latest_rms_displacement": latest.get("rms_displacement"),
         "latest_max_gradient": latest.get("max_gradient"),
@@ -591,14 +618,18 @@ def _summarize_non_aimd_opt_steps(steps: list[dict[str, Any]], *, include_stress
         "latest_max_gradient_limit": latest.get("max_gradient_limit"),
         "latest_rms_gradient_limit": latest.get("rms_gradient_limit"),
         "latest_stress_or_pressure": latest.get("stress_or_pressure"),
+        "latest_stress_or_pressure_limit": latest.get("stress_or_pressure_limit"),
         "latest_all_converged": latest_all_converged,
         "latest_unconverged_metrics": unconverged_metrics,
         "latest_max_displacement_converged": latest.get("max_displacement_converged"),
         "latest_rms_displacement_converged": latest.get("rms_displacement_converged"),
         "latest_max_gradient_converged": latest.get("max_gradient_converged"),
         "latest_rms_gradient_converged": latest.get("rms_gradient_converged"),
-        "latest_stress_or_pressure_limit": latest.get("stress_or_pressure_limit"),
         "latest_stress_or_pressure_converged": latest.get("stress_or_pressure_converged"),
+        "latest_volume": latest.get("volume"),
+        "latest_a": latest.get("lattice_a"),
+        "latest_b": latest.get("lattice_b"),
+        "latest_c": latest.get("lattice_c"),
         "energy_oscillation_ratio": oscillation_ratio,
         "energy_pattern": energy_pattern,
         "max_energy_increase_au": max_increase,
