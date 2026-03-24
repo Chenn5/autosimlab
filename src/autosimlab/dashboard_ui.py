@@ -528,11 +528,23 @@ DASHBOARD_HTML = """<!doctype html>
       display: flex;
       flex-direction: column;
       gap: 8px;
+      min-width: 0;
     }
 
     .form-label {
       color: var(--text-muted);
       font-size: 13px;
+      font-weight: 600;
+    }
+
+    .form-value {
+      min-width: 0;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .form-value-strong {
       font-weight: 600;
     }
 
@@ -5170,30 +5182,31 @@ DASHBOARD_HTML = """<!doctype html>
       renderCp2kParameterOverrides(preview);
       renderCp2kParameterValidation();
       updateElementText(els.cp2kScriptPreview, preview?.script_content || "No generated submit script preview yet.");
+      const renderPreviewValue = (value, strong = false) => `<div class="form-value${strong ? " form-value-strong" : ""}">${escapeHtml(value ?? "-")}</div>`;
       const previewHtml = selectedTask ? `
-        <div class="form-group"><span class="form-label">Task ID</span><div style="font-weight:600">${escapeHtml(selectedTask.task_id)}</div></div>
-        <div class="form-group"><span class="form-label">Display Name</span><div>${escapeHtml(selectedTask.display_name || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Task Selection</span><div>${escapeHtml(preview?.task_selection ? `${preview.task_selection.mode} · ${preview.task_selection.confidence}` : (selectedTaskValue === "__auto__" ? "Auto will choose after preview." : "manual"))}</div></div>
-        <div class="form-group"><span class="form-label">Task Intent</span><div>${escapeHtml(preview?.task_selection?.intent_label || (els.cp2kTaskIntentSelect.value || "auto"))}</div></div>
-        <div class="form-group"><span class="form-label">Summary</span><div>${escapeHtml(selectedTask.summary || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Recommended Queue</span><div>${escapeHtml(cp2kProfile?.recommended_now?.queue || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Required Fields</span><div>${escapeHtml((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Applicability</span><div>${escapeHtml(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div></div>
-        <div class="form-group"><span class="form-label">Structure</span><div>${escapeHtml(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div></div>
-        <div class="form-group"><span class="form-label">Applied PBC</span><div>${escapeHtml(preview?.periodicity_recommendation?.applied_periodicity || preview?.structure_summary?.periodicity || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Recommended PBC</span><div>${escapeHtml(preview?.periodicity_recommendation?.recommended_periodicity || "-")}</div></div>
-        <div class="form-group"><span class="form-label">PBC Reason</span><div>${escapeHtml((preview?.periodicity_recommendation?.reasons || []).join(" ") || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Material Profile</span><div>${escapeHtml(preview?.material_profile ? `${preview.material_profile.label} (${preview.material_profile.auto_selected ? "auto" : "manual"})` : "-")}</div></div>
-        <div class="form-group"><span class="form-label">Material Reasons</span><div>${escapeHtml((preview?.material_profile?.reasons || []).join(" ") || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Task Fit</span><div>${escapeHtml(preview?.task_advice ? `${preview.task_advice.fit_label} (${preview.task_advice.fit})` : "-")}</div></div>
-        <div class="form-group"><span class="form-label">Task Advice</span><div>${escapeHtml((preview?.task_advice?.reasons || []).join(" ") || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Alternative Tasks</span><div>${escapeHtml((preview?.task_advice?.alternatives || []).map(item => `${item.task_id}: ${item.reason}`).join(" | ") || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Precision Tier</span><div>${escapeHtml(preview?.precision_policy?.label || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Suggested K-Mesh</span><div>${escapeHtml(preview?.structure_summary?.suggested_k_mesh || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Target K Spacing</span><div>${escapeHtml(preview?.structure_summary?.target_k_spacing_ang_inv || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Default Accuracy</span><div>${escapeHtml(preview?.precision_policy ? `CUTOFF ${preview.precision_policy.cutoff_ry} Ry · REL_CUTOFF ${preview.precision_policy.rel_cutoff_ry} Ry · MAX_SCF ${preview.precision_policy.max_scf}` : "-")}</div></div>
-        <div class="form-group"><span class="form-label">Preview Queue</span><div>${escapeHtml(preview?.queue || els.cp2kQueueSelect.value || "-")}</div></div>
-        <div class="form-group"><span class="form-label">Preview Walltime</span><div>${escapeHtml(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div></div>
+        <div class="form-group"><span class="form-label">Task ID</span>${renderPreviewValue(selectedTask.task_id, true)}</div>
+        <div class="form-group"><span class="form-label">Display Name</span>${renderPreviewValue(selectedTask.display_name || "-")}</div>
+        <div class="form-group"><span class="form-label">Task Selection</span>${renderPreviewValue(preview?.task_selection ? `${preview.task_selection.mode} · ${preview.task_selection.confidence}` : (selectedTaskValue === "__auto__" ? "Auto will choose after preview." : "manual"))}</div>
+        <div class="form-group"><span class="form-label">Task Intent</span>${renderPreviewValue(preview?.task_selection?.intent_label || (els.cp2kTaskIntentSelect.value || "auto"))}</div>
+        <div class="form-group"><span class="form-label">Summary</span>${renderPreviewValue(selectedTask.summary || "-")}</div>
+        <div class="form-group"><span class="form-label">Recommended Queue</span>${renderPreviewValue(cp2kProfile?.recommended_now?.queue || "-")}</div>
+        <div class="form-group"><span class="form-label">Required Fields</span>${renderPreviewValue((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Applicability</span>${renderPreviewValue(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div>
+        <div class="form-group"><span class="form-label">Structure</span>${renderPreviewValue(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div>
+        <div class="form-group"><span class="form-label">Applied PBC</span>${renderPreviewValue(preview?.periodicity_recommendation?.applied_periodicity || preview?.structure_summary?.periodicity || "-")}</div>
+        <div class="form-group"><span class="form-label">Recommended PBC</span>${renderPreviewValue(preview?.periodicity_recommendation?.recommended_periodicity || "-")}</div>
+        <div class="form-group"><span class="form-label">PBC Reason</span>${renderPreviewValue((preview?.periodicity_recommendation?.reasons || []).join(" ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Material Profile</span>${renderPreviewValue(preview?.material_profile ? `${preview.material_profile.label} (${preview.material_profile.auto_selected ? "auto" : "manual"})` : "-")}</div>
+        <div class="form-group"><span class="form-label">Material Reasons</span>${renderPreviewValue((preview?.material_profile?.reasons || []).join(" ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Task Fit</span>${renderPreviewValue(preview?.task_advice ? `${preview.task_advice.fit_label} (${preview.task_advice.fit})` : "-")}</div>
+        <div class="form-group"><span class="form-label">Task Advice</span>${renderPreviewValue((preview?.task_advice?.reasons || []).join(" ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Alternative Tasks</span>${renderPreviewValue((preview?.task_advice?.alternatives || []).map(item => `${item.task_id}: ${item.reason}`).join(" | ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Precision Tier</span>${renderPreviewValue(preview?.precision_policy?.label || "-")}</div>
+        <div class="form-group"><span class="form-label">Suggested K-Mesh</span>${renderPreviewValue(preview?.structure_summary?.suggested_k_mesh || "-")}</div>
+        <div class="form-group"><span class="form-label">Target K Spacing</span>${renderPreviewValue(preview?.structure_summary?.target_k_spacing_ang_inv || "-")}</div>
+        <div class="form-group"><span class="form-label">Default Accuracy</span>${renderPreviewValue(preview?.precision_policy ? `CUTOFF ${preview.precision_policy.cutoff_ry} Ry · REL_CUTOFF ${preview.precision_policy.rel_cutoff_ry} Ry · MAX_SCF ${preview.precision_policy.max_scf}` : "-")}</div>
+        <div class="form-group"><span class="form-label">Preview Queue</span>${renderPreviewValue(preview?.queue || els.cp2kQueueSelect.value || "-")}</div>
+        <div class="form-group"><span class="form-label">Preview Walltime</span>${renderPreviewValue(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div>
       ` : `<div class="muted">Select a CP2K task to see its requirements.</div>`;
       updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
     }
