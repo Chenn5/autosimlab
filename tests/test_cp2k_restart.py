@@ -56,6 +56,8 @@ def test_exact_resume_prefers_restart_and_wfn(tmp_path: Path) -> None:
 
     assert plan.can_resume is True
     assert plan.resume_mode == "exact_resume"
+    assert plan.startup_capability == "resume_exact"
+    assert plan.stitch_capability == "no_stitch"
     assert plan.selected_restart_file == "aimd_nvt_gamma.restart"
     assert plan.selected_wfn_file == "aimd_nvt_gamma.wfn"
     assert resumed["SCF_GUESS"] == "RESTART"
@@ -127,3 +129,43 @@ def test_rerun_only_allows_fresh_rerun_without_wfn(tmp_path: Path) -> None:
     assert plan.can_resume is True
     assert plan.resume_mode == "rerun_fresh"
     assert resumed["SCF_GUESS"] == "RESTART"
+
+
+def test_exact_resume_with_continuity_files_enables_strict_stitch(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    restart = Cp2kRestartService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    task_id = str(payload["task_id"])
+    context = build_render_context(repo.get_task_spec(task_id), _build_structure(payload), payload["parameters"])
+    (tmp_path / "aimd_nvt_gamma.restart").write_text("restart\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma.wfn").write_text("wfn\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma.ener").write_text("# header\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma-pos.extxyz").write_text("1\ncomment\nH 0 0 0\n", encoding="utf-8")
+
+    plan = restart.plan_resume(task_id, work_dir=tmp_path, context=context)
+
+    assert plan.startup_capability == "resume_exact"
+    assert plan.stitch_capability == "strict_stitch"
+    assert plan.analysis_capability == "partial"
+    assert plan.diagnostic_capability == "unavailable"
+
+
+def test_manual_retry_selection_can_force_warm_restart(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    restart = Cp2kRestartService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    task_id = str(payload["task_id"])
+    context = build_render_context(repo.get_task_spec(task_id), _build_structure(payload), payload["parameters"])
+    (tmp_path / "aimd_nvt_gamma.restart").write_text("restart\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma.wfn").write_text("wfn\n", encoding="utf-8")
+
+    plan = restart.plan_resume(
+        task_id,
+        work_dir=tmp_path,
+        context=context,
+        selection={"retry_action_type": "resume_warm", "selected_wfn_file": "aimd_nvt_gamma.wfn"},
+    )
+
+    assert plan.startup_capability == "resume_warm"
+    assert plan.selected_restart_file is None
+    assert plan.selected_wfn_file == "aimd_nvt_gamma.wfn"

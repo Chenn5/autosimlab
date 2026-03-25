@@ -21,6 +21,7 @@ DASHBOARD_HTML = """<!doctype html>
     /* Glass Theme System */
     :root {
       color-scheme: dark;
+      --rail-width: 340px;
       --bg-base: #0f172a;
       --bg-gradient: radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 40%),
                      radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.15), transparent 40%),
@@ -418,7 +419,7 @@ DASHBOARD_HTML = """<!doctype html>
     /* Layout */
     .layout {
       display: grid;
-      grid-template-columns: 280px minmax(0, 1fr);
+      grid-template-columns: var(--rail-width) minmax(0, 1fr);
       gap: 24px;
     }
 
@@ -427,7 +428,56 @@ DASHBOARD_HTML = """<!doctype html>
       padding: 20px;
       display: flex;
       flex-direction: column;
+      gap: 16px;
+      align-self: start;
+      position: sticky;
+      top: 16px;
+      max-height: calc(100vh - 32px);
+      overflow: auto;
+    }
+
+    .rail-section {
+      display: flex;
+      flex-direction: column;
       gap: 12px;
+    }
+
+    .rail-section-title {
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    .rail-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .rail-width-controls {
+      display: inline-flex;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .rail-width-button {
+      appearance: none;
+      border: 1px solid var(--glass-border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: var(--surface-muted);
+      color: var(--text-muted);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .rail-width-button.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--text-main);
     }
 
     .target-card {
@@ -660,7 +710,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .runs-workspace {
-      grid-template-columns: minmax(300px, 0.82fr) minmax(0, 1.38fr);
+      grid-template-columns: minmax(0, 1fr);
       align-items: start;
     }
 
@@ -671,6 +721,10 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-detail-pane {
       min-height: 320px;
+    }
+
+    .rail-run-pane {
+      padding: 16px;
     }
 
     .form-group {
@@ -770,20 +824,134 @@ DASHBOARD_HTML = """<!doctype html>
       margin-bottom: 16px;
     }
 
-    .run-group-card {
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-sm);
-      background: var(--surface-soft);
-      padding: 16px;
-      margin-bottom: 14px;
+    .run-tree {
+      display: grid;
+      gap: 8px;
     }
 
-    .run-group-header {
+    .run-tree-branch {
+      margin: 0;
+    }
+
+    .run-tree-branch summary {
+      list-style: none;
+    }
+
+    .run-tree-branch summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .run-tree-row {
+      display: grid;
+      grid-template-columns: 16px auto minmax(0, 1fr);
+      gap: 8px;
+      align-items: center;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-soft);
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+
+    .run-tree-row:hover {
+      background: var(--surface-emphasis);
+      border-color: var(--surface-hover-border);
+    }
+
+    .run-tree-caret {
+      width: 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .run-tree-branch[open] > summary .run-tree-caret {
+      transform: rotate(90deg);
+    }
+
+    .run-tree-kind {
+      color: var(--text-muted);
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      min-width: 16px;
+    }
+
+    .run-tree-label {
+      color: var(--text-main);
+      font-size: 13px;
+      font-weight: 600;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .run-tree-row-main {
+      min-width: 0;
+      display: grid;
+      gap: 2px;
+    }
+
+    .run-tree-meta {
+      color: var(--text-muted);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+
+    .run-tree-tail {
       display: flex;
-      justify-content: space-between;
-      gap: 16px;
-      align-items: flex-start;
-      margin-bottom: 14px;
+      gap: 8px;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      grid-column: 2 / -1;
+      margin-top: 4px;
+    }
+
+    .run-tree-children {
+      margin-left: 14px;
+      padding-left: 14px;
+      border-left: 1px solid var(--surface-border);
+      display: grid;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .run-tree-leaf {
+      appearance: none;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 8px;
+      align-items: center;
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: var(--field-panel-bg);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .run-tree-leaf:hover {
+      background: var(--surface-emphasis);
+      border-color: var(--surface-hover-border);
+    }
+
+    .run-tree-leaf.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+    }
+
+    .compact-chip {
+      padding: 3px 8px;
+      font-size: 11px;
+    }
+
+    body[data-rail-width="narrow"] .run-tree-tail {
+      gap: 6px;
     }
 
     .run-card-actions {
@@ -792,34 +960,6 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       justify-content: flex-end;
       flex-wrap: wrap;
-    }
-
-    .run-attempt-list {
-      display: grid;
-      gap: 10px;
-    }
-
-    .run-attempt-row {
-      display: flex;
-      justify-content: space-between;
-      gap: 16px;
-      align-items: center;
-      padding: 14px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--surface-border);
-      background: var(--field-panel-bg);
-      cursor: pointer;
-      transition: background 0.2s ease, border-color 0.2s ease, transform 0.2s ease;
-    }
-
-    .run-attempt-row:hover {
-      background: var(--surface-emphasis);
-      transform: translateY(-1px);
-    }
-
-    .run-attempt-row.active {
-      border-color: var(--accent-border);
-      background: var(--accent-soft);
     }
 
     .run-detail-shell {
@@ -1224,8 +1364,85 @@ DASHBOARD_HTML = """<!doctype html>
     </section>
 
     <section class="layout">
-      <aside class="glass-panel rail" id="targetRail">
-        <!-- Target Rail updated by JS -->
+      <aside class="glass-panel rail">
+        <div class="rail-header">
+          <div class="rail-section-title">Navigation</div>
+          <div class="rail-width-controls">
+            <button type="button" class="rail-width-button" data-rail-width="narrow" onclick="setRailWidth('narrow')">窄</button>
+            <button type="button" class="rail-width-button" data-rail-width="medium" onclick="setRailWidth('medium')">中</button>
+            <button type="button" class="rail-width-button" data-rail-width="wide" onclick="setRailWidth('wide')">宽</button>
+          </div>
+        </div>
+        <div class="rail-section">
+          <div class="rail-section-title">Clusters</div>
+          <div id="targetRail"></div>
+        </div>
+        <div class="rail-section">
+          <div class="rail-section-title">Runs</div>
+          <div id="runListPane" class="data-card run-list-pane rail-run-pane">
+            <div class="run-toolbar">
+              <div class="run-card-actions">
+                <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
+                <button id="runLocalDataOpenButton" class="button">Open Local Runs Folder</button>
+              </div>
+            </div>
+            <div id="runLocalDataMeta" class="muted" style="display:none"></div>
+            <div id="runImportForm" class="form-grid-inner hidden">
+              <div class="run-import-grid">
+                <div class="form-group">
+                  <span class="form-label">Target</span>
+                  <input id="runImportTarget" class="input-control" type="text" disabled>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Software</span>
+                  <select id="runImportSoftware" class="input-control"></select>
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Job ID</span>
+                  <input id="runImportJobId" class="input-control" type="text" placeholder="Required">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Remote Dir</span>
+                  <input id="runImportRemoteDir" class="input-control" type="text" placeholder="Required">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Task Profile</span>
+                  <input id="runImportTaskProfile" class="input-control" type="text" value="cp2k">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Input File</span>
+                  <input id="runImportInputFile" class="input-control" type="text" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Job Name</span>
+                  <input id="runImportJobName" class="input-control" type="text" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Queue</span>
+                  <input id="runImportQueue" class="input-control" type="text" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">PPN</span>
+                  <input id="runImportPpn" class="input-control" type="number" min="1" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Walltime</span>
+                  <input id="runImportWalltime" class="input-control" type="text" placeholder="Optional">
+                </div>
+                <div class="form-group">
+                  <span class="form-label">Account</span>
+                  <input id="runImportAccount" class="input-control" type="text" placeholder="default">
+                </div>
+              </div>
+              <div class="submit-actions">
+                <button id="runImportSubmitButton" class="button primary">Import Remote Run</button>
+                <button id="runImportCancelButton" class="button" type="button">Close</button>
+              </div>
+            </div>
+            <div id="runImportResult" class="submit-result hidden"></div>
+            <div id="runList" class="bucket-body">No runs yet.</div>
+          </div>
+        </div>
       </aside>
 
       <main class="content">
@@ -1250,75 +1467,12 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Automation</div>
-              <h2>Runs</h2>
+              <h2>Attempt Detail</h2>
             </div>
             <div class="panel-controls"><div class="collapse-icon">▼</div></div>
           </div>
           <div class="panel-body">
             <div id="runsWorkspace" class="submit-grid runs-workspace" data-mobile-run-view="list">
-              <div id="runListPane" class="data-card run-list-pane">
-                <div class="run-toolbar">
-                  <div class="run-card-actions">
-                    <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
-                    <button id="runLocalDataOpenButton" class="button">Open Local Runs Folder</button>
-                  </div>
-                </div>
-                <div id="runLocalDataMeta" class="muted" style="display:none"></div>
-                <div id="runImportForm" class="form-grid-inner hidden">
-                  <div class="run-import-grid">
-                    <div class="form-group">
-                      <span class="form-label">Target</span>
-                      <input id="runImportTarget" class="input-control" type="text" disabled>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Software</span>
-                      <select id="runImportSoftware" class="input-control"></select>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Job ID</span>
-                      <input id="runImportJobId" class="input-control" type="text" placeholder="Required">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Remote Dir</span>
-                      <input id="runImportRemoteDir" class="input-control" type="text" placeholder="Required">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Task Profile</span>
-                      <input id="runImportTaskProfile" class="input-control" type="text" value="cp2k">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Input File</span>
-                      <input id="runImportInputFile" class="input-control" type="text" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Job Name</span>
-                      <input id="runImportJobName" class="input-control" type="text" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Queue</span>
-                      <input id="runImportQueue" class="input-control" type="text" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">PPN</span>
-                      <input id="runImportPpn" class="input-control" type="number" min="1" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Walltime</span>
-                      <input id="runImportWalltime" class="input-control" type="text" placeholder="Optional">
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">Account</span>
-                      <input id="runImportAccount" class="input-control" type="text" placeholder="default">
-                    </div>
-                  </div>
-                  <div class="submit-actions">
-                    <button id="runImportSubmitButton" class="button primary">Import Remote Run</button>
-                    <button id="runImportCancelButton" class="button" type="button">Close</button>
-                  </div>
-                </div>
-                <div id="runImportResult" class="submit-result hidden"></div>
-                <div id="runList" class="bucket-body">No runs yet.</div>
-              </div>
               <div id="runDetailPane" class="data-card run-detail-pane">
                 <div class="form-grid-inner run-detail-shell" id="runDetail"></div>
               </div>
@@ -1661,8 +1815,14 @@ DASHBOARD_HTML = """<!doctype html>
     const updateElementText = (el, newText) => { if (el && el.textContent !== newText) { el.textContent = newText; } };
 
     const themeStorageKey = "autosimlab.dashboard.theme";
+    const railWidthStorageKey = "autosimlab.dashboard.railWidth";
     const themeModes = new Set(["light", "dark"]);
     const initialThemeMode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    const railWidthModes = {
+      narrow: "280px",
+      medium: "340px",
+      wide: "440px",
+    };
 
     // Core state
     const state = {
@@ -1694,9 +1854,11 @@ DASHBOARD_HTML = """<!doctype html>
       localRunsDataDir: "",
       localRunsDbPath: "",
       selectedRunId: null,
+      selectedRunAttemptIndex: null,
       selectedRunDetail: null,
       mobileRunView: "list",
       themeMode: initialThemeMode,
+      railWidthMode: "medium",
       runDetailSections: {},
       runDetailTab: null,
       runElectronicTab: null,
@@ -1825,6 +1987,21 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kSpecPreviewGrid: document.getElementById("cp2kSpecPreviewGrid"),
       cp2kSpecSubmitResult: document.getElementById("cp2kSpecSubmitResult")
     };
+
+    function applyRailWidthMode(mode) {
+      const normalized = railWidthModes[mode] ? mode : "medium";
+      state.railWidthMode = normalized;
+      document.documentElement.style.setProperty("--rail-width", railWidthModes[normalized]);
+      document.body.dataset.railWidth = normalized;
+      document.querySelectorAll("[data-rail-width]").forEach((button) => {
+        button.classList.toggle("active", button.dataset.railWidth === normalized);
+      });
+      try {
+        localStorage.setItem(railWidthStorageKey, normalized);
+      } catch (err) {
+        // Ignore storage failures; width still applies for this session.
+      }
+    }
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
     const cp2kParameterMeta = {
@@ -2089,12 +2266,57 @@ DASHBOARD_HTML = """<!doctype html>
     }
     const displayRunStatus = (status) => {
       const labels = {
-        awaiting_submit_approval: "awaiting approvals",
-        awaiting_retry_approval: "awaiting approvals",
-        submit_failed: "failed",
+        awaiting_submit_approval: "等待审批",
+        awaiting_retry_approval: "等待重试审批",
+        submit_failed: "提交失败",
+        stalled: "已停滞",
+        queued: "排队中",
+        submitting: "提交中",
+        running: "运行中",
+        completed: "已完成",
+        cancelled: "已取消",
+        draft: "草稿",
       };
       return labels[status] || status || "-";
     };
+    function retryReasonLabel(value) {
+      const labels = {
+        walltime_exhausted: "达到 walltime 上限",
+        ionic_step_budget_exhausted: "离子步数预算不够",
+        scheduler_preempted_or_node_failure: "调度抢占或节点异常",
+        submit_failed: "提交阶段失败",
+        benign_no_progress_stall: "长时间无明显进展",
+        electronic_divergence_or_trajectory_unstable: "电子收敛或轨迹不稳定",
+        task_requires_rerun: "任务只支持重新运行",
+        unknown: "原因未明确",
+      };
+      return labels[value] || value || "-";
+    }
+    function retryActionLabel(value) {
+      const labels = {
+        resume_exact: "精确续接",
+        resume_warm: "暖启动重试",
+        rerun_fresh: "重新提交",
+        stop_and_debug: "停止并诊断",
+      };
+      return labels[value] || value || "-";
+    }
+    function stitchCapabilityLabel(value) {
+      const labels = {
+        strict_stitch: "可严格拼接",
+        warm_stitch: "可弱拼接（暖启动，非严格连续）",
+        no_stitch: "不建议拼接",
+      };
+      return labels[value] || value || "-";
+    }
+    function completenessCapabilityLabel(value) {
+      const labels = {
+        complete: "完整",
+        partial: "部分可用",
+        unavailable: "不可用",
+      };
+      return labels[value] || value || "-";
+    }
     const runPriority = (status) => {
       if (status === "running") return 0;
       if (status === "queued") return 1;
@@ -3543,8 +3765,19 @@ DASHBOARD_HTML = """<!doctype html>
           state.selectedRunId = preferredRunId;
         } else if (clearSelection) {
           state.selectedRunId = null;
+          state.selectedRunAttemptIndex = null;
         } else if (state.selectedRunId && !availableRunIds.has(state.selectedRunId)) {
           state.selectedRunId = null;
+          state.selectedRunAttemptIndex = null;
+        }
+        if (state.selectedRunId) {
+          const selectedRun = state.runs.find(run => run.run_id === state.selectedRunId);
+          const availableAttempts = Array.isArray(selectedRun?.attempts) ? selectedRun.attempts.map(item => Number(item.attempt_index)) : [];
+          if (!availableAttempts.length) {
+            state.selectedRunAttemptIndex = Number(selectedRun?.current_attempt_index ?? 0);
+          } else if (!availableAttempts.includes(Number(state.selectedRunAttemptIndex))) {
+            state.selectedRunAttemptIndex = Number(selectedRun?.current_attempt_index ?? availableAttempts[0] ?? 0);
+          }
         }
         if (state.mobileMode && !state.selectedRunId) {
           setMobileRunView("list");
@@ -3555,6 +3788,7 @@ DASHBOARD_HTML = """<!doctype html>
           const detailOptions = (options.forceRefresh || options.forceRefreshRuns)
             ? {...options, forceRefresh: false, forceRefreshRuns: false}
             : options;
+          if (state.selectedRunAttemptIndex != null) detailOptions.attemptIndex = state.selectedRunAttemptIndex;
           await loadRunDetail(state.selectedRunId, detailOptions);
         } else {
           if (state.runGroups.length > 0) {
@@ -3571,59 +3805,88 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderRunsPanel() {
       if (!state.runGroups.length) {
-        updateElementHTML(els.runList, '<div class="muted">No runs for this target yet.</div>');
+        updateElementHTML(els.runList, '<div class="muted">当前 target 还没有 runs。</div>');
         return;
       }
       const html = state.runGroups.map(group => {
         const importedChip = group.is_imported ? `<span class="template-chip">imported</span>` : "";
-        const attemptsChip = `<span class="template-chip">${escapeHtml(`${group.attempt_count} attempt${group.attempt_count === 1 ? "" : "s"}`)}</span>`;
-        const headerActions = `
-          <div class="run-card-actions">
-            <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
-            <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">Delete Project</button>
-          </div>
-        `;
-        const attemptRows = group.runs.map(run => {
-          const active = run.run_id === state.selectedRunId ? " active" : "";
-          const createdAt = String(run.created_at || "").replace("T", " ").slice(0, 19) || "-";
+        const taskCount = group.runs.length;
+        const totalAttemptCount = group.runs.reduce((sum, run) => sum + (Array.isArray(run.attempts) && run.attempts.length ? run.attempts.length : 1), 0);
+        const attemptsChip = `<span class="template-chip compact-chip">${escapeHtml(`T${taskCount} · A${totalAttemptCount}`)}</span>`;
+        const taskNodes = group.runs.map(run => {
+          const taskName = run.job_name || run.run_id;
+          const attempts = Array.isArray(run.attempts) && run.attempts.length
+            ? [...run.attempts].sort((left, right) => Number(right.attempt_index || 0) - Number(left.attempt_index || 0))
+            : [{attempt_index: Number(run.current_attempt_index ?? 0), status: run.status, queue: run.queue, job_id: run.job_id, remote_dir: run.remote_dir}];
+          const currentAttemptIndex = Number(run.current_attempt_index ?? 0);
+          const attemptRows = attempts.map((attempt) => {
+            const attemptIndex = Number(attempt?.attempt_index ?? 0);
+            const active = run.run_id === state.selectedRunId && attemptIndex === Number(state.selectedRunAttemptIndex ?? currentAttemptIndex) ? " active" : "";
+            const attemptStatus = attemptIndex === currentAttemptIndex ? displayRunStatus(run.status) : displayRunStatus(String(attempt?.status || "completed"));
+            const attemptLabel = attemptIndex === currentAttemptIndex ? `A${attemptIndex} *` : `A${attemptIndex}`;
+            return `
+              <button type="button" class="run-tree-leaf${active}" data-run-action="select-attempt" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}" data-attempt-index="${escapeHtml(encodeDataValue(String(attemptIndex)))}">
+                <span class="run-tree-kind">A</span>
+                <span class="run-tree-row-main">
+                  <span class="run-tree-label">${escapeHtml(attemptLabel)}</span>
+                  <span class="run-tree-meta">${escapeHtml(attemptStatus)}</span>
+                </span>
+              </button>
+            `;
+          }).join("");
+          const taskOpen = run.run_id === state.selectedRunId;
           return `
-            <div class="run-attempt-row${active}" data-run-action="select-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">
-              <div>
-                <div class="target-name" style="font-size:14px; margin-bottom:6px">${escapeHtml(run.job_name || run.run_id)}</div>
-                <div class="target-meta">${escapeHtml(displayRunStatus(run.status))} • queue ${escapeHtml(run.queue || "-")}</div>
-                <div class="target-meta">Run ${escapeHtml(run.run_id)} • job ${escapeHtml(run.job_id || "-")}</div>
-                <div class="target-meta">Created ${escapeHtml(createdAt)}${run.is_imported ? " • imported" : ""}</div>
-              </div>
-              <div class="run-card-actions">
-                <button class="button danger small" data-run-action="delete-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">Delete</button>
-              </div>
-            </div>
+            <details class="run-tree-branch"${taskOpen ? " open" : ""}>
+              <summary class="run-tree-row">
+                <span class="run-tree-caret">▸</span>
+                <span class="run-tree-kind">T</span>
+                <span class="run-tree-row-main">
+                  <span class="run-tree-label">${escapeHtml(taskName)}</span>
+                  <span class="run-tree-meta">${escapeHtml(run.run_id)}</span>
+                </span>
+                <span class="run-tree-tail">
+                  <button class="button danger small" data-run-action="delete-run" data-run-id="${escapeHtml(encodeDataValue(run.run_id))}">删除</button>
+                </span>
+              </summary>
+              <div class="run-tree-children">${attemptRows}</div>
+            </details>
           `;
         }).join("");
+        const projectOpen = group.runs.some(run => run.run_id === state.selectedRunId);
         return `
-          <div class="run-group-card">
-            <div class="run-group-header">
-              <div>
-                <div class="target-name">${escapeHtml(group.project_name)}</div>
-                <div class="target-meta">${escapeHtml(String(group.software || "-").toUpperCase())}</div>
-                <div class="template-chip-row">${attemptsChip}${importedChip}</div>
-              </div>
-              ${headerActions}
-            </div>
-            <div class="run-attempt-list">${attemptRows}</div>
-          </div>
+          <details class="run-tree-branch"${projectOpen ? " open" : ""}>
+            <summary class="run-tree-row">
+              <span class="run-tree-caret">▸</span>
+              <span class="run-tree-kind">P</span>
+              <span class="run-tree-row-main">
+                <span class="run-tree-label">${escapeHtml(group.project_name)}</span>
+                <span class="run-tree-meta">${escapeHtml(String(group.software || "-").toUpperCase())}</span>
+              </span>
+              <span class="run-tree-tail">
+                ${attemptsChip}
+                ${importedChip}
+                <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
+                <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">删除</button>
+              </span>
+            </summary>
+            <div class="run-tree-children">${taskNodes}</div>
+          </details>
         `;
       }).join("");
-      updateElementHTML(els.runList, html);
+      updateElementHTML(els.runList, `<div class="run-tree">${html}</div>`);
     }
 
     async function loadRunDetail(runId, options = {}) {
       try {
-        const suffix = (options.forceRefresh || options.forceRefreshRuns) ? "?refresh=1" : "";
+        const params = new URLSearchParams();
+        if (options.forceRefresh || options.forceRefreshRuns) params.set("refresh", "1");
+        if (options.attemptIndex !== undefined && options.attemptIndex !== null) params.set("attempt", String(options.attemptIndex));
+        const suffix = params.toString() ? `?${params.toString()}` : "";
         const res = await fetch(`/api/runs/${encodeURIComponent(runId)}${suffix}`);
         const detail = await res.json();
         if (!res.ok) throw new Error(detail.error || `Failed to load run ${runId}`);
         if (runId !== state.selectedRunId) return;
+        if (detail.current_attempt_index != null) state.selectedRunAttemptIndex = Number(detail.current_attempt_index);
         state.selectedRunDetail = detail;
         renderRunDetail(detail);
       } catch (err) {
@@ -4431,15 +4694,33 @@ DASHBOARD_HTML = """<!doctype html>
       const curves = detail.live_curves || {};
       const approvals = Array.isArray(detail.approvals) ? detail.approvals : [];
       const pending = approvals.find(item => item.status === "pending");
+      const retryAssessment = run.retry_assessment && typeof run.retry_assessment === "object" ? run.retry_assessment : {};
+      const attempts = Array.isArray(detail.attempts || run.attempts) ? (detail.attempts || run.attempts) : [];
+      const currentAttemptIndex = Number(detail.current_attempt_index ?? run.current_attempt_index ?? 0);
+      const currentAttempt = (run.current_attempt && typeof run.current_attempt === "object")
+        ? run.current_attempt
+        : (attempts.find(item => Number(item?.attempt_index) === currentAttemptIndex) || {});
+      const pendingRetryPayload = pending?.action === "retry" && pending?.payload && typeof pending.payload === "object"
+        ? pending.payload
+        : {};
       const actionButtons = [];
       const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
       if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="submit">批准提交</button>`);
       if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="retry">批准重试</button>`);
+      if (pending?.action === "retry") actionButtons.push(
+        `<button class="button" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-run-queue="${escapeHtml(encodeDataValue(String(pendingRetryPayload.queue ?? run.queue ?? "")))}" data-run-ppn="${escapeHtml(encodeDataValue(String(pendingRetryPayload.ppn ?? (run.ppn == null ? "" : run.ppn))))}" data-run-walltime="${escapeHtml(encodeDataValue(String(pendingRetryPayload.walltime ?? run.walltime ?? "")))}">编辑重试申请</button>`
+      );
+      if (pending?.action === "retry") actionButtons.push(`<button class="button danger" data-run-detail-action="withdraw-retry" data-run-id="${encodedRunId}">撤销重试申请</button>`);
+      if (!pending && retryAssessment?.retry_policy && ["direct_retry", "cancel_then_retry"].includes(String(retryAssessment.retry_policy))) {
+        actionButtons.push(
+          `<button class="button primary" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-run-queue="${escapeHtml(encodeDataValue(run.queue || ""))}" data-run-ppn="${escapeHtml(encodeDataValue(run.ppn == null ? "" : String(run.ppn)))}" data-run-walltime="${escapeHtml(encodeDataValue(run.walltime || ""))}">申请重试</button>`
+        );
+      }
       if (String(run.software || "").toLowerCase() === "cp2k" && (run.status === "completed" || Object.keys(analysis || {}).length)) {
-        actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "Refresh Analysis" : "Analyze Run"}</button>`);
+        actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "刷新分析" : "运行分析"}</button>`);
       }
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
-      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">Delete Attempt</button>`);
+      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">删除本次尝试</button>`);
       const healthDecision = live.health_decision && typeof live.health_decision === "object" ? live.health_decision : {};
       const electronicProgress = live.electronic_progress && typeof live.electronic_progress === "object" ? live.electronic_progress : {};
       const ionicProgress = live.ionic_progress && typeof live.ionic_progress === "object" ? live.ionic_progress : {};
@@ -4606,8 +4887,8 @@ DASHBOARD_HTML = """<!doctype html>
       const queueLabel = `${run.queue || "-"} / ${String(run.ppn || "-")}`;
       const updatedAt = formatTimestamp(run.updated_at || live.last_progress_at || run.created_at);
       const createdAt = formatTimestamp(run.created_at);
-      const approvalLabel = pending ? `Pending ${pending.action}` : "None pending";
-      const importedLabel = run.is_imported ? "yes" : "no";
+      const approvalLabel = pending ? `待处理：${pending.action === "retry" ? "重试" : "提交"}` : "无待处理审批";
+      const importedLabel = run.is_imported ? "是" : "否";
       const artifactSummary = artifactReadiness.required_count != null
         ? `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? 0} / ${artifactReadiness.required_count} ready`
         : (artifacts.length
@@ -4615,20 +4896,20 @@ DASHBOARD_HTML = """<!doctype html>
           : "No structured artifacts");
       const schedulerPrimary = String(live.scheduler_state || run.status || "-").replace(/_/g, " ");
       const mobileBackButton = state.mobileMode
-        ? `<button class="button small" type="button" data-run-detail-action="back-to-list">Back to List</button>`
+        ? `<button class="button small" type="button" data-run-detail-action="back-to-list">返回列表</button>`
         : "";
 
       const summaryCards = [
         `
           <div class="run-summary-card" style="background:${bannerStyle.bg}; border-color:${bannerStyle.border}; color:${bannerStyle.text}">
-            <div class="run-summary-kicker">Recommendation</div>
+            <div class="run-summary-kicker">建议动作</div>
             <div class="run-summary-value">${escapeHtml(recommendationText)}</div>
             <div class="run-summary-meta">${escapeHtml(healthText)}</div>
           </div>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">Main Progress</div>
+            <div class="run-summary-kicker">主要进度</div>
             <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(`${mainProgressTitle} · ${progressSecondary}`)}</div>
             ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "var(--progress-main-color)")}
@@ -4636,7 +4917,7 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">${runtimeTotal > 0 ? "Program Runtime / ETA" : "Current Phase"}</div>
+            <div class="run-summary-kicker">${runtimeTotal > 0 ? "程序耗时 / ETA" : "当前阶段"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
             ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "var(--progress-runtime-color)") : ""}
@@ -4644,7 +4925,7 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">Scheduler</div>
+            <div class="run-summary-kicker">调度器</div>
             <div class="run-summary-value">${escapeHtml(schedulerPrimary || "-")}</div>
             <div class="run-summary-meta">${escapeHtml(`Job ${jobLabel} · Queue / PPN ${queueLabel}`)}</div>
             <div class="run-summary-meta">${escapeHtml(`Updated ${updatedAt}`)}</div>
@@ -4655,34 +4936,60 @@ DASHBOARD_HTML = """<!doctype html>
       const metadataContent = `
         <div class="run-key-grid">
           ${renderRunKeyItem("Run ID", run.run_id || "-")}
-          ${renderRunKeyItem("Monitor", live.monitor_title || "-")}
-          ${renderRunKeyItem("Run Type", live.run_type || "-")}
-          ${renderRunKeyItem("Ensemble", String(live.ensemble || "").toUpperCase() || "-")}
-          ${renderRunKeyItem("Task Family", live.task_family || "-")}
-          ${renderRunKeyItem("Output Updated", formatTimestamp(live.last_output_update_at))}
-          ${renderRunKeyItem("Progress Source", live.progress_source || "-")}
-          ${renderRunKeyItem("Imported", importedLabel)}
-          ${renderRunKeyItem("Approvals", approvalLabel)}
-          ${renderRunKeyItem("Created", createdAt)}
-          ${renderRunKeyItem("Updated", updatedAt)}
-          ${renderRunKeyItem("Account", run.account || "-")}
-          ${renderRunKeyItem("Input File", run.input_file || "-")}
-          ${renderRunKeyItem("Remote Dir", run.remote_dir || "-")}
-          ${renderRunKeyItem("Target", run.target || "-")}
+          ${renderRunKeyItem("当前尝试", String(currentAttemptIndex))}
+          ${renderRunKeyItem("监控器", live.monitor_title || "-")}
+          ${renderRunKeyItem("任务类型", live.run_type || "-")}
+          ${renderRunKeyItem("系综", String(live.ensemble || "").toUpperCase() || "-")}
+          ${renderRunKeyItem("任务家族", live.task_family || "-")}
+          ${renderRunKeyItem("输出更新时间", formatTimestamp(live.last_output_update_at))}
+          ${renderRunKeyItem("进度来源", live.progress_source || "-")}
+          ${renderRunKeyItem("导入任务", importedLabel)}
+          ${renderRunKeyItem("审批状态", approvalLabel)}
+          ${renderRunKeyItem("创建时间", createdAt)}
+          ${renderRunKeyItem("更新时间", updatedAt)}
+          ${renderRunKeyItem("账户", run.account || "-")}
+          ${renderRunKeyItem("输入文件", run.input_file || "-")}
+          ${renderRunKeyItem("远端目录", run.remote_dir || "-")}
+          ${renderRunKeyItem("目标集群", run.target || "-")}
         </div>
       `;
       const restartContent = Object.keys(cp2kMeta || {}).length ? `
         <div class="run-key-grid">
           ${renderRunKeyItem("Task ID", String(cp2kMeta.task_id || "-"))}
-          ${renderRunKeyItem("Resume Level", String(cp2kMeta.resume_level || "-"))}
-          ${renderRunKeyItem("Resume Mode", String(cp2kMeta.resume_mode || "-"))}
-          ${renderRunKeyItem("Restart Generation", String(cp2kMeta.restart_generation ?? "-"))}
-          ${renderRunKeyItem("Context File", String(cp2kMeta.context_file || "-"))}
-          ${renderRunKeyItem("Template", String(cp2kMeta.template || "-"))}
-          ${renderRunKeyItem("Resume Files", Array.isArray(cp2kMeta.resume_files) ? cp2kMeta.resume_files.join(", ") : "-")}
-          ${renderRunKeyItem("Resume Notes", Array.isArray(cp2kMeta.resume_notes) ? cp2kMeta.resume_notes.join(" | ") : "-")}
+          ${renderRunKeyItem("恢复级别", String(cp2kMeta.resume_level || "-"))}
+          ${renderRunKeyItem("恢复模式", String(cp2kMeta.resume_mode || "-"))}
+          ${renderRunKeyItem("重启代次", String(cp2kMeta.restart_generation ?? "-"))}
+          ${renderRunKeyItem("恢复方式", retryActionLabel(String(retryAssessment.retry_action_type || currentAttempt.retry_action_type || currentAttempt.startup_capability || cp2kMeta.startup_capability || "-")))}
+          ${renderRunKeyItem("轨迹拼接能力", stitchCapabilityLabel(String(retryAssessment.stitch_capability || currentAttempt.stitch_capability || cp2kMeta.stitch_capability || "-")))}
+          ${renderRunKeyItem("分析完整度", completenessCapabilityLabel(String(currentAttempt.analysis_capability || cp2kMeta.analysis_capability || "-")))}
+          ${renderRunKeyItem("诊断完整度", completenessCapabilityLabel(String(currentAttempt.diagnostic_capability || cp2kMeta.diagnostic_capability || "-")))}
+          ${renderRunKeyItem("上下文文件", String(cp2kMeta.context_file || "-"))}
+          ${renderRunKeyItem("模板", String(cp2kMeta.template || "-"))}
+          ${renderRunKeyItem("关键续接文件", Array.isArray(cp2kMeta.resume_files) ? cp2kMeta.resume_files.join(", ") : "-")}
+          ${renderRunKeyItem("恢复说明", Array.isArray(cp2kMeta.resume_notes) ? cp2kMeta.resume_notes.join(" | ") : "-")}
         </div>
-      ` : `<div class="muted">No CP2K restart provenance recorded for this run.</div>`;
+      ` : `<div class="muted">当前还没有 CP2K 续跑留痕。</div>`;
+      const attemptCardsHtml = attempts.length
+        ? `<div class="run-key-grid">${attempts.map((item) => renderWhyItem({
+            title: `第 ${Number(item?.attempt_index ?? 0)} 代`,
+            measured: `${displayRunStatus(Number(item?.attempt_index) === currentAttemptIndex ? run.status : (item?.status || ""))} · ${retryActionLabel(String(item?.retry_action_type || item?.startup_capability || (Number(item?.attempt_index) === 0 ? "rerun_fresh" : "")))}`,
+            detail: `远端目录：${item?.remote_dir || "-"}\nJob ID：${item?.job_id || "-"}\n重试原因：${retryReasonLabel(String(item?.retry_reason || ""))}\n轨迹拼接：${stitchCapabilityLabel(String(item?.stitch_capability || ""))}`,
+            status: Number(item?.attempt_index) === currentAttemptIndex ? "primary" : "watch",
+          })).join("")}</div>`
+        : "<div class='muted'>暂无尝试历史。</div>";
+      const fileAvailability = retryAssessment.file_availability && typeof retryAssessment.file_availability === "object"
+        ? retryAssessment.file_availability
+        : (currentAttempt.file_availability || cp2kMeta.file_availability || {});
+      const fileCapabilityContent = fileAvailability && Object.keys(fileAvailability).length
+        ? `<div class="run-key-grid">
+            ${renderRunKeyItem("启动文件", (fileAvailability.startup_files?.required || []).join(", ") || "-")}
+            ${renderRunKeyItem("连续性文件", (fileAvailability.continuity_files?.required || []).join(", ") || "-")}
+            ${renderRunKeyItem("分析文件", (fileAvailability.analysis_files?.required || []).join(", ") || "-")}
+            ${renderRunKeyItem("诊断文件", (fileAvailability.diagnostic_files?.required || []).join(", ") || "-")}
+            ${renderRunKeyItem("缺失关键文件", Object.values(retryAssessment.missing_required_files || {}).flat().join(", ") || "-")}
+            ${renderRunKeyItem("缺失增强文件", Object.values(retryAssessment.missing_preferred_files || {}).flat().join(", ") || "-")}
+          </div>`
+        : `<div class="muted">当前还没有可用的文件能力摘要。</div>`;
 
       const diagnosticsMetricsHtml = diagnosticMetrics.length
         ? `<div class="run-key-grid">${diagnosticMetrics.map(renderMonitorMetricItem).join("")}</div>`
@@ -4704,7 +5011,7 @@ DASHBOARD_HTML = """<!doctype html>
             </details>
           ` : ""}
         `
-        : "<div class='muted'>No rule evidence recorded yet.</div>";
+        : "<div class='muted'>暂无结构化规则证据。</div>";
       const decisionContent = hasLive ? `
         ${reasonsHtml}
         ${progressNoteHtml}
@@ -4717,14 +5024,14 @@ DASHBOARD_HTML = """<!doctype html>
                 ["Completed / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
                 ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
-              "No displacement progress data yet."
+              "暂无位移进度数据。"
             )
           : renderRunKeyGridFromEntries(
               [
                 ["Current / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
                 ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
-              "No ionic progress data yet."
+              "暂无离子进度数据。"
             ))
         : (mainProgressKind === "electronic"
           ? renderRunKeyGridFromEntries(
@@ -4732,7 +5039,7 @@ DASHBOARD_HTML = """<!doctype html>
                 ["Current SCF / Limit", `${formatNumeric(electronicProgress.scf_iteration, 0)} / ${formatNumeric(electronicProgress.scf_iteration_limit, 0)}`],
                 ["Method", electronicProgress.scf_method],
               ],
-              "No electronic progress data yet."
+              "暂无电子收敛进度数据。"
             )
           : (mainProgressKind === "artifacts"
             ? renderRunKeyGridFromEntries(
@@ -4740,11 +5047,11 @@ DASHBOARD_HTML = """<!doctype html>
                   ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
                   ["Preview Ready", `${artifactReadiness.preview_ready_count ?? "-"} / ${artifactReadiness.previewable_required_count ?? "-"}`],
                 ],
-                "No artifact readiness data yet."
+                "暂无产物就绪度数据。"
               )
-            : `<div class="muted">No structured progress yet.</div>`));
+            : `<div class="muted">暂无结构化进度。</div>`));
       const mainProgressContent = `
-        ${progressKind === "none" ? `<div class="muted">No structured progress yet.</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "var(--progress-main-color)")}
+        ${progressKind === "none" ? `<div class="muted">暂无结构化进度。</div>` : renderProgressBar(progressLabel, stepFraction, progressPrimary, progressSecondary, "var(--progress-main-color)")}
         ${mainProgressGrid}
       `;
       const scfStatusRaw = String(electronicProgress.last_scf_status || "").trim().toLowerCase();
@@ -4803,7 +5110,7 @@ DASHBOARD_HTML = """<!doctype html>
           ["最近一轮结果", showCompletedScfStatus ? formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps) : null, "这里只显示已经走到明确结果的最近一轮，例如 Converged、Not converged、Inner MAX_SCF hit。对正在跑的任务，更该优先看迭代数、接近上限比例和未收敛轮数。", {tone: statusTone}],
           ["后期 SCF 再次变难", formatConvergenceFlag(electronicProgress.scf_late_rise_detected), "优化后期 SCF 是否又重新变难。对几何优化来说，这是很有用的早期预警。", {tone: lateRiseDetected ? "warning" : "primary"}],
         ],
-        "No key SCF signals yet."
+        "暂无关键 SCF 信号。"
       );
       const electronicDiagnosticGrid = renderRunKeyGridFromEntries(
         [
@@ -4824,7 +5131,7 @@ DASHBOARD_HTML = """<!doctype html>
           ["最近 dE (a.u.)", formatNumeric(electronicProgress.last_scf_energy_delta, 8), "最近一轮 SCF 最后一次电子能量变化，用来判断它是在平稳下降、振荡，还是反弹。"],
           ["当前总能量 (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6), "当前总能量，更多是上下文值，本身不是主要的 SCF 健康评分。"],
         ],
-        "No diagnostic SCF signals yet."
+        "暂无 SCF 诊断信号。"
       );
       const electronicParameterGrid = renderRunKeyGridFromEntries(
         [
@@ -4839,7 +5146,7 @@ DASHBOARD_HTML = """<!doctype html>
           ["DIAG 混合强度 (ALPHA)", formatNumeric(electronicProgress.diag_alpha, 3), "对角化 mixing 的激进程度。太大容易振荡，太小则可能过慢。", {showWhenEmpty: showDiagParameterBlock}],
           ["DIAG 历史缓冲", formatNumeric(electronicProgress.diag_nbuffer, 0), "对角化 mixing 的历史缓冲长度。太小会让 charge sloshing 更难压住。", {showWhenEmpty: showDiagParameterBlock}],
         ],
-        "No SCF parameter context yet."
+        "暂无 SCF 参数上下文。"
       );
       const electronicTabs = [
         {id: "focus", label: "重点", summary: "先看是否卡住、接近上限或已经出问题。", content: electronicFocusGrid},
@@ -4866,7 +5173,7 @@ DASHBOARD_HTML = """<!doctype html>
               ["Gibbs (kJ/mol)", formatNumeric(live.gibbs_free_energy_kj_mol, 3)],
             ]
           : null,
-        vibrationalTask ? "No displacement signals for this run." : "No ionic progress signals for this run."
+        vibrationalTask ? "当前尝试暂无位移信号。" : "当前尝试暂无离子进度信号。"
       );
       const optimizationIonicContent = !vibrationalTask ? `
         ${renderOptimizationStatusSummary(ionicProgress, curves)}
@@ -4883,7 +5190,7 @@ DASHBOARD_HTML = """<!doctype html>
             ["Est. Remaining Steps", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
             ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
           ],
-          "No ionic progress signals for this run."
+          "当前尝试暂无离子进度信号。"
         )}
         ${renderOptimizationStatusCard(ionicProgress, curves)}
         ${renderOptimizationConvergenceChart(curves, ionicProgress)}
@@ -4898,11 +5205,11 @@ DASHBOARD_HTML = """<!doctype html>
           ["All Required Ready", artifactReadiness.all_required_ready === true ? "yes" : (artifactReadiness.all_required_ready === false ? "no" : null)],
           ["Progress", hasDisplayValue(artifactReadiness.progress_percent) ? `${formatNumeric(artifactReadiness.progress_percent, 1)}%` : null],
         ],
-        "No artifact readiness signals for this run."
+        "当前尝试暂无产物就绪信号。"
       );
       const artifactItemsHtml = artifacts.length
         ? `<div class="run-key-grid">${artifacts.map(renderMonitorArtifactItem).join("")}</div>`
-        : `<div class="muted">No structured artifacts are registered for this monitor schema.</div>`;
+        : `<div class="muted">当前监控定义还没有注册结构化产物。</div>`;
       const artifactContent = `
         ${artifactReadinessGrid}
         ${artifactItemsHtml}
@@ -4914,11 +5221,11 @@ DASHBOARD_HTML = """<!doctype html>
         : "";
       const groupedDiagnosticsFallback = String(live.task_family || "") === "aimd"
         ? "No grouped AIMD diagnostics yet."
-        : "No grouped task diagnostics yet.";
+        : "暂无分组诊断。";
       const groupedDiagnosticsHtml = aimdDiagnosticsHtml || nonAimdDiagnosticsHtml || geometryHowToRead || `<div class='muted'>${groupedDiagnosticsFallback}</div>`;
       const diagnosticsContent = hasLive ? `
         ${groupedDiagnosticsHtml}
-      ` : `<div class="muted">No diagnostics yet.</div>`;
+      ` : `<div class="muted">暂无诊断信息。</div>`;
 
       const stepRows = stepMetrics.map(item => `
         <tr>
@@ -4944,9 +5251,9 @@ DASHBOARD_HTML = """<!doctype html>
             <tbody>${stepRows}</tbody>
           </table>
         </div>
-      ` : `<div class="muted">No ionic steps recorded yet.</div>`;
-      const decisionSection = renderRunDetailSection("decision", "Why", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "No decision evidence yet.", decisionContent, true);
-      const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, true);
+      ` : `<div class="muted">当前尝试还没有记录步数据。</div>`;
+      const decisionSection = renderRunDetailSection("decision", "原因判断", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, true);
+      const mainProgressSection = renderRunDetailSection("main-progress", "主要进度", mainProgressSummary, mainProgressContent, true);
       const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
         ? renderRunDetailSection("electronic", "SCF", "", electronicContent, false)
         : "";
@@ -4954,22 +5261,22 @@ DASHBOARD_HTML = """<!doctype html>
         ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", ionicContentFinal, false)
         : "";
       const artifactSection = (artifactReadiness.available || artifacts.length)
-        ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
+        ? renderRunDetailSection("artifacts", "产物", artifactSummary, artifactContent, false)
         : "";
-      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", hasLive ? "Diagnostic evidence, interpretation, and how to read it." : "No diagnostics yet.", diagnosticsContent, false);
+      const diagnosticsSection = renderRunDetailSection("diagnostics", "诊断", hasLive ? "诊断证据、解释和阅读提示。" : "暂无诊断。", diagnosticsContent, false);
       const liveCurvesSection = supportsLiveCurves
-        ? renderRunDetailSection("live-curves", "Live Curves", "Structured energy, force, SCF, and thermodynamic trends.", curveChartsHtml, false)
+        ? renderRunDetailSection("live-curves", "实时曲线", "结构化能量、力、SCF 与热力学趋势。", curveChartsHtml, false)
         : "";
       const recentStepsSection = supportsStepMetrics
-        ? renderRunDetailSection("recent-steps", "Recent Ionic Steps", stepRows ? `${stepMetrics.length} recent step samples recorded.` : "No ionic step samples recorded yet.", stepTable, false)
+        ? renderRunDetailSection("recent-steps", "最近步进", stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", stepTable, false)
         : "";
       const detailTabs = [
         (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "SCF", summary: "", content: electronicContent} : null,
         ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", content: ionicContentFinal} : null,
-        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
-        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "Diagnostic evidence, interpretation, and how to read it.", content: diagnosticsContent} : null,
-        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "Structured energy, force, SCF, and thermodynamic trends.", content: curveChartsHtml} : null,
-        supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `${stepMetrics.length} recent ionic step samples recorded.` : "No ionic step samples recorded yet.", content: stepTable} : null,
+        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "产物", summary: artifactSummary, content: artifactContent} : null,
+        hasLive ? {id: "diagnostics", label: "诊断", summary: "诊断证据、解释和阅读提示。", content: diagnosticsContent} : null,
+        supportsLiveCurves ? {id: "curves", label: "实时曲线", summary: "结构化能量、力、SCF 与热力学趋势。", content: curveChartsHtml} : null,
+        supportsStepMetrics ? {id: "steps", label: "最近步进", summary: stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", content: stepTable} : null,
       ].filter(Boolean);
       const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())
         ? (geometryOptimizationTask ? "ionic" : "diagnostics")
@@ -4978,18 +5285,20 @@ DASHBOARD_HTML = """<!doctype html>
       const detailTabsPanel = renderRunDetailTabs(detailTabs, activeDetailTab);
       const restartSection = renderRunDetailSection(
         "restart",
-        "Restart Provenance",
+        "续跑留痕",
         Object.keys(cp2kMeta || {}).length
-          ? "Resume policy, retry generation, and selected restart files."
-          : "No restart provenance recorded.",
+          ? "恢复策略、重试代次与关键续接文件。"
+          : "暂无续跑留痕。",
         restartContent,
         false
       );
+      const attemptSection = renderRunDetailSection("attempt-history", "尝试历史", "当前尝试与历史尝试摘要。", attemptCardsHtml, false);
+      const fileRoleSection = renderRunDetailSection("file-roles", "文件能力", "本次重试依赖哪些关键文件，以及分析/拼接能力。", fileCapabilityContent, false);
       const html = `
         <div class="run-detail-header">
           <div class="run-detail-title">
             ${mobileBackButton}
-            <div class="run-summary-kicker">Run Overview</div>
+            <div class="run-summary-kicker">任务概览</div>
             <h3>${escapeHtml(headerTitle)}</h3>
             <div class="run-detail-meta-line">${escapeHtml(projectName)}</div>
             <div class="run-detail-meta-line">${escapeHtml(`${String(run.software || "-").toUpperCase()} · ${run.target || "-"}`)}</div>
@@ -5004,9 +5313,11 @@ DASHBOARD_HTML = """<!doctype html>
         ${decisionSection}
         ${mainProgressSection}
         ${detailTabsPanel}
+        ${attemptSection}
+        ${fileRoleSection}
         ${renderAnalysisSection(run.run_id || "", analysis)}
         ${restartSection}
-        ${renderRunDetailSection("run-meta", "Run Metadata", "Run identity, source, timestamps, and static context.", metadataContent, false)}
+        ${renderRunDetailSection("run-meta", "任务元数据", "任务标识、来源、时间戳与静态上下文。", metadataContent, false)}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -5156,6 +5467,104 @@ DASHBOARD_HTML = """<!doctype html>
         });
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || `Failed to approve ${action}`);
+        await loadSnapshot({preferredRunId: runId});
+      } catch (err) {
+        setClientError(String(err));
+      }
+    }
+
+    async function requestRetry(runId, defaults = {}) {
+      try {
+        const detail = state.selectedRunDetail && state.selectedRunDetail.run?.run_id === runId ? state.selectedRunDetail : null;
+        const run = detail?.run || {};
+        const pending = Array.isArray(detail?.approvals) ? detail.approvals.find(item => item && item.status === "pending" && item.action === "retry") : null;
+        const assessment = pending?.payload && typeof pending.payload === "object"
+          ? pending.payload
+          : (run.retry_assessment && typeof run.retry_assessment === "object" ? run.retry_assessment : {});
+        const preview = assessment.resume_preview && typeof assessment.resume_preview === "object" ? assessment.resume_preview : {};
+        const summaryLines = [
+          `重试原因：${retryReasonLabel(String(assessment.retry_reason || ""))}`,
+          `推荐恢复方式：${retryActionLabel(String(assessment.retry_action_type || ""))}`,
+          `自动选择文件：${Array.isArray(preview.resume_files) && preview.resume_files.length ? preview.resume_files.join(", ") : "无"}`,
+          assessment.user_message ? `说明：${String(assessment.user_message)}` : "",
+          "",
+          pending ? "确定：按当前/推荐方案更新重试申请" : "确定：按推荐方案直接申请重试",
+          "取消：进入高级设置（资源 / 恢复方式 / 文件）",
+        ].filter(Boolean);
+        const useRecommended = window.confirm(summaryLines.join(String.fromCharCode(10)));
+        let queue = null;
+        let ppn = null;
+        let walltime = null;
+        let retryActionType = null;
+        let selectedRestartFile = null;
+        let selectedWfnFile = null;
+        if (!useRecommended) {
+          const defaultQueue = String(defaults.queue || "");
+          const defaultPpn = defaults.ppn == null ? "" : String(defaults.ppn);
+          const defaultWalltime = String(defaults.walltime || "");
+          const queuePrompt = window.prompt("重试使用的队列（留空保持当前设置）", defaultQueue);
+          if (queuePrompt === null) return;
+          const ppnText = window.prompt("重试使用的 PPN（留空保持当前设置）", defaultPpn);
+          if (ppnText === null) return;
+          const walltimePrompt = window.prompt("重试使用的 walltime（留空保持当前设置）", defaultWalltime);
+          if (walltimePrompt === null) return;
+          const actionPrompt = window.prompt(
+            "恢复方式：留空=按推荐；可选 resume_exact / resume_warm / rerun_fresh",
+            String(assessment.retry_action_type || "")
+          );
+          if (actionPrompt === null) return;
+          queue = queuePrompt.trim() || null;
+          ppn = ppnText.trim() ? Number(ppnText.trim()) : null;
+          walltime = walltimePrompt.trim() || null;
+          retryActionType = actionPrompt.trim() || null;
+          const restartCandidates = Array.isArray(preview.candidate_restart_files) ? preview.candidate_restart_files : [];
+          const wfnCandidates = Array.isArray(preview.candidate_wfn_files) ? preview.candidate_wfn_files : [];
+          if ((retryActionType === "resume_exact" || (!retryActionType && assessment.retry_action_type === "resume_exact")) && restartCandidates.length) {
+            const restartPrompt = window.prompt(
+              `选择 restart 文件（留空=自动）\n可选：${restartCandidates.join(", ")}`,
+              String(preview.selected_restart_file || "")
+            );
+            if (restartPrompt === null) return;
+            selectedRestartFile = restartPrompt.trim() || null;
+          }
+          if ((retryActionType === "resume_warm" || retryActionType === "resume_exact" || (!retryActionType && ["resume_exact", "resume_warm"].includes(String(assessment.retry_action_type || "")))) && wfnCandidates.length) {
+            const wfnPrompt = window.prompt(
+              `选择 wfn 文件（留空=自动）\n可选：${wfnCandidates.join(", ")}`,
+              String(preview.selected_wfn_file || "")
+            );
+            if (wfnPrompt === null) return;
+            selectedWfnFile = wfnPrompt.trim() || null;
+          }
+        }
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/retry`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({
+            queue,
+            ppn,
+            walltime,
+            retry_action_type: retryActionType,
+            selected_restart_file: selectedRestartFile,
+            selected_wfn_file: selectedWfnFile,
+          }),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "申请重试失败");
+        await loadSnapshot({preferredRunId: runId});
+      } catch (err) {
+        setClientError(String(err));
+      }
+    }
+
+    async function withdrawRetry(runId) {
+      try {
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/retry-withdraw`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({}),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || "撤销重试申请失败");
         await loadSnapshot({preferredRunId: runId});
       } catch (err) {
         setClientError(String(err));
@@ -5860,6 +6269,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.localRunsDataDir = "";
       state.localRunsDbPath = "";
       state.selectedRunId = null;
+      state.selectedRunAttemptIndex = null;
       state.selectedRunDetail = null;
       setMobileRunView("list");
       state.runDiagnosticsTab = null;
@@ -5875,13 +6285,30 @@ DASHBOARD_HTML = """<!doctype html>
     };
 
     window.selectRun = (runId) => {
+      const run = findRun(runId);
       state.selectedRunId = runId;
+      state.selectedRunAttemptIndex = Number(run?.current_attempt_index ?? 0);
       state.selectedRunDetail = null;
       state.runDetailTab = null;
       state.runDiagnosticsTab = null;
       if (state.mobileMode) setMobileRunView("detail");
       renderRunsPanel();
-      loadRunDetail(runId);
+      loadRunDetail(runId, {attemptIndex: state.selectedRunAttemptIndex});
+    };
+
+    window.selectRunAttempt = (runId, attemptIndex) => {
+      state.selectedRunId = runId;
+      state.selectedRunAttemptIndex = Number(attemptIndex);
+      state.selectedRunDetail = null;
+      state.runDetailTab = null;
+      state.runDiagnosticsTab = null;
+      if (state.mobileMode) setMobileRunView("detail");
+      renderRunsPanel();
+      loadRunDetail(runId, {attemptIndex: state.selectedRunAttemptIndex});
+    };
+
+    window.setRailWidth = (mode) => {
+      applyRailWidthMode(mode);
     };
 
     window.selectMonitorLibrarySchema = (kind) => {
@@ -5917,6 +6344,13 @@ DASHBOARD_HTML = """<!doctype html>
       if (action === "delete-group") {
         event.stopPropagation();
         deleteRunGroup(decodeDataValue(target.dataset.groupId || ""));
+        return;
+      }
+      if (action === "select-attempt") {
+        window.selectRunAttempt(
+          decodeDataValue(target.dataset.runId || ""),
+          decodeDataValue(target.dataset.attemptIndex || "0"),
+        );
         return;
       }
       if (action === "select-run") {
@@ -5980,6 +6414,18 @@ DASHBOARD_HTML = """<!doctype html>
       if (!runId) return;
       if (action === "approve") {
         approveRun(runId, target.dataset.approvalAction || "");
+        return;
+      }
+      if (action === "request-retry") {
+        requestRetry(runId, {
+          queue: decodeDataValue(target.dataset.runQueue || ""),
+          ppn: decodeDataValue(target.dataset.runPpn || ""),
+          walltime: decodeDataValue(target.dataset.runWalltime || ""),
+        });
+        return;
+      }
+      if (action === "withdraw-retry") {
+        withdrawRetry(runId);
         return;
       }
       if (action === "cancel") {
@@ -6135,6 +6581,13 @@ DASHBOARD_HTML = """<!doctype html>
     applyThemeMode(state.themeMode, {persist: false});
     applyMobileLayoutMode();
     startSessionHeartbeat();
+    try {
+      const savedRailWidthMode = localStorage.getItem(railWidthStorageKey);
+      applyRailWidthMode(savedRailWidthMode || "medium");
+    } catch (err) {
+      applyRailWidthMode("medium");
+    }
+
     loadTargets().then(() => {
         applyMobileLayoutMode();
         loadSnapshot();

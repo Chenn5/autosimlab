@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import json
 import math
@@ -170,12 +171,14 @@ class ApprovalRequest:
     resolved_note: str | None
     created_at: str
     resolved_at: str | None
+    payload: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
 class RunStepMetric:
     metric_id: int
     run_id: str
+    attempt_index: int
     step_index: int
     observed_at: str
     duration_seconds: float | None
@@ -265,6 +268,7 @@ class RunRepository:
                   action TEXT NOT NULL,
                   status TEXT NOT NULL,
                   note TEXT NOT NULL,
+                  payload_json TEXT NOT NULL DEFAULT '{}',
                   resolved_note TEXT,
                   created_at TEXT NOT NULL,
                   resolved_at TEXT
@@ -278,22 +282,58 @@ class RunRepository:
                 CREATE TABLE IF NOT EXISTS run_step_metrics (
                   metric_id INTEGER PRIMARY KEY AUTOINCREMENT,
                   run_id TEXT NOT NULL,
+                  attempt_index INTEGER NOT NULL DEFAULT 0,
                   step_index INTEGER NOT NULL,
                   observed_at TEXT NOT NULL,
                   duration_seconds REAL,
                   source TEXT NOT NULL,
                   step_energy REAL,
                   step_temperature REAL,
-                  UNIQUE(run_id, step_index)
+                  UNIQUE(run_id, attempt_index, step_index)
                 );
                 """
             )
             self._ensure_runs_column(conn, "live_monitor_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_approval_requests_column(conn, "payload_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._migrate_run_step_metrics_table(conn)
 
     def _ensure_runs_column(self, conn: sqlite3.Connection, name: str, declaration: str) -> None:
         columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(runs)").fetchall()}
         if name not in columns:
             conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {declaration}")
+
+    def _ensure_approval_requests_column(self, conn: sqlite3.Connection, name: str, declaration: str) -> None:
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(approval_requests)").fetchall()}
+        if name not in columns:
+            conn.execute(f"ALTER TABLE approval_requests ADD COLUMN {name} {declaration}")
+
+    def _migrate_run_step_metrics_table(self, conn: sqlite3.Connection) -> None:
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(run_step_metrics)").fetchall()}
+        if "attempt_index" in columns:
+            return
+        conn.executescript(
+            """
+            ALTER TABLE run_step_metrics RENAME TO run_step_metrics_legacy;
+            CREATE TABLE run_step_metrics (
+              metric_id INTEGER PRIMARY KEY AUTOINCREMENT,
+              run_id TEXT NOT NULL,
+              attempt_index INTEGER NOT NULL DEFAULT 0,
+              step_index INTEGER NOT NULL,
+              observed_at TEXT NOT NULL,
+              duration_seconds REAL,
+              source TEXT NOT NULL,
+              step_energy REAL,
+              step_temperature REAL,
+              UNIQUE(run_id, attempt_index, step_index)
+            );
+            INSERT INTO run_step_metrics (
+              metric_id, run_id, attempt_index, step_index, observed_at, duration_seconds, source, step_energy, step_temperature
+            )
+            SELECT metric_id, run_id, 0, step_index, observed_at, duration_seconds, source, step_energy, step_temperature
+            FROM run_step_metrics_legacy;
+            DROP TABLE run_step_metrics_legacy;
+            """
+        )
 
     def insert_run(self, run: RunRecord) -> RunRecord:
         with self._connect() as conn:
@@ -521,17 +561,24 @@ class RunRepository:
             for row in rows
         ]
 
-    def create_approval_request(self, run_id: str, *, action: str, note: str) -> ApprovalRequest:
+    def create_approval_request(
+        self,
+        run_id: str,
+        *,
+        action: str,
+        note: str,
+        payload: dict[str, Any] | None = None,
+    ) -> ApprovalRequest:
         if action not in APPROVAL_ACTION_VALUES:
             raise RuntimeError(f"Unsupported approval action: {action}")
         created_at = _utcnow()
         with self._connect() as conn:
             cursor = conn.execute(
                 """
-                INSERT INTO approval_requests (run_id, action, status, note, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO approval_requests (run_id, action, status, note, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, action, "pending", note, created_at),
+                (run_id, action, "pending", note, _dump_json(payload or {}), created_at),
             )
             approval_id = int(cursor.lastrowid)
         return ApprovalRequest(
@@ -540,6 +587,7 @@ class RunRepository:
             action=action,
             status="pending",
             note=note,
+            payload=payload or {},
             resolved_note=None,
             created_at=created_at,
             resolved_at=None,
@@ -579,6 +627,24 @@ class RunRepository:
             raise RuntimeError(f"Unknown approval request: {approval_id}")
         return _approval_from_row(row)
 
+    def update_approval_payload(self, approval_id: int, *, payload: dict[str, Any]) -> ApprovalRequest:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE approval_requests
+                SET payload_json = ?
+                WHERE approval_id = ?
+                """,
+                (_dump_json(payload), approval_id),
+            )
+            row = conn.execute(
+                "SELECT * FROM approval_requests WHERE approval_id = ?",
+                (approval_id,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError(f"Unknown approval request: {approval_id}")
+        return _approval_from_row(row)
+
     def list_approvals(self, run_id: str) -> list[ApprovalRequest]:
         with self._connect() as conn:
             rows = conn.execute(
@@ -591,6 +657,7 @@ class RunRepository:
         self,
         run_id: str,
         *,
+        attempt_index: int = 0,
         step_index: int,
         observed_at: str,
         duration_seconds: float | None,
@@ -602,32 +669,43 @@ class RunRepository:
             conn.execute(
                 """
                 INSERT INTO run_step_metrics (
-                  run_id, step_index, observed_at, duration_seconds, source, step_energy, step_temperature
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(run_id, step_index) DO UPDATE SET
+                  run_id, attempt_index, step_index, observed_at, duration_seconds, source, step_energy, step_temperature
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id, attempt_index, step_index) DO UPDATE SET
                   observed_at = excluded.observed_at,
                   duration_seconds = excluded.duration_seconds,
                   source = excluded.source,
                   step_energy = COALESCE(excluded.step_energy, run_step_metrics.step_energy),
                   step_temperature = COALESCE(excluded.step_temperature, run_step_metrics.step_temperature)
                 """,
-                (run_id, step_index, observed_at, duration_seconds, source, step_energy, step_temperature),
+                (run_id, attempt_index, step_index, observed_at, duration_seconds, source, step_energy, step_temperature),
             )
             row = conn.execute(
                 """
                 SELECT * FROM run_step_metrics
-                WHERE run_id = ? AND step_index = ?
+                WHERE run_id = ? AND attempt_index = ? AND step_index = ?
                 """,
-                (run_id, step_index),
+                (run_id, attempt_index, step_index),
             ).fetchone()
         if row is None:
             raise RuntimeError(f"Could not load step metric {step_index} for run {run_id}")
         return _step_metric_from_row(row)
 
-    def list_step_metrics(self, run_id: str, *, limit: int | None = None, descending: bool = False) -> list[RunStepMetric]:
+    def list_step_metrics(
+        self,
+        run_id: str,
+        *,
+        attempt_index: int | None = None,
+        limit: int | None = None,
+        descending: bool = False,
+    ) -> list[RunStepMetric]:
         direction = "DESC" if descending else "ASC"
-        query = f"SELECT * FROM run_step_metrics WHERE run_id = ? ORDER BY step_index {direction}"
+        query = "SELECT * FROM run_step_metrics WHERE run_id = ?"
         params: list[Any] = [run_id]
+        if attempt_index is not None:
+            query += " AND attempt_index = ?"
+            params.append(attempt_index)
+        query += f" ORDER BY step_index {direction}"
         if limit is not None:
             query += " LIMIT ?"
             params.append(limit)
@@ -638,24 +716,30 @@ class RunRepository:
             return metrics
         return metrics
 
-    def step_metrics_summary(self, run_id: str) -> tuple[float | None, RunStepMetric | None]:
+    def step_metrics_summary(self, run_id: str, *, attempt_index: int | None = None) -> tuple[float | None, RunStepMetric | None]:
+        clauses = ["run_id = ?"]
+        params: list[Any] = [run_id]
+        if attempt_index is not None:
+            clauses.append("attempt_index = ?")
+            params.append(attempt_index)
+        where_clause = " AND ".join(clauses)
         with self._connect() as conn:
             average_row = conn.execute(
-                """
+                f"""
                 SELECT AVG(duration_seconds) AS average_duration_seconds
                 FROM run_step_metrics
-                WHERE run_id = ? AND duration_seconds IS NOT NULL
+                WHERE {where_clause} AND duration_seconds IS NOT NULL
                 """,
-                (run_id,),
+                params,
             ).fetchone()
             latest_row = conn.execute(
-                """
+                f"""
                 SELECT * FROM run_step_metrics
-                WHERE run_id = ?
+                WHERE {where_clause}
                 ORDER BY step_index DESC
                 LIMIT 1
                 """,
-                (run_id,),
+                params,
             ).fetchone()
         average = None if average_row is None else _safe_float(average_row["average_duration_seconds"])
         latest = _step_metric_from_row(latest_row) if latest_row is not None else None
@@ -774,14 +858,14 @@ class CP2KWorkflowAdapter:
         run_id = _build_run_id()
         workspace_root = _local_runs_root(repo)
         run_dir = workspace_root / run_id
-        inputs_dir = run_dir / "inputs"
-        submit_dir = run_dir / "submit"
-        raw_results_dir = run_dir / "raw_results"
-        parsed_dir = run_dir / "parsed"
-        figures_dir = run_dir / "figures"
-        report_dir = run_dir / "report"
-        for path in (inputs_dir, submit_dir, raw_results_dir, parsed_dir, figures_dir, report_dir):
-            path.mkdir(parents=True, exist_ok=True)
+        current_attempt_index = 0
+        layout = _ensure_attempt_layout(run_dir, current_attempt_index)
+        inputs_dir = layout["inputs_dir"]
+        submit_dir = layout["submit_dir"]
+        raw_results_dir = layout["raw_results_dir"]
+        parsed_dir = layout["parsed_dir"]
+        figures_dir = layout["figures_dir"]
+        report_dir = layout["report_dir"]
 
         _copy_tree_contents(input_dir, inputs_dir)
         copied_input = selected_input.replace("\\", "/")
@@ -803,9 +887,22 @@ class CP2KWorkflowAdapter:
             "project_id": project["project_id"],
             "project_name": project["project_name"],
             "project_source": project["project_source"],
+            "current_attempt_index": current_attempt_index,
             "inputs": sorted(_relative_files(inputs_dir)),
             "submission_history": [],
+            "attempts": [],
         }
+        _upsert_attempt_entry(
+            manifest,
+            run_dir,
+            current_attempt_index,
+            updates={
+                "action": "submit",
+                "queue": selected_queue,
+                "ppn": selected_ppn,
+                "walltime": selected_walltime,
+            },
+        )
         if cp2k_metadata:
             manifest["cp2k"] = cp2k_metadata
         created_at = _utcnow()
@@ -910,14 +1007,14 @@ class CP2KWorkflowAdapter:
 
         run_id = _build_run_id()
         run_root = _imported_runs_root(repo) / run_id
-        inputs_dir = run_root / "inputs"
-        submit_dir = run_root / "submit"
-        raw_results_dir = run_root / "raw_results"
-        parsed_dir = run_root / "parsed"
-        figures_dir = run_root / "figures"
-        report_dir = run_root / "report"
-        for path in (inputs_dir, submit_dir, raw_results_dir, parsed_dir, figures_dir, report_dir):
-            path.mkdir(parents=True, exist_ok=True)
+        current_attempt_index = 0
+        layout = _ensure_attempt_layout(run_root, current_attempt_index)
+        inputs_dir = layout["inputs_dir"]
+        submit_dir = layout["submit_dir"]
+        raw_results_dir = layout["raw_results_dir"]
+        parsed_dir = layout["parsed_dir"]
+        figures_dir = layout["figures_dir"]
+        report_dir = layout["report_dir"]
 
         fetch_command = broker.build_fetch_command(
             spec.target,
@@ -957,11 +1054,26 @@ class CP2KWorkflowAdapter:
             "project_id": project["project_id"],
             "project_name": project["project_name"],
             "project_source": project["project_source"],
+            "current_attempt_index": current_attempt_index,
             "inputs": sorted(_relative_files(inputs_dir)),
             "imported_remote_dir": spec.remote_dir,
             "imported_job_id": spec.job_id,
             "submission_history": [],
+            "attempts": [],
         }
+        _upsert_attempt_entry(
+            manifest,
+            run_root,
+            current_attempt_index,
+            updates={
+                "action": "import",
+                "job_id": spec.job_id,
+                "remote_dir": spec.remote_dir,
+                "queue": queue,
+                "ppn": ppn,
+                "walltime": walltime,
+            },
+        )
         if cp2k_metadata:
             manifest["cp2k"] = cp2k_metadata
         created_at = _utcnow()
@@ -1036,15 +1148,35 @@ class CP2KWorkflowAdapter:
         context = _cp2k_context_for_run(run)
         if not task_id or not context:
             return run
-        plan = _cp2k_restart_service().plan_resume(task_id, work_dir=Path(run.raw_results_dir), context=context)
+        source_attempt_index = _current_attempt_index(run)
+        source_raw_results_dir = Path(run.raw_results_dir)
+        latest_retry = repo.get_latest_approval(run.run_id, "retry")
+        retry_payload = dict(latest_retry.payload) if latest_retry else {}
+        restart_selection = {
+            "retry_action_type": retry_payload.get("retry_action_type"),
+            "selected_restart_file": retry_payload.get("selected_restart_file"),
+            "selected_wfn_file": retry_payload.get("selected_wfn_file"),
+            "selected_trajectory_file": retry_payload.get("selected_trajectory_file"),
+        }
+        plan = _cp2k_restart_service().plan_resume(
+            task_id,
+            work_dir=source_raw_results_dir,
+            context=context,
+            selection=restart_selection,
+        )
         resumed_context = _cp2k_restart_service().build_resume_context(
             task_id,
             base_context=context,
-            work_dir=Path(run.raw_results_dir),
+            work_dir=source_raw_results_dir,
+            selection=restart_selection,
         )
-        _cp2k_launch_service().prepare_run_dir(task_id, resumed_context, run_dir=Path(run.run_dir))
+        next_attempt_index = source_attempt_index + 1
+        attempt_root = _attempt_dir(run.run_dir, next_attempt_index)
+        _cp2k_launch_service().prepare_run_dir(task_id, resumed_context, run_dir=attempt_root)
+        _set_current_attempt(run, next_attempt_index)
         manifest = dict(run.manifest or {})
         cp2k_manifest = dict(manifest.get("cp2k") or {})
+        cp2k_manifest.update(_cp2k_metadata_from_inputs(Path(run.inputs_dir), "input.inp"))
         generation = _safe_int(cp2k_manifest.get("restart_generation")) + 1
         cp2k_manifest.update(
             {
@@ -1056,25 +1188,81 @@ class CP2KWorkflowAdapter:
                 "resume_mode": plan.resume_mode,
                 "resume_files": list(plan.files_used),
                 "resume_notes": list(plan.notes),
+                "startup_capability": plan.startup_capability,
+                "stitch_capability": plan.stitch_capability,
+                "analysis_capability": plan.analysis_capability,
+                "diagnostic_capability": plan.diagnostic_capability,
+                "file_availability": dict(plan.file_availability),
+                "missing_required_files": dict(plan.missing_required_files),
+                "missing_preferred_files": dict(plan.missing_preferred_files),
             }
         )
         manifest["cp2k"] = cp2k_manifest
+        retry_reason = str(retry_payload.get("retry_reason") or "").strip() or None
+        retry_action_type = str(retry_payload.get("retry_action_type") or "").strip() or plan.startup_capability
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            next_attempt_index,
+            updates={
+                "action": "retry",
+                "source_attempt_index": source_attempt_index,
+                "retry_reason": retry_reason,
+                "retry_action_type": retry_action_type,
+                "resume_mode": plan.resume_mode,
+                "resume_files": list(plan.files_used),
+                "resume_notes": list(plan.notes),
+                "file_availability": dict(plan.file_availability),
+                "startup_capability": plan.startup_capability,
+                "stitch_capability": plan.stitch_capability,
+                "analysis_capability": plan.analysis_capability,
+                "diagnostic_capability": plan.diagnostic_capability,
+                "queue": run.queue,
+                "ppn": run.ppn,
+                "walltime": run.walltime,
+                "selected_restart_file": plan.selected_restart_file,
+                "selected_wfn_file": plan.selected_wfn_file,
+            },
+        )
+        manifest["current_attempt_index"] = next_attempt_index
         manifest["inputs"] = sorted(_relative_files(Path(run.inputs_dir)))
+        manifest["current_retry_reason"] = retry_reason
+        manifest["current_retry_action_type"] = retry_action_type
         run.manifest = manifest
         run.input_file = "input.inp"
         run.updated_at = _utcnow()
         repo.update_run(run)
+        if latest_retry is not None:
+            updated_payload = dict(retry_payload)
+            updated_payload["prepared_attempt_index"] = next_attempt_index
+            updated_payload["source_attempt_index"] = source_attempt_index
+            updated_payload["resume_preview"] = {
+                "resume_mode": plan.resume_mode,
+                "resume_files": list(plan.files_used),
+                "resume_notes": list(plan.notes),
+                "startup_capability": plan.startup_capability,
+                "stitch_capability": plan.stitch_capability,
+                "selected_restart_file": plan.selected_restart_file,
+                "selected_wfn_file": plan.selected_wfn_file,
+                "candidate_restart_files": list(plan.candidate_restart_files),
+                "candidate_wfn_files": list(plan.candidate_wfn_files),
+            }
+            repo.update_approval_payload(latest_retry.approval_id, payload=updated_payload)
         repo.add_event(
             run.run_id,
             event_type="run.retry_prepared",
             status=run.status,
             message=f"Prepared CP2K retry using {plan.resume_mode}",
             payload={
+                "attempt_index": next_attempt_index,
+                "source_attempt_index": source_attempt_index,
                 "cp2k_task_id": task_id,
                 "resume_level": plan.resume_level,
                 "resume_mode": plan.resume_mode,
                 "resume_files": plan.files_used,
                 "resume_notes": plan.notes,
+                "startup_capability": plan.startup_capability,
+                "stitch_capability": plan.stitch_capability,
             },
         )
         return run
@@ -1092,12 +1280,21 @@ class CP2KWorkflowAdapter:
             figures_dir=Path(run.figures_dir),
             report_dir=Path(run.report_dir),
         )
-        run.analysis = {
+        attempt_index = _current_attempt_index(run)
+        attempt_payload = {
             "task_id": task_id,
+            "attempt_index": attempt_index,
             "summary_path": str(bundle.summary_path),
             "table_paths": {key: str(path) for key, path in bundle.table_paths.items()},
             "plot_paths": {key: str(path) for key, path in bundle.plot_paths.items()},
             "summary": bundle.summary,
+        }
+        analysis = dict(run.analysis or {})
+        analysis_attempts = dict(analysis.get("attempts") or {})
+        analysis_attempts[str(attempt_index)] = attempt_payload
+        run.analysis = {
+            **attempt_payload,
+            "attempts": analysis_attempts,
         }
         run.updated_at = _utcnow()
         repo.update_run(run)
@@ -1193,6 +1390,7 @@ class CP2KWorkflowAdapter:
             for step_index in range(previous_step + 1, current_step + 1):
                 repo.upsert_step_metric(
                     run.run_id,
+                    attempt_index=_current_attempt_index(run),
                     step_index=step_index,
                     observed_at=now,
                     duration_seconds=duration,
@@ -1214,8 +1412,8 @@ class CP2KWorkflowAdapter:
                 },
             )
 
-        average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
-        recent_metrics = repo.list_step_metrics(run.run_id, limit=20, descending=True)
+        average_duration, latest_metric = repo.step_metrics_summary(run.run_id, attempt_index=_current_attempt_index(run))
+        recent_metrics = repo.list_step_metrics(run.run_id, attempt_index=_current_attempt_index(run), limit=20, descending=True)
         if changed or _load_cached_live_curves(run) is None:
             _write_live_curves_cache(
                 run,
@@ -1371,7 +1569,7 @@ class CP2KWorkflowAdapter:
                 snapshot["ppn"] = int(run.ppn or 0)
                 decision = evaluate_cp2k_aimd_health(
                     live,
-                    repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                    repo.list_step_metrics(run.run_id, attempt_index=_current_attempt_index(run), limit=20, descending=True),
                     snapshot,
                     rules,
                     now_iso=now,
@@ -1411,7 +1609,7 @@ class CP2KWorkflowAdapter:
                 scf_severe_window_steps=_safe_int(rules["physics"].get("scf_severe_count_window")),
                 fatal_patterns=[str(item) for item in rules.get("fatal_patterns", [])],
             )
-            average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+            average_duration, latest_metric = repo.step_metrics_summary(run.run_id, attempt_index=_current_attempt_index(run))
             if _load_cached_live_curves(run) is None:
                 _write_live_curves_cache(
                     run,
@@ -1449,7 +1647,7 @@ class CP2KWorkflowAdapter:
             snapshot["ppn"] = int(run.ppn or 0)
             decision = evaluate_cp2k_aimd_health(
                 live,
-                repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                repo.list_step_metrics(run.run_id, attempt_index=_current_attempt_index(run), limit=20, descending=True),
                 snapshot,
                 rules,
                 now_iso=now,
@@ -1600,7 +1798,7 @@ class CP2KWorkflowAdapter:
             snapshot["ppn"] = int(run.ppn or 0)
             decision = evaluate_cp2k_aimd_health(
                 live,
-                repo.list_step_metrics(run.run_id, limit=20, descending=True),
+                repo.list_step_metrics(run.run_id, attempt_index=_current_attempt_index(run), limit=20, descending=True),
                 snapshot,
                 rules,
                 now_iso=now,
@@ -1825,6 +2023,7 @@ class CP2KWorkflowAdapter:
                         for step_index in range(previous_step + 1, current_step + 1):
                             repo.upsert_step_metric(
                                 run.run_id,
+                                attempt_index=_current_attempt_index(run),
                                 step_index=step_index,
                                 observed_at=now,
                                 duration_seconds=duration,
@@ -1834,7 +2033,7 @@ class CP2KWorkflowAdapter:
                             )
                     live["last_progress_at"] = now
                     live["last_step_duration_seconds"] = duration
-                average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+                average_duration, latest_metric = repo.step_metrics_summary(run.run_id, attempt_index=_current_attempt_index(run))
                 live["current_step"] = current_step or None
                 live["target_steps"] = _safe_int(vib_values.values.get("expected_displacements")) or live.get("target_steps")
                 live["progress_source"] = "vibrational_diagnostics"
@@ -1968,6 +2167,7 @@ class CP2KWorkflowAdapter:
                 for step_index in range(previous_step + 1, current_step + 1):
                     repo.upsert_step_metric(
                         run.run_id,
+                        attempt_index=_current_attempt_index(run),
                         step_index=step_index,
                         observed_at=now,
                         duration_seconds=duration,
@@ -1977,7 +2177,7 @@ class CP2KWorkflowAdapter:
                     )
                 live["last_progress_at"] = now
                 live["last_step_duration_seconds"] = duration
-        average_duration, latest_metric = repo.step_metrics_summary(run.run_id)
+        average_duration, latest_metric = repo.step_metrics_summary(run.run_id, attempt_index=_current_attempt_index(run))
         if changed or _load_cached_live_curves(run) is None:
             _write_live_curves_cache(run, _load_cp2k_live_curves(run))
         live["current_step"] = current_step or None
@@ -2400,8 +2600,11 @@ class AutomationService:
     def serialize_run(self, run: RunRecord) -> dict[str, Any]:
         return self._serialize_run(run)
 
-    def get_run_detail(self, run_id: str) -> dict[str, Any]:
+    def get_run_detail(self, run_id: str, *, attempt_index: int | None = None) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
+        requested_attempt_index = _current_attempt_index(run) if attempt_index is None else attempt_index
+        if requested_attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, requested_attempt_index)
         if _needs_cp2k_detail_backfill(run):
             workflow = self._workflow_for(run.software)
             backfill = getattr(workflow, "backfill_local_detail_monitor", None)
@@ -2412,12 +2615,23 @@ class AutomationService:
         if live_curves is None:
             live_curves = _load_cp2k_live_curves(run)
             _write_live_curves_cache(run, live_curves)
+        current_attempt_index = _current_attempt_index(run)
         return {
             "run": self.serialize_run(run),
             "approvals": [asdict(item) for item in self.repo.list_approvals(run_id)],
             "live_monitor": run.live_monitor,
-            "step_metrics": [asdict(item) for item in self.repo.list_step_metrics(run_id, limit=20, descending=True)],
+            "step_metrics": [
+                asdict(item)
+                for item in self.repo.list_step_metrics(
+                    run_id,
+                    attempt_index=current_attempt_index,
+                    limit=20,
+                    descending=True,
+                )
+            ],
             "live_curves": live_curves,
+            "attempts": list((run.manifest or {}).get("attempts") or []),
+            "current_attempt_index": current_attempt_index,
         }
 
     def analyze_run(self, run_id: str) -> RunRecord:
@@ -2458,25 +2672,58 @@ class AutomationService:
         approval = self.repo.get_latest_approval(run_id, action)
         if approval is None or approval.status != "pending":
             raise RuntimeError(f"No pending {action!r} approval exists for run {run_id}")
-        self.repo.resolve_approval(approval.approval_id, status="approved", resolved_note=note)
-        self.repo.add_event(
-            run_id,
-            event_type="approval.approved",
-            status=run.status,
-            message=f"Approved action {action}",
-            payload={"action": action, "note": note or ""},
-        )
-        if action in {"submit", "retry"}:
-            if action == "retry":
-                workflow = self._workflow_for(run.software)
-                prepare_retry = getattr(workflow, "prepare_retry", None)
-                if callable(prepare_retry):
-                    run = prepare_retry(run, self.repo)
+        if action == "submit":
+            self.repo.resolve_approval(approval.approval_id, status="approved", resolved_note=note)
+            self.repo.add_event(
+                run_id,
+                event_type="approval.approved",
+                status=run.status,
+                message=f"Approved action {action}",
+                payload={"action": action, "note": note or ""},
+            )
             run.status = "draft"
             run.updated_at = _utcnow()
             run.last_error = None
             self.repo.update_run(run)
             return self.process_submit(run_id, action=action)
+        if action == "retry":
+            payload = dict(approval.payload or {})
+            try:
+                run = self.repo.get_run(run_id)
+                run = _apply_retry_overrides(run, payload)
+                workflow = self._workflow_for(run.software)
+                prepare_retry = getattr(workflow, "prepare_retry", None)
+                if callable(prepare_retry):
+                    run = prepare_retry(run, self.repo)
+                run.status = "draft"
+                run.updated_at = _utcnow()
+                run.last_error = None
+                self.repo.update_run(run)
+                submitted = self.process_submit(run_id, action=action)
+            except Exception as exc:
+                failed_run = self.repo.get_run(run_id)
+                failed_run.status = "awaiting_retry_approval"
+                failed_run.updated_at = _utcnow()
+                failed_run.last_error = str(exc)
+                failed_run.live_monitor = _refresh_monitor_contract(failed_run, failed_run.live_monitor)
+                self.repo.update_run(failed_run)
+                self.repo.add_event(
+                    run_id,
+                    event_type="run.retry_failed",
+                    status=failed_run.status,
+                    message=str(exc),
+                    payload={"action": action, "note": note or "", "error": str(exc)},
+                )
+                raise
+            self.repo.resolve_approval(approval.approval_id, status="approved", resolved_note=note)
+            self.repo.add_event(
+                run_id,
+                event_type="approval.approved",
+                status=submitted.status,
+                message=f"Approved action {action}",
+                payload={"action": action, "note": note or "", "payload": payload},
+            )
+            return submitted
         raise RuntimeError(f"Unsupported approval action: {action}")
 
     def cancel(self, run_id: str, *, note: str | None = None) -> RunRecord:
@@ -2530,23 +2777,156 @@ class AutomationService:
         monitored = [run.run_id for run in self.monitor_live_runs(run_id)]
         return {"polled": polled, "monitored": monitored}
 
-    def request_retry(self, run_id: str, *, note: str | None = None) -> RunRecord:
+    def request_retry(
+        self,
+        run_id: str,
+        *,
+        note: str | None = None,
+        queue: str | None = None,
+        ppn: int | None = None,
+        walltime: str | None = None,
+        retry_action_type: str | None = None,
+        selected_restart_file: str | None = None,
+        selected_wfn_file: str | None = None,
+    ) -> RunRecord:
         run = self.repo.get_run(run_id)
-        if run.status not in {"submit_failed", "stalled"}:
-            raise RuntimeError(f"Run {run_id} is not in a retryable state")
         latest = self.repo.get_latest_approval(run_id, "retry")
+        editing_pending = bool(run.status == "awaiting_retry_approval" and latest is not None and latest.status == "pending")
+        if editing_pending:
+            approval_payload = dict(latest.payload or {})
+        else:
+            assessment = _retry_assessment_for_run(run)
+            if assessment["retry_policy"] in {"blocked", "manual_rebuild"}:
+                raise RuntimeError(str(assessment["user_message"] or f"Run {run_id} is not in a retryable state"))
+            approval_payload = dict(assessment)
+            approval_payload.setdefault("requested_from_status", run.status)
+            approval_payload.setdefault(
+                "restore_status",
+                "stalled" if assessment["retry_policy"] == "cancel_then_retry" and run.status == "running" else run.status,
+            )
+            approval_payload.setdefault("previous_queue", run.queue)
+            approval_payload.setdefault("previous_ppn", run.ppn)
+            approval_payload.setdefault("previous_walltime", run.walltime)
+            if assessment["retry_policy"] == "cancel_then_retry" and run.job_id:
+                cancelled_job_id = run.job_id
+                self._cancel_remote_job(run)
+                approval_payload["cancelled_job_id"] = cancelled_job_id
+                self.repo.add_event(
+                    run_id,
+                    event_type="run.cancelled_for_retry",
+                    status=run.status,
+                    message="Cancelled current scheduler job before retry approval",
+                    payload={"job_id": cancelled_job_id},
+                )
+        if queue is not None:
+            approval_payload["queue"] = queue
+        if ppn is not None:
+            approval_payload["ppn"] = ppn
+        if walltime is not None:
+            approval_payload["walltime"] = walltime
+        if retry_action_type is not None:
+            approval_payload["retry_action_type"] = retry_action_type
+        if selected_restart_file is not None:
+            approval_payload["selected_restart_file"] = selected_restart_file
+        if selected_wfn_file is not None:
+            approval_payload["selected_wfn_file"] = selected_wfn_file
+        _validate_retry_override_payload(approval_payload)
         if latest is None or latest.status != "pending":
-            self.repo.create_approval_request(run_id, action="retry", note=note or "Retry requested.")
+            latest = self.repo.create_approval_request(
+                run_id,
+                action="retry",
+                note=note or "Retry requested.",
+                payload=approval_payload,
+            )
+        else:
+            latest = self.repo.update_approval_payload(latest.approval_id, payload=approval_payload)
         run.status = "awaiting_retry_approval"
         run.updated_at = _utcnow()
+        run = _apply_retry_overrides(run, approval_payload, persist_attempt_only=True)
+        manifest = dict(run.manifest or {})
+        manifest["current_retry_reason"] = approval_payload.get("retry_reason")
+        manifest["current_retry_action_type"] = approval_payload.get("retry_action_type")
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            _current_attempt_index(manifest),
+            updates={
+                "retry_reason": approval_payload.get("retry_reason"),
+                "retry_action_type": approval_payload.get("retry_action_type"),
+                "queue": run.queue,
+                "ppn": run.ppn,
+                "walltime": run.walltime,
+                "file_availability": dict(approval_payload.get("file_availability") or {}),
+                "startup_capability": approval_payload.get("startup_capability"),
+                "stitch_capability": approval_payload.get("stitch_capability"),
+                "analysis_capability": approval_payload.get("analysis_capability"),
+                "diagnostic_capability": approval_payload.get("diagnostic_capability"),
+                "selected_restart_file": approval_payload.get("selected_restart_file"),
+                "selected_wfn_file": approval_payload.get("selected_wfn_file"),
+            },
+        )
+        run.manifest = manifest
         run.live_monitor = _refresh_monitor_contract(run, run.live_monitor)
         self.repo.update_run(run)
         self.repo.add_event(
             run_id,
             event_type="approval.requested",
             status=run.status,
-            message="Retry approval requested",
-            payload={"action": "retry", "note": note or ""},
+            message="Retry approval updated" if editing_pending else "Retry approval requested",
+            payload={"action": "retry", "note": note or "", "payload": approval_payload, "editing": editing_pending},
+        )
+        return run
+
+    def withdraw_retry_request(self, run_id: str, *, note: str | None = None) -> RunRecord:
+        run = self.repo.get_run(run_id)
+        approval = self.repo.get_latest_approval(run_id, "retry")
+        if approval is None or approval.status != "pending":
+            raise RuntimeError(f"No pending 'retry' approval exists for run {run_id}")
+        payload = dict(approval.payload or {})
+        restore_status = str(payload.get("restore_status") or payload.get("requested_from_status") or "").strip() or "stalled"
+        run.status = restore_status
+        if "previous_queue" in payload:
+            run.queue = payload.get("previous_queue")
+        if "previous_ppn" in payload and payload.get("previous_ppn") is not None:
+            run.ppn = _safe_int(payload.get("previous_ppn")) or run.ppn
+        if "previous_walltime" in payload:
+            run.walltime = payload.get("previous_walltime")
+        manifest = dict(run.manifest or {})
+        manifest["current_retry_reason"] = None
+        manifest["current_retry_action_type"] = None
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            _current_attempt_index(manifest),
+            updates={
+                "retry_reason": None,
+                "retry_action_type": None,
+                "selected_restart_file": None,
+                "selected_wfn_file": None,
+                "queue": run.queue,
+                "ppn": run.ppn,
+                "walltime": run.walltime,
+            },
+        )
+        run.manifest = manifest
+        live = _normalize_live_monitor(run.live_monitor)
+        live["scheduler_state"] = restore_status
+        if restore_status == "completed":
+            live["health_state"] = live.get("health_state") or "healthy"
+        elif restore_status == "stalled":
+            live["health_state"] = "stalled"
+        elif restore_status == "submit_failed":
+            live["health_state"] = "failed"
+        run.live_monitor = _refresh_monitor_contract(run, live)
+        run.updated_at = _utcnow()
+        self.repo.update_run(run)
+        self.repo.resolve_approval(approval.approval_id, status="rejected", resolved_note=note or "Retry request withdrawn.")
+        self.repo.add_event(
+            run_id,
+            event_type="approval.withdrawn",
+            status=run.status,
+            message="Retry approval withdrawn",
+            payload={"action": "retry", "note": note or "", "restored_status": restore_status},
         )
         return run
 
@@ -2771,6 +3151,22 @@ class AutomationService:
         run.status = "queued"
         run.updated_at = _utcnow()
         run.last_error = None
+        manifest = dict(run.manifest or {})
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            _current_attempt_index(manifest),
+            updates={
+                "action": action,
+                "job_id": result.job_id,
+                "remote_dir": result.remote_dir,
+                "submitted_at": run.updated_at,
+                "queue": run.queue,
+                "ppn": run.ppn,
+                "walltime": run.walltime,
+            },
+        )
+        run.manifest = manifest
         _append_submission_history(
             run,
             action=action,
@@ -2872,6 +3268,30 @@ class AutomationService:
 
     def _serialize_run(self, run: RunRecord) -> dict[str, Any]:
         payload = asdict(run)
+        manifest = dict(run.manifest or {})
+        current_attempt_index = _current_attempt_index(manifest)
+        attempts = []
+        for item in _attempt_entries(manifest):
+            entry = dict(item)
+            if _safe_int(entry.get("attempt_index")) == current_attempt_index:
+                entry["status"] = run.status
+            else:
+                entry["status"] = entry.get("status") or "completed"
+            attempts.append(entry)
+        current_attempt = next(
+            (dict(item) for item in attempts if _safe_int(item.get("attempt_index")) == current_attempt_index),
+            {},
+        )
+        payload.update(
+            {
+                "current_attempt_index": current_attempt_index,
+                "attempts": attempts,
+                "current_attempt": current_attempt,
+                "current_retry_reason": manifest.get("current_retry_reason"),
+                "current_retry_action_type": manifest.get("current_retry_action_type"),
+                "retry_assessment": _retry_assessment_for_run(run),
+            }
+        )
         payload.update(_project_metadata(run))
         return payload
 
@@ -3035,6 +3455,7 @@ def _approval_from_row(row: sqlite3.Row) -> ApprovalRequest:
         resolved_note=str(row["resolved_note"]) if row["resolved_note"] is not None else None,
         created_at=str(row["created_at"]),
         resolved_at=str(row["resolved_at"]) if row["resolved_at"] is not None else None,
+        payload=_load_json(row["payload_json"]) if "payload_json" in row.keys() else {},
     )
 
 
@@ -3042,6 +3463,7 @@ def _step_metric_from_row(row: sqlite3.Row) -> RunStepMetric:
     return RunStepMetric(
         metric_id=int(row["metric_id"]),
         run_id=str(row["run_id"]),
+        attempt_index=int(row["attempt_index"]) if row["attempt_index"] is not None else 0,
         step_index=int(row["step_index"]),
         observed_at=str(row["observed_at"]),
         duration_seconds=float(row["duration_seconds"]) if row["duration_seconds"] is not None else None,
@@ -3204,6 +3626,159 @@ def _local_runs_root(repo: RunRepository | None = None) -> Path:
     root = base / "runs"
     root.mkdir(parents=True, exist_ok=True)
     return root
+
+
+def _attempt_dir(run_dir: str | Path, attempt_index: int) -> Path:
+    return Path(run_dir).expanduser().resolve() / "attempts" / f"{attempt_index:04d}"
+
+
+def _attempt_layout(run_dir: str | Path, attempt_index: int) -> dict[str, Path]:
+    attempt_root = _attempt_dir(run_dir, attempt_index)
+    return {
+        "attempt_dir": attempt_root,
+        "inputs_dir": attempt_root / "inputs",
+        "submit_dir": attempt_root / "submit",
+        "raw_results_dir": attempt_root / "raw_results",
+        "parsed_dir": attempt_root / "parsed",
+        "figures_dir": attempt_root / "figures",
+        "report_dir": attempt_root / "report",
+    }
+
+
+def _ensure_attempt_layout(run_dir: str | Path, attempt_index: int) -> dict[str, Path]:
+    layout = _attempt_layout(run_dir, attempt_index)
+    for path in layout.values():
+        path.mkdir(parents=True, exist_ok=True)
+    return layout
+
+
+def _current_attempt_index(run_or_manifest: RunRecord | dict[str, Any] | None) -> int:
+    manifest = run_or_manifest.manifest if isinstance(run_or_manifest, RunRecord) else (run_or_manifest or {})
+    return max(0, _safe_int((manifest or {}).get("current_attempt_index")))
+
+
+def _attempt_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    raw = manifest.get("attempts") or []
+    if not isinstance(raw, list):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)]
+
+
+def _attempt_entry(manifest: dict[str, Any], attempt_index: int) -> dict[str, Any] | None:
+    for item in _attempt_entries(manifest):
+        if _safe_int(item.get("attempt_index")) == attempt_index:
+            return item
+    return None
+
+
+def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, Any]:
+    layout = _attempt_layout(run_dir, attempt_index)
+    return {
+        "attempt_index": attempt_index,
+        "attempt_dir": str(layout["attempt_dir"]),
+        "inputs_dir": str(layout["inputs_dir"]),
+        "submit_dir": str(layout["submit_dir"]),
+        "raw_results_dir": str(layout["raw_results_dir"]),
+        "parsed_dir": str(layout["parsed_dir"]),
+        "figures_dir": str(layout["figures_dir"]),
+        "report_dir": str(layout["report_dir"]),
+        "job_id": None,
+        "remote_dir": None,
+        "submitted_at": None,
+        "queue": None,
+        "ppn": None,
+        "walltime": None,
+        "action": None,
+        "source_attempt_index": None,
+        "retry_reason": None,
+        "retry_action_type": None,
+        "resume_mode": None,
+        "resume_files": [],
+        "resume_notes": [],
+        "file_availability": {},
+        "startup_capability": None,
+        "stitch_capability": None,
+        "analysis_capability": None,
+        "diagnostic_capability": None,
+    }
+
+
+def _upsert_attempt_entry(
+    manifest: dict[str, Any],
+    run_dir: str | Path,
+    attempt_index: int,
+    *,
+    updates: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    attempts = _attempt_entries(manifest)
+    target = _attempt_entry(manifest, attempt_index) or _base_attempt_entry(run_dir, attempt_index)
+    if updates:
+        for key, value in updates.items():
+            target[key] = value
+    replaced = False
+    normalized: list[dict[str, Any]] = []
+    for item in attempts:
+        if _safe_int(item.get("attempt_index")) == attempt_index:
+            normalized.append(target)
+            replaced = True
+        else:
+            normalized.append(item)
+    if not replaced:
+        normalized.append(target)
+    normalized.sort(key=lambda item: _safe_int(item.get("attempt_index")))
+    manifest["attempts"] = normalized
+    return target
+
+
+def _set_current_attempt(run: RunRecord, attempt_index: int) -> dict[str, Path]:
+    layout = _attempt_layout(run.run_dir, attempt_index)
+    run.inputs_dir = str(layout["inputs_dir"])
+    run.submit_dir = str(layout["submit_dir"])
+    run.raw_results_dir = str(layout["raw_results_dir"])
+    run.parsed_dir = str(layout["parsed_dir"])
+    run.figures_dir = str(layout["figures_dir"])
+    run.report_dir = str(layout["report_dir"])
+    manifest = dict(run.manifest or {})
+    manifest["current_attempt_index"] = attempt_index
+    _upsert_attempt_entry(manifest, run.run_dir, attempt_index)
+    run.manifest = manifest
+    return layout
+
+
+def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
+    manifest = dict(run.manifest or {})
+    entry = _attempt_entry(manifest, attempt_index)
+    if entry is None:
+        raise RuntimeError(f"Unknown attempt {attempt_index} for run {run.run_id}")
+    cloned = copy.deepcopy(run)
+    layout = _attempt_layout(run.run_dir, attempt_index)
+    cloned.inputs_dir = str(entry.get("inputs_dir") or layout["inputs_dir"])
+    cloned.submit_dir = str(entry.get("submit_dir") or layout["submit_dir"])
+    cloned.raw_results_dir = str(entry.get("raw_results_dir") or layout["raw_results_dir"])
+    cloned.parsed_dir = str(entry.get("parsed_dir") or layout["parsed_dir"])
+    cloned.figures_dir = str(entry.get("figures_dir") or layout["figures_dir"])
+    cloned.report_dir = str(entry.get("report_dir") or layout["report_dir"])
+    if entry.get("job_id") is not None:
+        cloned.job_id = entry.get("job_id")
+    if entry.get("remote_dir") is not None:
+        cloned.remote_dir = entry.get("remote_dir")
+    if entry.get("queue") is not None:
+        cloned.queue = entry.get("queue")
+    if entry.get("ppn") is not None:
+        cloned.ppn = _safe_int(entry.get("ppn")) or cloned.ppn
+    if entry.get("walltime") is not None:
+        cloned.walltime = entry.get("walltime")
+    manifest["current_attempt_index"] = attempt_index
+    manifest["current_retry_reason"] = entry.get("retry_reason")
+    manifest["current_retry_action_type"] = entry.get("retry_action_type")
+    cloned.manifest = manifest
+    analysis = dict(cloned.analysis or {})
+    attempt_analysis = dict((analysis.get("attempts") or {}).get(str(attempt_index)) or {})
+    if attempt_analysis:
+        cloned.analysis = {**attempt_analysis, "attempts": dict(analysis.get("attempts") or {})}
+    if attempt_index != _current_attempt_index(run):
+        cloned.status = str(entry.get("status") or "completed")
+    return cloned
 
 
 def _parse_imported_submit_settings(target: Any, inputs_dir: Path) -> dict[str, Any]:
@@ -8054,7 +8629,9 @@ def _cp2k_metadata_from_inputs(inputs_dir: Path, input_file: str | None) -> dict
     snapshot_payload = _load_json_mapping(snapshot_path)
     task_id = str(snapshot_payload.get("task_id") or "").strip()
     if task_id:
-        _cp2k_task_repository().get_task_spec(task_id)
+        task_spec = _cp2k_task_repository().get_task_spec(task_id)
+    else:
+        task_spec = None
     metadata: dict[str, Any] = {}
     if task_id:
         metadata["task_id"] = task_id
@@ -8073,6 +8650,25 @@ def _cp2k_metadata_from_inputs(inputs_dir: Path, input_file: str | None) -> dict
         metadata["pack_root"] = str(_cp2k_task_repository().root)
         if input_file:
             metadata["input_file"] = input_file
+    if task_spec is not None:
+        metadata["file_roles"] = {
+            "startup_files": {
+                "required": list(task_spec.file_roles.startup_files.required),
+                "preferred": list(task_spec.file_roles.startup_files.preferred),
+            },
+            "continuity_files": {
+                "required": list(task_spec.file_roles.continuity_files.required),
+                "preferred": list(task_spec.file_roles.continuity_files.preferred),
+            },
+            "analysis_files": {
+                "required": list(task_spec.file_roles.analysis_files.required),
+                "preferred": list(task_spec.file_roles.analysis_files.preferred),
+            },
+            "diagnostic_files": {
+                "required": list(task_spec.file_roles.diagnostic_files.required),
+                "preferred": list(task_spec.file_roles.diagnostic_files.preferred),
+            },
+        }
     return metadata
 
 
@@ -8088,18 +8684,26 @@ def _append_submission_history(
     manifest = dict(run.manifest or {})
     cp2k = dict(manifest.get("cp2k") or {})
     history = list(manifest.get("submission_history") or [])
+    current_attempt = _attempt_entry(manifest, _current_attempt_index(manifest)) or {}
     resume_mode = str(cp2k.get("resume_mode") or "").strip()
     if not resume_mode:
         resume_mode = "fresh_submit" if action == "submit" else ""
     history.append(
         {
+            "attempt_index": _safe_int(current_attempt.get("attempt_index")),
             "generation": _safe_int(cp2k.get("restart_generation")),
             "action": action,
             "job_id": job_id,
             "remote_dir": remote_dir,
             "submitted_at": submitted_at,
             "resume_mode": resume_mode or None,
+            "resume_files": list(current_attempt.get("resume_files") or cp2k.get("resume_files") or []),
             "source_remote_dir": source_remote_dir,
+            "retry_reason": current_attempt.get("retry_reason"),
+            "retry_action_type": current_attempt.get("retry_action_type"),
+            "queue": run.queue,
+            "ppn": run.ppn,
+            "walltime": run.walltime,
         }
     )
     manifest["submission_history"] = history
@@ -8128,6 +8732,195 @@ def _cp2k_context_for_run(run: RunRecord) -> dict[str, Any] | None:
     if project and task_id:
         return {"PROJECT": project}
     return None
+
+
+def _cp2k_resume_plan_for_run(run: RunRecord) -> Any | None:
+    task_id = _cp2k_task_id_for_run(run)
+    context = _cp2k_context_for_run(run)
+    if not task_id or not context:
+        return None
+    try:
+        return _cp2k_restart_service().plan_resume(task_id, work_dir=Path(run.raw_results_dir), context=context)
+    except Exception:
+        return None
+
+
+def _retry_assessment_for_run(run: RunRecord) -> dict[str, Any]:
+    text_fragments = [
+        str(run.last_error or ""),
+        str(run.live_monitor.get("health_message") or ""),
+        " ".join(str(item) for item in (run.live_monitor.get("reasons") or [])),
+    ]
+    combined = " ".join(fragment for fragment in text_fragments if fragment).lower()
+    plan = _cp2k_resume_plan_for_run(run)
+    live_health = str((run.live_monitor or {}).get("health_state") or "").lower()
+    recommendation = str((run.live_monitor or {}).get("recommendation") or "").lower()
+    completed_retry_reason = _completed_retry_reason(run)
+
+    if run.status == "submit_failed":
+        retry_reason = "submit_failed"
+        retry_policy = "direct_retry"
+    elif completed_retry_reason:
+        retry_reason = completed_retry_reason
+        retry_policy = "direct_retry"
+    elif any(token in combined for token in ("walltime", "time limit", "timeout", "time-limit")):
+        retry_reason = "walltime_exhausted"
+        retry_policy = "cancel_then_retry" if run.status == "running" else "direct_retry"
+    elif any(token in combined for token in ("preempt", "node fail", "node_failure", "boot_fail", "scheduler visibility temporarily lost")):
+        retry_reason = "scheduler_preempted_or_node_failure"
+        retry_policy = "cancel_then_retry" if run.status == "running" else "direct_retry"
+    elif any(token in combined for token in ("diverg", "oscillat", "unstable", "nan", "not converg", "fatal")):
+        retry_reason = "electronic_divergence_or_trajectory_unstable"
+        retry_policy = "manual_rebuild"
+    elif run.status in {"stalled", "running"} and live_health in {"stalled", "failed"}:
+        retry_reason = "benign_no_progress_stall"
+        retry_policy = "cancel_then_retry" if run.status == "running" else "direct_retry"
+    else:
+        retry_reason = "unknown"
+        retry_policy = "blocked"
+
+    retry_action_type = "rerun_fresh"
+    user_message = "当前状态不支持直接重试。"
+    if retry_policy == "manual_rebuild":
+        retry_action_type = "stop_and_debug"
+        user_message = "当前任务更适合先停止并诊断，不建议直接重试。"
+    else:
+        if plan is not None:
+            retry_action_type = str(plan.startup_capability or "rerun_fresh")
+            if plan.resume_level == "rerun_only":
+                retry_reason = "task_requires_rerun"
+                retry_action_type = "rerun_fresh"
+        if retry_action_type == "resume_exact":
+            user_message = "检测到可用 .restart，将按精确续接重试。"
+        elif retry_action_type == "resume_warm":
+            user_message = "仅检测到暖启动所需文件，将按暖启动重试。"
+        else:
+            user_message = "将按重新提交方式发起新一代尝试。"
+    if run.status == "running" and live_health in {"failed", "stalled"} and recommendation in {"inspect_or_stop", "stop_and_debug"}:
+        retry_policy = "cancel_then_retry" if retry_policy != "manual_rebuild" else retry_policy
+    payload = {
+        "retry_reason": retry_reason,
+        "retry_policy": retry_policy,
+        "retry_action_type": retry_action_type,
+        "user_message": user_message,
+        "startup_capability": getattr(plan, "startup_capability", None),
+        "stitch_capability": getattr(plan, "stitch_capability", None),
+        "analysis_capability": getattr(plan, "analysis_capability", None),
+        "diagnostic_capability": getattr(plan, "diagnostic_capability", None),
+        "file_availability": dict(getattr(plan, "file_availability", {}) or {}),
+        "missing_required_files": dict(getattr(plan, "missing_required_files", {}) or {}),
+        "missing_preferred_files": dict(getattr(plan, "missing_preferred_files", {}) or {}),
+        "resume_preview": (
+            {
+                "resume_mode": plan.resume_mode,
+                "resume_files": list(plan.files_used),
+                "resume_notes": list(plan.notes),
+                "selected_restart_file": plan.selected_restart_file,
+                "selected_wfn_file": plan.selected_wfn_file,
+                "candidate_restart_files": list(getattr(plan, "candidate_restart_files", []) or []),
+                "candidate_wfn_files": list(getattr(plan, "candidate_wfn_files", []) or []),
+                "candidate_trajectory_files": list(getattr(plan, "candidate_trajectory_files", []) or []),
+            }
+            if plan is not None
+            else {}
+        ),
+        "requires_cancel": retry_policy == "cancel_then_retry",
+    }
+    return payload
+
+
+def _completed_retry_reason(run: RunRecord) -> str | None:
+    if str(run.status or "").lower() != "completed":
+        return None
+    live = run.live_monitor if isinstance(run.live_monitor, dict) else {}
+    task_family = str(live.get("task_family") or "").strip().lower()
+    all_converged = _coalesce_present(
+        live.get("all_converged"),
+        (live.get("ionic_progress") or {}).get("all_converged") if isinstance(live.get("ionic_progress"), dict) else None,
+    )
+    max_iter_reached = _coalesce_present(
+        live.get("max_iter_reached"),
+        (live.get("ionic_progress") or {}).get("max_iter_reached") if isinstance(live.get("ionic_progress"), dict) else None,
+    )
+    current_step = _safe_int(
+        _coalesce_present(
+            live.get("current_step"),
+            (live.get("ionic_progress") or {}).get("current_step") if isinstance(live.get("ionic_progress"), dict) else None,
+        )
+    )
+    target_steps = _safe_int(
+        _coalesce_present(
+            live.get("target_steps"),
+            live.get("target_optimization_steps"),
+            (live.get("ionic_progress") or {}).get("target_steps") if isinstance(live.get("ionic_progress"), dict) else None,
+        )
+    )
+    if task_family == "geometry_optimization" and (
+        all_converged is False
+        or bool(max_iter_reached)
+        or (target_steps > 0 and current_step >= target_steps and all_converged is not True)
+    ):
+        return "ionic_step_budget_exhausted"
+    return None
+
+
+def _apply_retry_overrides(
+    run: RunRecord,
+    payload: dict[str, Any],
+    *,
+    persist_attempt_only: bool = False,
+) -> RunRecord:
+    queue = str(payload.get("queue") or "").strip() or None
+    ppn = _safe_int(payload.get("ppn")) or None
+    walltime = str(payload.get("walltime") or "").strip() or None
+    if queue is not None:
+        run.queue = queue
+    if ppn is not None:
+        run.ppn = ppn
+    if walltime is not None:
+        run.walltime = walltime
+    manifest = dict(run.manifest or {})
+    _upsert_attempt_entry(
+        manifest,
+        run.run_dir,
+        _current_attempt_index(manifest),
+        updates={
+            "queue": run.queue,
+            "ppn": run.ppn,
+            "walltime": run.walltime,
+            "retry_reason": payload.get("retry_reason"),
+            "retry_action_type": payload.get("retry_action_type"),
+            "selected_restart_file": payload.get("selected_restart_file"),
+            "selected_wfn_file": payload.get("selected_wfn_file"),
+        },
+    )
+    run.manifest = manifest
+    if not persist_attempt_only:
+        run.updated_at = _utcnow()
+    return run
+
+
+def _validate_retry_override_payload(payload: dict[str, Any]) -> None:
+    action_type = str(payload.get("retry_action_type") or "").strip()
+    if action_type and action_type not in {"resume_exact", "resume_warm", "rerun_fresh", "stop_and_debug"}:
+        raise RuntimeError(f"Unsupported retry_action_type: {action_type}")
+    preview = dict(payload.get("resume_preview") or {})
+    candidate_restart_files = [str(item) for item in preview.get("candidate_restart_files") or []]
+    candidate_wfn_files = [str(item) for item in preview.get("candidate_wfn_files") or []]
+    selected_restart_file = str(payload.get("selected_restart_file") or "").strip()
+    selected_wfn_file = str(payload.get("selected_wfn_file") or "").strip()
+    if selected_restart_file and candidate_restart_files and selected_restart_file not in candidate_restart_files:
+        raise RuntimeError(f"Selected restart file is not available: {selected_restart_file}")
+    if selected_wfn_file and candidate_wfn_files and selected_wfn_file not in candidate_wfn_files:
+        raise RuntimeError(f"Selected wfn file is not available: {selected_wfn_file}")
+    if action_type == "resume_exact" and not (
+        selected_restart_file or preview.get("selected_restart_file") or candidate_restart_files
+    ):
+        raise RuntimeError("Exact resume requires an available .restart file.")
+    if action_type == "resume_warm" and not (
+        selected_wfn_file or preview.get("selected_wfn_file") or candidate_wfn_files
+    ):
+        raise RuntimeError("Warm restart requires an available .wfn file.")
 
 
 def _needs_cp2k_detail_backfill(run: RunRecord) -> bool:

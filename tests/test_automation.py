@@ -453,6 +453,9 @@ def test_create_run_records_cp2k_task_metadata_and_context_files(tmp_path: Path)
     assert run.manifest["cp2k"]["context_file"] == "context.json"
     assert run.manifest["cp2k"]["task_spec_snapshot_file"] == "task_spec_snapshot.json"
     assert Path(run.run_dir).parent == tmp_path / "runs"
+    assert run.manifest["current_attempt_index"] == 0
+    assert Path(run.inputs_dir).parent.name == "0000"
+    assert Path(run.inputs_dir).parent.parent.name == "attempts"
     assert Path(run.inputs_dir, "context.json").exists()
     assert Path(run.inputs_dir, "task_spec_snapshot.json").exists()
 
@@ -2593,6 +2596,7 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
 
     run = service.request_retry(run.run_id, note="retry with restart")
     assert run.status == "awaiting_retry_approval"
+    old_inputs_dir = Path(run.inputs_dir)
 
     run = service.approve(run.run_id, action="retry", note="approved")
 
@@ -2602,11 +2606,156 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert context_payload["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME aimd_nvt_gamma.wfn"
     assert run.manifest["cp2k"]["restart_generation"] == 1
     assert run.manifest["cp2k"]["resume_mode"] == "exact_resume"
+    assert run.manifest["current_attempt_index"] == 1
+    assert Path(run.inputs_dir).parent.name == "0001"
+    assert old_inputs_dir.exists()
     assert len(run.manifest["submission_history"]) == 2
+    assert run.manifest["submission_history"][1]["attempt_index"] == 1
     assert run.manifest["submission_history"][1]["action"] == "retry"
     assert run.manifest["submission_history"][1]["source_remote_dir"] == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
     assert run.manifest["submission_history"][1]["resume_mode"] == "exact_resume"
     assert "run.retry_prepared" in [item.event_type for item in repo.list_events(run.run_id)]
+
+
+def test_completed_geometry_optimization_with_unconverged_steps_is_retryable(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 85
+    run.live_monitor["target_steps"] = 80
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, note="need more ionic steps")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_reason"] == "ionic_step_budget_exhausted"
+
+
+def test_withdraw_retry_request_restores_previous_status(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 85
+    run.live_monitor["target_steps"] = 80
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, walltime="48:00:00")
+    assert run.status == "awaiting_retry_approval"
+    assert run.walltime == "48:00:00"
+
+    run = service.withdraw_retry_request(run.run_id)
+
+    assert run.status == "completed"
+    assert run.manifest["current_retry_reason"] is None
+    approval = repo.get_latest_approval(run.run_id, "retry")
+    assert approval is not None
+    assert approval.status == "rejected"
+
+
+def test_edit_retry_request_updates_pending_payload_without_new_approval(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 85
+    run.live_monitor["target_steps"] = 80
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, walltime="48:00:00")
+    approval = repo.get_latest_approval(run.run_id, "retry")
+    assert approval is not None
+    first_approval_id = approval.approval_id
+
+    run = service.request_retry(
+        run.run_id,
+        walltime="72:00:00",
+        retry_action_type="rerun_fresh",
+    )
+    updated = repo.get_latest_approval(run.run_id, "retry")
+    assert updated is not None
+    assert updated.approval_id == first_approval_id
+    assert updated.status == "pending"
+    assert updated.payload["walltime"] == "72:00:00"
+    assert updated.payload["retry_action_type"] == "rerun_fresh"
+
+
+def test_get_run_detail_can_switch_to_previous_attempt(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    first_inputs_dir = Path(run.inputs_dir)
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.monitor_files = {
+        f"{project}.restart": {"size": 32, "mtime": 20},
+        f"{project}.wfn": {"size": 64, "mtime": 21},
+    }
+    broker.runner.fetch_payloads = {
+        f"{project}.restart": "restart\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+    run.status = "stalled"
+    repo.update_run(run)
+    run = service.request_retry(run.run_id, note="retry with restart")
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    detail = service.get_run_detail(run.run_id, attempt_index=0)
+
+    assert detail["current_attempt_index"] == 0
+    assert Path(detail["run"]["inputs_dir"]) == first_inputs_dir
 
 
 def test_analyze_run_persists_summary_tables_and_plots(tmp_path: Path) -> None:

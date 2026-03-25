@@ -127,6 +127,17 @@ def build_parser() -> argparse.ArgumentParser:
     run_retry.add_argument("--json", action="store_true")
     run_retry.add_argument("run_id")
     run_retry.add_argument("--note", default=None)
+    run_retry.add_argument("--queue", default=None)
+    run_retry.add_argument("--ppn", type=int, default=None)
+    run_retry.add_argument("--walltime", default=None)
+    run_retry.add_argument("--retry-action-type", default=None, choices=["resume_exact", "resume_warm", "rerun_fresh"])
+    run_retry.add_argument("--restart-file", default=None)
+    run_retry.add_argument("--wfn-file", default=None)
+
+    run_retry_withdraw = run_subparsers.add_parser("retry-withdraw")
+    run_retry_withdraw.add_argument("--json", action="store_true")
+    run_retry_withdraw.add_argument("run_id")
+    run_retry_withdraw.add_argument("--note", default=None)
 
     run_poll = run_subparsers.add_parser("poll")
     run_poll.add_argument("--json", action="store_true")
@@ -280,11 +291,27 @@ def main(argv: list[str] | None = None) -> int:
                 _print_run_status(run, prefix="Cancelled")
             return 0
         if args.run_command == "retry":
-            run = automation.request_retry(args.run_id, note=args.note)
+            run = automation.request_retry(
+                args.run_id,
+                note=args.note,
+                queue=args.queue,
+                ppn=args.ppn,
+                walltime=args.walltime,
+                retry_action_type=args.retry_action_type,
+                selected_restart_file=args.restart_file,
+                selected_wfn_file=args.wfn_file,
+            )
             if run_json:
                 print(dumps_pretty({"run": run}))
             else:
                 _print_run_status(run, prefix="Retry Requested")
+            return 0
+        if args.run_command == "retry-withdraw":
+            run = automation.withdraw_retry_request(args.run_id, note=args.note)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Retry Withdrawn")
             return 0
         if args.run_command == "poll":
             runs = automation.poll_runs(args.run_id)
@@ -503,6 +530,15 @@ def _print_run_status(run, *, prefix: str) -> None:
     print(f"  queue: {run.queue or '-'}")
     print(f"  job_id: {run.job_id or '-'}")
     print(f"  remote_dir: {run.remote_dir or '-'}")
+    current_attempt = getattr(run, "manifest", {}).get("attempts", []) if hasattr(run, "manifest") else []
+    retry_reason = getattr(run, "manifest", {}).get("current_retry_reason") if hasattr(run, "manifest") else None
+    retry_action = getattr(run, "manifest", {}).get("current_retry_action_type") if hasattr(run, "manifest") else None
+    if retry_reason:
+        print(f"  重试原因: {retry_reason}")
+    if retry_action:
+        print(f"  恢复方式: {retry_action}")
+    if current_attempt:
+        print(f"  当前尝试: {getattr(run, 'manifest', {}).get('current_attempt_index', 0)}")
 
 
 def _print_run_statuses(runs, *, title: str) -> None:
@@ -536,6 +572,13 @@ def _print_run_detail(detail: dict[str, object]) -> None:
     print(f"  ppn: {run.get('ppn') or '-'}")
     print(f"  job_id: {run.get('job_id') or '-'}")
     print(f"  remote_dir: {run.get('remote_dir') or '-'}")
+    print(f"  current_attempt: {run.get('current_attempt_index') if run.get('current_attempt_index') is not None else '-'}")
+    retry_assessment = run.get("retry_assessment") or {}
+    if retry_assessment:
+        print("Retry Assessment")
+        print(f"  重试原因: {retry_assessment.get('retry_reason') or '-'}")
+        print(f"  恢复方式: {retry_assessment.get('retry_action_type') or '-'}")
+        print(f"  轨迹拼接能力: {retry_assessment.get('stitch_capability') or '-'}")
     approvals = detail.get("approvals") or []
     pending = next((item for item in approvals if item.get("status") == "pending"), None)
     print(f"  approval: {pending['action'] if pending else '-'}")

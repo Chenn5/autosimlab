@@ -2240,9 +2240,20 @@ class FakeAutomation:
             }
         ]
 
-    def get_run_detail(self, run_id: str):
+    def serialize_run(self, run):
+        from dataclasses import asdict
+
+        payload = asdict(run)
+        manifest = payload.get("manifest") or {}
+        payload["current_retry_reason"] = manifest.get("current_retry_reason")
+        payload["current_retry_action_type"] = manifest.get("current_retry_action_type")
+        payload["current_attempt_index"] = manifest.get("current_attempt_index", 0)
+        payload["attempts"] = list(manifest.get("attempts") or [])
+        return payload
+
+    def get_run_detail(self, run_id: str, attempt_index: int | None = None):
         return {
-            "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123", "analysis": {}},
+            "run": {"run_id": run_id, "status": "queued", "software": "cp2k", "target": "alpha", "job_name": "sic", "queue": "cpu", "ppn": 64, "job_id": "123", "analysis": {}, "current_attempt_index": attempt_index or 0},
             "approvals": [{"approval_id": 1, "action": "submit", "status": "pending", "created_at": "2026-03-14T00:00:00+00:00"}],
             "live_monitor": {
                 "scheduler_state": "running",
@@ -2291,6 +2302,51 @@ class FakeAutomation:
     def cancel(self, run_id: str, *, note: str | None = None):
         record = self.approve(run_id, action="submit", note=note)
         record.status = "cancelled"
+        return record
+
+    def request_retry(
+        self,
+        run_id: str,
+        *,
+        note: str | None = None,
+        queue: str | None = None,
+        ppn: int | None = None,
+        walltime: str | None = None,
+        retry_action_type: str | None = None,
+        selected_restart_file: str | None = None,
+        selected_wfn_file: str | None = None,
+    ):
+        record = self.approve(run_id, action="retry", note=note)
+        record.status = "awaiting_retry_approval"
+        record.queue = queue or record.queue
+        record.ppn = ppn or record.ppn
+        record.walltime = walltime or "48:00:00"
+        record.manifest = {
+            "current_attempt_index": 0,
+            "current_retry_reason": "walltime_exhausted",
+            "current_retry_action_type": "resume_exact",
+            "attempts": [
+                {
+                    "attempt_index": 0,
+                    "retry_reason": "walltime_exhausted",
+                    "retry_action_type": retry_action_type or "resume_exact",
+                    "stitch_capability": "strict_stitch",
+                    "selected_restart_file": selected_restart_file,
+                    "selected_wfn_file": selected_wfn_file,
+                }
+            ],
+        }
+        return record
+
+    def withdraw_retry_request(self, run_id: str, *, note: str | None = None):
+        record = self.approve(run_id, action="retry", note=note)
+        record.status = "completed"
+        record.manifest = {
+            "current_attempt_index": 0,
+            "current_retry_reason": None,
+            "current_retry_action_type": None,
+            "attempts": [{"attempt_index": 0}],
+        }
         return record
 
     def analyze_run(self, run_id: str):
@@ -2360,6 +2416,32 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["run"]["status"] == "cancelled"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/retry",
+            body=json.dumps({"queue": "gpu", "ppn": 32, "walltime": "48:00:00"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["status"] == "awaiting_retry_approval"
+        assert payload["run"]["queue"] == "gpu"
+        assert payload["run"]["current_retry_reason"] == "walltime_exhausted"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/retry-withdraw",
+            body=json.dumps({}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["run"]["status"] == "completed"
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request(

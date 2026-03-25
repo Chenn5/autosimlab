@@ -191,6 +191,23 @@
     "restart": {
       "type": "object"
     },
+    "file_roles": {
+      "type": "object",
+      "properties": {
+        "startup_files": {
+          "$ref": "#/$defs/file_role_spec"
+        },
+        "continuity_files": {
+          "$ref": "#/$defs/file_role_spec"
+        },
+        "analysis_files": {
+          "$ref": "#/$defs/file_role_spec"
+        },
+        "diagnostic_files": {
+          "$ref": "#/$defs/file_role_spec"
+        }
+      }
+    },
     "post_analysis": {
       "type": "object",
       "required": [
@@ -264,6 +281,25 @@
       "type": "array",
       "items": {
         "type": "string"
+      }
+    }
+  },
+  "$defs": {
+    "file_role_spec": {
+      "type": "object",
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "preferred": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     }
   }

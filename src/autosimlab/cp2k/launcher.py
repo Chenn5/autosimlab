@@ -208,4 +208,27 @@ def _task_spec_snapshot(task_spec) -> dict[str, Any]:
                 for item in task_spec.monitoring.metrics
             ],
         },
+        "restart": {
+            "resume_level": task_spec.restart.resume_level,
+            "primary_files": list(task_spec.restart.primary_files),
+            "fallback_files": list(task_spec.restart.fallback_files),
+        },
+        "file_roles": {
+            "startup_files": {
+                "required": list(task_spec.file_roles.startup_files.required),
+                "preferred": list(task_spec.file_roles.startup_files.preferred),
+            },
+            "continuity_files": {
+                "required": list(task_spec.file_roles.continuity_files.required),
+                "preferred": list(task_spec.file_roles.continuity_files.preferred),
+            },
+            "analysis_files": {
+                "required": list(task_spec.file_roles.analysis_files.required),
+                "preferred": list(task_spec.file_roles.analysis_files.preferred),
+            },
+            "diagnostic_files": {
+                "required": list(task_spec.file_roles.diagnostic_files.required),
+                "preferred": list(task_spec.file_roles.diagnostic_files.preferred),
+            },
+        },
     }

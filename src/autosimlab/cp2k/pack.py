@@ -15,6 +15,8 @@ from .models import (
     ParserDefinition,
     PlotSpec,
     RestartRenderSpec,
+    TaskFileRoleSpec,
+    TaskFileRoles,
     TaskApplicability,
     TaskCatalogEntry,
     TaskMonitoringSpec,
@@ -166,6 +168,10 @@ def _decision_rules_from_dict(raw: dict[str, Any]) -> DecisionRules:
 
 
 def _task_spec_from_dict(root: Path, *, file_name: str, raw: dict[str, Any]) -> TaskSpec:
+    outputs = _task_outputs_from_dict(raw["outputs"])
+    monitoring = _task_monitoring_from_dict(raw["monitoring"])
+    restart = _task_restart_from_dict(raw.get("restart") or {})
+    post_analysis = _task_post_analysis_from_dict(raw["post_analysis"])
     return TaskSpec(
         schema_version=int(raw["schema_version"]),
         task_id=str(raw["task_id"]),
@@ -174,10 +180,17 @@ def _task_spec_from_dict(root: Path, *, file_name: str, raw: dict[str, Any]) -> 
         template=str(raw["template"]),
         applicability=_task_applicability_from_dict(raw["applicability"]),
         required_human_confirmation=[str(item) for item in raw.get("required_human_confirmation") or []],
-        outputs=_task_outputs_from_dict(raw["outputs"]),
-        monitoring=_task_monitoring_from_dict(raw["monitoring"]),
-        restart=_task_restart_from_dict(raw.get("restart") or {}),
-        post_analysis=_task_post_analysis_from_dict(raw["post_analysis"]),
+        outputs=outputs,
+        monitoring=monitoring,
+        restart=restart,
+        file_roles=_task_file_roles_from_dict(
+            raw.get("file_roles") or {},
+            task_id=str(raw["task_id"]),
+            outputs=outputs,
+            restart=restart,
+            post_analysis=post_analysis,
+        ),
+        post_analysis=post_analysis,
         input_file_settings_that_enable_outputs=[
             str(item) for item in raw.get("input_file_settings_that_enable_outputs") or []
         ],
@@ -262,6 +275,102 @@ def _task_restart_from_dict(raw: dict[str, Any]) -> TaskRestartSpec:
         how_to_render=how_to_render,
         notes=notes,
     )
+
+
+def _task_file_roles_from_dict(
+    raw: dict[str, Any],
+    *,
+    task_id: str,
+    outputs: TaskOutputs,
+    restart: TaskRestartSpec,
+    post_analysis: TaskPostAnalysisSpec,
+) -> TaskFileRoles:
+    if raw:
+        return TaskFileRoles(
+            startup_files=_task_file_role_spec_from_dict(raw.get("startup_files") or {}),
+            continuity_files=_task_file_role_spec_from_dict(raw.get("continuity_files") or {}),
+            analysis_files=_task_file_role_spec_from_dict(raw.get("analysis_files") or {}),
+            diagnostic_files=_task_file_role_spec_from_dict(raw.get("diagnostic_files") or {}),
+        )
+    return _default_task_file_roles(
+        task_id=task_id,
+        outputs=outputs,
+        restart=restart,
+        post_analysis=post_analysis,
+    )
+
+
+def _task_file_role_spec_from_dict(raw: dict[str, Any]) -> TaskFileRoleSpec:
+    return TaskFileRoleSpec(
+        required=[str(item) for item in raw.get("required") or []],
+        preferred=[str(item) for item in raw.get("preferred") or []],
+    )
+
+
+def _default_task_file_roles(
+    *,
+    task_id: str,
+    outputs: TaskOutputs,
+    restart: TaskRestartSpec,
+    post_analysis: TaskPostAnalysisSpec,
+) -> TaskFileRoles:
+    startup_required: list[str] = []
+    startup_preferred: list[str] = []
+    if restart.resume_level == "exact_resume":
+        if restart.primary_files:
+            startup_required = [restart.primary_files[0]]
+            startup_preferred = restart.primary_files[1:] + list(restart.fallback_files)
+    elif restart.resume_level == "warm_restart_only":
+        startup_required = list(restart.primary_files[:1])
+        startup_preferred = list(restart.primary_files[1:]) + list(restart.fallback_files)
+    elif restart.resume_level == "rerun_only":
+        startup_required = []
+        startup_preferred = list(restart.primary_files) + list(restart.fallback_files)
+    continuity_required = _default_continuity_files(task_id, outputs)
+    analysis_required = list(post_analysis.files_used)
+    diagnostic_required = [outputs.launcher_stdout] if outputs.launcher_stdout else []
+    return TaskFileRoles(
+        startup_files=TaskFileRoleSpec(required=_dedupe(startup_required), preferred=_dedupe(startup_preferred)),
+        continuity_files=TaskFileRoleSpec(required=_dedupe(continuity_required), preferred=[]),
+        analysis_files=TaskFileRoleSpec(required=_dedupe(analysis_required), preferred=[]),
+        diagnostic_files=TaskFileRoleSpec(required=_dedupe(diagnostic_required), preferred=[]),
+    )
+
+
+def _default_continuity_files(task_id: str, outputs: TaskOutputs) -> list[str]:
+    available = [item.path for item in outputs.files]
+    continuity: list[str] = []
+    if task_id.startswith("aimd_"):
+        continuity.extend(_pick_matching_paths(available, [".ener", ".extxyz"]))
+        if "npt" in task_id:
+            continuity.extend(_pick_matching_paths(available, ["-cell.dat", "-stress.dat"]))
+        return _dedupe(continuity)
+    if task_id.startswith("geo_opt_"):
+        continuity.extend(_pick_matching_paths(available, [".extxyz", "-forces.xyz"]))
+        return _dedupe(continuity)
+    if task_id.startswith("cell_opt_"):
+        continuity.extend(_pick_matching_paths(available, [".extxyz", "-forces.xyz", "-cell.dat"]))
+        return _dedupe(continuity)
+    return []
+
+
+def _pick_matching_paths(paths: list[str], patterns: list[str]) -> list[str]:
+    picked: list[str] = []
+    for pattern in patterns:
+        for path in paths:
+            if pattern in path and path not in picked:
+                picked.append(path)
+                break
+    return picked
+
+
+def _dedupe(items: list[str]) -> list[str]:
+    ordered: list[str] = []
+    for item in items:
+        text = str(item).strip()
+        if text and text not in ordered:
+            ordered.append(text)
+    return ordered
 
 
 def _task_post_analysis_from_dict(raw: dict[str, Any]) -> TaskPostAnalysisSpec:

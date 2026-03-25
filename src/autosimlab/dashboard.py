@@ -1374,17 +1374,53 @@ class DashboardService:
             **self._runs_local_data_payload(),
         }
 
-    def run_detail(self, run_id: str, *, force_refresh: bool = False) -> dict[str, Any]:
+    def run_detail(self, run_id: str, *, force_refresh: bool = False, attempt_index: int | None = None) -> dict[str, Any]:
         if force_refresh:
             self._refresh_automation_runs(run_id)
         try:
-            return self.automation.get_run_detail(run_id)
+            return self.automation.get_run_detail(run_id, attempt_index=attempt_index)
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.NOT_FOUND) from exc
 
     def approve_run(self, run_id: str, *, action: str, note: str | None) -> dict[str, Any]:
         try:
             return {"run": self._serialize_run_payload(self.automation.approve(run_id, action=action, note=note))}
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+    def request_retry_run(
+        self,
+        run_id: str,
+        *,
+        note: str | None,
+        queue: str | None,
+        ppn: int | None,
+        walltime: str | None,
+        retry_action_type: str | None,
+        selected_restart_file: str | None,
+        selected_wfn_file: str | None,
+    ) -> dict[str, Any]:
+        try:
+            return {
+                "run": self._serialize_run_payload(
+                    self.automation.request_retry(
+                        run_id,
+                        note=note,
+                        queue=queue,
+                        ppn=ppn,
+                        walltime=walltime,
+                        retry_action_type=retry_action_type,
+                        selected_restart_file=selected_restart_file,
+                        selected_wfn_file=selected_wfn_file,
+                    )
+                )
+            }
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+    def withdraw_retry_run(self, run_id: str, *, note: str | None) -> dict[str, Any]:
+        try:
+            return {"run": self._serialize_run_payload(self.automation.withdraw_retry_request(run_id, note=note))}
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
@@ -1625,8 +1661,15 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             if path.startswith("/api/runs/"):
                 run_id = unquote(path[len("/api/runs/") :].strip("/"))
                 force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
+                attempt_index_text = next(iter(query.get("attempt", [])), "").strip()
                 try:
-                    self._send_json(service.run_detail(run_id, force_refresh=force_refresh))
+                    self._send_json(
+                        service.run_detail(
+                            run_id,
+                            force_refresh=force_refresh,
+                            attempt_index=int(attempt_index_text) if attempt_index_text else None,
+                        )
+                    )
                 except DashboardRequestError as exc:
                     self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
@@ -1927,6 +1970,46 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         service.approve_run(
                             run_id,
                             action=str(payload.get("action") or ""),
+                            note=payload.get("note"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/retry"):
+                run_id = unquote(path[len("/api/runs/") : -len("/retry")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.request_retry_run(
+                            run_id,
+                            note=payload.get("note"),
+                            queue=payload.get("queue"),
+                            ppn=payload.get("ppn"),
+                            walltime=payload.get("walltime"),
+                            retry_action_type=payload.get("retry_action_type"),
+                            selected_restart_file=payload.get("selected_restart_file"),
+                            selected_wfn_file=payload.get("selected_wfn_file"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/retry-withdraw"):
+                run_id = unquote(path[len("/api/runs/") : -len("/retry-withdraw")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.withdraw_retry_run(
+                            run_id,
                             note=payload.get("note"),
                         )
                     )

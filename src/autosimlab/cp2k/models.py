@@ -100,6 +100,20 @@ class TaskRestartSpec:
 
 
 @dataclass(frozen=True)
+class TaskFileRoleSpec:
+    required: list[str] = field(default_factory=list)
+    preferred: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TaskFileRoles:
+    startup_files: TaskFileRoleSpec = field(default_factory=TaskFileRoleSpec)
+    continuity_files: TaskFileRoleSpec = field(default_factory=TaskFileRoleSpec)
+    analysis_files: TaskFileRoleSpec = field(default_factory=TaskFileRoleSpec)
+    diagnostic_files: TaskFileRoleSpec = field(default_factory=TaskFileRoleSpec)
+
+
+@dataclass(frozen=True)
 class PlotSpec:
     plot_id: str
     title: str
@@ -131,6 +145,7 @@ class TaskSpec:
     outputs: TaskOutputs
     monitoring: TaskMonitoringSpec
     restart: TaskRestartSpec
+    file_roles: TaskFileRoles
     post_analysis: TaskPostAnalysisSpec
     input_file_settings_that_enable_outputs: list[str]
     source_path: Path
@@ -284,6 +299,16 @@ class ResumePlan:
     resume_level: str
     resume_mode: str
     can_resume: bool
+    startup_capability: str = "rerun_fresh"
+    stitch_capability: str = "no_stitch"
+    analysis_capability: str = "unavailable"
+    diagnostic_capability: str = "unavailable"
+    file_availability: dict[str, Any] = field(default_factory=dict)
+    missing_required_files: dict[str, list[str]] = field(default_factory=dict)
+    missing_preferred_files: dict[str, list[str]] = field(default_factory=dict)
+    candidate_restart_files: list[str] = field(default_factory=list)
+    candidate_wfn_files: list[str] = field(default_factory=list)
+    candidate_trajectory_files: list[str] = field(default_factory=list)
     selected_restart_file: str | None = None
     selected_wfn_file: str | None = None
     selected_trajectory_file: str | None = None
