@@ -21,7 +21,7 @@ DASHBOARD_HTML = """<!doctype html>
     /* Glass Theme System */
     :root {
       color-scheme: dark;
-      --rail-width: 340px;
+      --rail-width: 400px;
       --bg-base: #0f172a;
       --bg-gradient: radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 40%),
                      radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.15), transparent 40%),
@@ -216,16 +216,15 @@ DASHBOARD_HTML = """<!doctype html>
       transition: transform 0.2s ease, box-shadow 0.2s ease;
     }
 
-    /* Hero Section */
     .hero {
       display: grid;
       grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.7fr);
-      gap: 24px;
-      margin-bottom: 24px;
+      gap: 16px;
+      margin-bottom: 16px;
     }
 
     .hero-card {
-      padding: 32px;
+      padding: 24px;
       position: relative;
       overflow: hidden;
     }
@@ -261,9 +260,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     h1 {
-      font-size: clamp(2.2rem, 4vw, 3rem);
+      font-size: clamp(1.8rem, 3vw, 2.4rem);
       line-height: 1.1;
-      margin-bottom: 16px;
+      margin-bottom: 8px;
       background: var(--heading-gradient);
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
@@ -271,17 +270,30 @@ DASHBOARD_HTML = """<!doctype html>
 
     .hero-copy {
       color: var(--text-muted);
-      font-size: 16px;
+      font-size: 14px;
       line-height: 1.6;
       max-width: 600px;
     }
 
     .toolbar {
       display: flex;
-      flex-direction: column;
-      justify-content: center;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      margin-bottom: 20px;
+      position: sticky;
+      top: 12px;
+      z-index: 100;
+    }
+
+    .toolbar-left, .toolbar-right {
+      display: flex;
       gap: 16px;
-      padding: 24px;
+      flex-wrap: wrap;
+      align-items: center;
     }
 
     .toolbar-row {
@@ -423,17 +435,25 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 24px;
     }
 
+    body[data-rail-state="collapsed"] .layout {
+      grid-template-columns: 1fr;
+    }
+
     /* Rail (Targets) */
     .rail {
+      display: block;
+    }
+
+    .rail-inner {
       padding: 20px;
       display: flex;
       flex-direction: column;
       gap: 16px;
-      align-self: start;
       position: sticky;
-      top: 16px;
-      max-height: calc(100vh - 32px);
-      overflow: auto;
+      top: 12px;
+      max-height: calc(100vh - 24px);
+      overflow-y: auto;
+      overflow-x: hidden;
     }
 
     .rail-section {
@@ -457,27 +477,8 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 12px;
     }
 
-    .rail-width-controls {
-      display: inline-flex;
-      gap: 6px;
-      align-items: center;
-    }
-
-    .rail-width-button {
-      appearance: none;
-      border: 1px solid var(--glass-border);
-      border-radius: 999px;
-      padding: 4px 10px;
-      background: var(--surface-muted);
-      color: var(--text-muted);
-      font-size: 12px;
-      cursor: pointer;
-    }
-
-    .rail-width-button.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
-      color: var(--text-main);
+    body[data-rail-state="collapsed"] .rail {
+      display: none;
     }
 
     .target-card {
@@ -843,7 +844,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-tree-row {
       display: grid;
-      grid-template-columns: 16px auto minmax(0, 1fr);
+      grid-template-columns: 16px auto minmax(60px, 1fr) auto;
       gap: 8px;
       align-items: center;
       width: 100%;
@@ -899,16 +900,17 @@ DASHBOARD_HTML = """<!doctype html>
       color: var(--text-muted);
       font-size: 11px;
       line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .run-tree-tail {
       display: flex;
       gap: 8px;
       align-items: center;
-      justify-content: flex-start;
+      justify-content: flex-end;
       flex-wrap: wrap;
-      grid-column: 2 / -1;
-      margin-top: 4px;
     }
 
     .run-tree-children {
@@ -948,10 +950,6 @@ DASHBOARD_HTML = """<!doctype html>
     .compact-chip {
       padding: 3px 8px;
       font-size: 11px;
-    }
-
-    body[data-rail-width="narrow"] .run-tree-tail {
-      gap: 6px;
     }
 
     .run-card-actions {
@@ -1336,8 +1334,14 @@ DASHBOARD_HTML = """<!doctype html>
         <h1>DFT / AIMD / ML-MD Live Ops</h1>
         <p class="hero-copy">Track submit, queue, runtime health, and live scientific signals while AutoSimLab evolves toward a full simulation research pipeline.</p>
       </div>
-      <div class="toolbar">
+    </section>
+
+    <div class="toolbar glass-panel">
+      <div class="toolbar-left">
         <div class="toolbar-row">
+          <button type="button" class="button" onclick="toggleRail()" title="折叠/展开项目侧边栏">
+            <span style="font-size: 16px; margin-right: 4px; line-height: 1;">☰</span> 项目导航
+          </button>
           <button id="refreshButton" class="button">⟳ 刷新快照</button>
           <button id="autoButton" class="button">自动刷新：开启</button>
           <button id="themeButton" class="button">主题：浅色</button>
@@ -1346,13 +1350,15 @@ DASHBOARD_HTML = """<!doctype html>
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.add('collapsed'))" class="button">全部折叠</button>
         </div>
+      </div>
+      <div class="toolbar-right">
         <div class="toolbar-row">
           <span id="statusPill" class="status-pill">{{INITIAL_STATUS}}</span>
         </div>
         <div class="toolbar-row muted" style="font-size: 13px" id="lastUpdated">{{INITIAL_LAST_UPDATED}}</div>
         <div class="toolbar-row muted" style="font-size: 13px; color: var(--danger)" id="clientError"></div>
       </div>
-    </section>
+    </div>
 
     <section class="mobile-nav mobile-only glass-panel" id="mobileNav">
       <div class="mobile-nav-row">
@@ -1365,13 +1371,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     <section class="layout">
       <aside class="glass-panel rail">
-        <div class="rail-header">
+        <div class="rail-inner">
+          <div class="rail-header">
           <div class="rail-section-title">Navigation</div>
-          <div class="rail-width-controls">
-            <button type="button" class="rail-width-button" data-rail-width="narrow" onclick="setRailWidth('narrow')">窄</button>
-            <button type="button" class="rail-width-button" data-rail-width="medium" onclick="setRailWidth('medium')">中</button>
-            <button type="button" class="rail-width-button" data-rail-width="wide" onclick="setRailWidth('wide')">宽</button>
-          </div>
         </div>
         <div class="rail-section">
           <div class="rail-section-title">Clusters</div>
@@ -1381,9 +1383,9 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="rail-section-title">Runs</div>
           <div id="runListPane" class="data-card run-list-pane rail-run-pane">
             <div class="run-toolbar">
-              <div class="run-card-actions">
-                <button id="runImportToggleButton" class="button primary">Import Remote Run</button>
-                <button id="runLocalDataOpenButton" class="button">Open Local Runs Folder</button>
+              <div class="run-card-actions" style="flex-wrap: nowrap; width: 100%;">
+                <button id="runImportToggleButton" class="button primary small" style="flex: 1; white-space: nowrap; justify-content: center;">Import Run</button>
+                <button id="runLocalDataOpenButton" class="button small" style="flex: 1; white-space: nowrap; justify-content: center;">Local Folder</button>
               </div>
             </div>
             <div id="runLocalDataMeta" class="muted" style="display:none"></div>
@@ -1442,6 +1444,7 @@ DASHBOARD_HTML = """<!doctype html>
             <div id="runImportResult" class="submit-result hidden"></div>
             <div id="runList" class="bucket-body">No runs yet.</div>
           </div>
+        </div>
         </div>
       </aside>
 
@@ -1815,13 +1818,12 @@ DASHBOARD_HTML = """<!doctype html>
     const updateElementText = (el, newText) => { if (el && el.textContent !== newText) { el.textContent = newText; } };
 
     const themeStorageKey = "autosimlab.dashboard.theme";
-    const railWidthStorageKey = "autosimlab.dashboard.railWidth";
+    const railStateStorageKey = "autosimlab.dashboard.railState";
     const themeModes = new Set(["light", "dark"]);
     const initialThemeMode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-    const railWidthModes = {
-      narrow: "280px",
-      medium: "340px",
-      wide: "440px",
+    const railStateModes = {
+      collapsed: "collapsed",
+      expanded: "expanded"
     };
 
     // Core state
@@ -1858,7 +1860,7 @@ DASHBOARD_HTML = """<!doctype html>
       selectedRunDetail: null,
       mobileRunView: "list",
       themeMode: initialThemeMode,
-      railWidthMode: "medium",
+      railState: "expanded",
       runDetailSections: {},
       runDetailTab: null,
       runElectronicTab: null,
@@ -1988,20 +1990,19 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kSpecSubmitResult: document.getElementById("cp2kSpecSubmitResult")
     };
 
-    function applyRailWidthMode(mode) {
-      const normalized = railWidthModes[mode] ? mode : "medium";
-      state.railWidthMode = normalized;
-      document.documentElement.style.setProperty("--rail-width", railWidthModes[normalized]);
-      document.body.dataset.railWidth = normalized;
-      document.querySelectorAll("[data-rail-width]").forEach((button) => {
-        button.classList.toggle("active", button.dataset.railWidth === normalized);
-      });
+    function applyRailState(mode) {
+      const normalized = railStateModes[mode] ? mode : "expanded";
+      state.railState = normalized;
+      document.body.dataset.railState = normalized;
       try {
-        localStorage.setItem(railWidthStorageKey, normalized);
-      } catch (err) {
-        // Ignore storage failures; width still applies for this session.
-      }
+        localStorage.setItem(railStateStorageKey, normalized);
+      } catch (err) {}
     }
+
+    window.toggleRail = () => {
+      const newMode = state.railState === "expanded" ? "collapsed" : "expanded";
+      applyRailState(newMode);
+    };
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
     const cp2kParameterMeta = {
@@ -6307,8 +6308,8 @@ DASHBOARD_HTML = """<!doctype html>
       loadRunDetail(runId, {attemptIndex: state.selectedRunAttemptIndex});
     };
 
-    window.setRailWidth = (mode) => {
-      applyRailWidthMode(mode);
+    window.setRailState = (mode) => {
+      applyRailState(mode);
     };
 
     window.selectMonitorLibrarySchema = (kind) => {
@@ -6582,10 +6583,10 @@ DASHBOARD_HTML = """<!doctype html>
     applyMobileLayoutMode();
     startSessionHeartbeat();
     try {
-      const savedRailWidthMode = localStorage.getItem(railWidthStorageKey);
-      applyRailWidthMode(savedRailWidthMode || "medium");
+      const savedRailState = localStorage.getItem(railStateStorageKey);
+      applyRailState(savedRailState || "expanded");
     } catch (err) {
-      applyRailWidthMode("medium");
+      applyRailState("expanded");
     }
 
     loadTargets().then(() => {
