@@ -4,6 +4,7 @@ DASHBOARD_HTML = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AutoSimLab Live Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Cdefs%3E%3ClinearGradient id='b' x1='0' y1='0' x2='1024' y2='1024' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%23141926'/%3E%3Cstop offset='100%25' stop-color='%230a0d14'/%3E%3C/linearGradient%3E%3ClinearGradient id='h' x1='0' y1='0' x2='1024' y2='1024' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='rgba(255,255,255,0.12)'/%3E%3Cstop offset='100%25' stop-color='rgba(0,0,0,0.4)'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect x='100' y='100' width='824' height='824' rx='180' fill='url(%23b)'/%3E%3Crect x='100' y='100' width='824' height='824' rx='180' fill='url(%23h)'/%3E%3Cg transform='translate(512,512)'%3E%3Cpath d='M0,-140 L120,-70 120,70 0,140 -120,70 -120,-70Z' fill='%231e293b' stroke='%233b82f6' stroke-width='12' stroke-linejoin='round'/%3E%3Cpath d='M0,0 L0,-140 M0,0 L120,70 M0,0 L-120,70' stroke='%230ea5e9' stroke-width='8' stroke-linecap='round'/%3E%3Ccircle cx='0' cy='0' r='16' fill='%2338bdf8'/%3E%3Ccircle cx='120' cy='-70' r='12' fill='%238b5cf6'/%3E%3Ccircle cx='-120' cy='70' r='12' fill='%232dd4bf'/%3E%3C/g%3E%3Cpolyline points='200,680 340,540 450,620 620,440 820,500' fill='none' stroke='%2306b6d4' stroke-width='18' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='820' cy='500' r='16' fill='%23fff'/%3E%3Ccircle cx='820' cy='500' r='8' fill='%231d4ed8'/%3E%3Ccircle cx='512' cy='512' r='280' fill='none' stroke='rgba(255,255,255,0.1)' stroke-width='12'/%3E%3C/svg%3E">
   <script>
     (function() {
       const storageKey = "autosimlab.dashboard.theme";
@@ -18,60 +19,86 @@ DASHBOARD_HTML = """<!doctype html>
     })();
   </script>
   <style>
-    /* Glass Theme System */
+    /* macOS Native Theme System */
     :root {
       color-scheme: dark;
-      --rail-width: 400px;
-      --bg-base: #0f172a;
-      --bg-gradient: radial-gradient(circle at top left, rgba(56, 189, 248, 0.15), transparent 40%),
-                     radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.15), transparent 40%),
-                     linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-      --glass-bg: rgba(30, 41, 59, 0.7);
-      --glass-border: rgba(255, 255, 255, 0.08);
-      --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.3);
-      --glass-blur: blur(16px);
 
-      --text-main: #f8fafc;
-      --text-muted: #94a3b8;
+      /* — macOS Design Tokens — */
+      --mac-bg-primary: #1E1E1E;
+      --mac-bg-secondary: #2C2C2E;
+      --mac-bg-tertiary: rgba(255, 255, 255, 0.08);
+      --mac-bg-sidebar: rgba(40, 40, 42, 0.85);
+      --mac-bg-toolbar: rgba(44, 44, 46, 0.88);
+      --mac-bg-hover: rgba(255, 255, 255, 0.06);
+      --mac-bg-active: rgba(0, 122, 255, 0.2);
+      --mac-text-primary: #F5F5F7;
+      --mac-text-secondary: #98989D;
+      --mac-text-tertiary: #636366;
+      --mac-blue: #007AFF;
+      --mac-green: #34C759;
+      --mac-orange: #FF9500;
+      --mac-red: #FF3B30;
+      --mac-purple: #AF52DE;
+      --mac-border: rgba(255, 255, 255, 0.08);
+      --mac-divider: rgba(255, 255, 255, 0.06);
+      --mac-radius-window: 12px;
+      --mac-radius-card: 10px;
+      --mac-radius-component: 6px;
+      --mac-radius-full: 9999px;
+      --mac-transition-fast: 0.15s ease;
+      --mac-transition-normal: 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+      --mac-transition-sidebar: 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+
+      /* — Theme Variables (mapped to macOS palette) — */
+      --rail-width: 400px;
+      --bg-base: #1E1E1E;
+      --bg-gradient: linear-gradient(180deg, #1E1E1E 0%, #2C2C2E 100%);
+      --glass-bg: rgba(40, 40, 42, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.08);
+      --glass-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+      --glass-blur: blur(20px);
+
+      --text-main: #F5F5F7;
+      --text-muted: #98989D;
       --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       --font-heading: "TsangerJinKai02-W04", "STKaiti", "Kaiti SC", serif;
       --font-mono: "JetBrains Mono", "TsangerJinKai02-W04", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
       --heading-gradient: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
-      --accent: #38bdf8;
-      --accent-hover: #0284c7;
-      --accent-soft: rgba(56, 189, 248, 0.15);
-      --accent-border: rgba(56, 189, 248, 0.32);
-      --accent-strong-soft: rgba(56, 189, 248, 0.12);
-      --accent-strong-border: rgba(56, 189, 248, 0.28);
-      --accent-contrast: #0f172a;
-      --accent-text-soft: #c8f1ff;
-      --accent-shadow: 0 4px 12px rgba(56, 189, 248, 0.3);
+      --accent: #007AFF;
+      --accent-hover: #0056CC;
+      --accent-soft: rgba(0, 122, 255, 0.15);
+      --accent-border: rgba(0, 122, 255, 0.32);
+      --accent-strong-soft: rgba(0, 122, 255, 0.12);
+      --accent-strong-border: rgba(0, 122, 255, 0.28);
+      --accent-contrast: #ffffff;
+      --accent-text-soft: #64b5ff;
+      --accent-shadow: 0 4px 12px rgba(0, 122, 255, 0.3);
 
-      --success: #10b981;
-      --success-soft: rgba(16, 185, 129, 0.15);
-      --success-border: rgba(16, 185, 129, 0.3);
-      --warning: #f59e0b;
-      --warning-soft: rgba(245, 158, 11, 0.15);
-      --warning-border: rgba(245, 158, 11, 0.3);
-      --danger: #ef4444;
-      --danger-soft: rgba(239, 68, 68, 0.15);
-      --danger-border: rgba(239, 68, 68, 0.28);
-      --danger-shadow: 0 4px 12px rgba(239, 68, 68, 0.18);
+      --success: #34C759;
+      --success-soft: rgba(52, 199, 89, 0.15);
+      --success-border: rgba(52, 199, 89, 0.3);
+      --warning: #FF9500;
+      --warning-soft: rgba(255, 149, 0, 0.15);
+      --warning-border: rgba(255, 149, 0, 0.3);
+      --danger: #FF3B30;
+      --danger-soft: rgba(255, 59, 48, 0.15);
+      --danger-border: rgba(255, 59, 48, 0.28);
+      --danger-shadow: 0 4px 12px rgba(255, 59, 48, 0.18);
 
       --surface-soft: rgba(255, 255, 255, 0.02);
-      --surface-muted: rgba(255, 255, 255, 0.03);
-      --surface-raised: rgba(255, 255, 255, 0.04);
-      --surface-emphasis: rgba(255, 255, 255, 0.05);
+      --surface-muted: rgba(255, 255, 255, 0.04);
+      --surface-raised: rgba(255, 255, 255, 0.06);
+      --surface-emphasis: rgba(255, 255, 255, 0.08);
       --surface-hover: rgba(255, 255, 255, 0.06);
       --surface-border: rgba(255, 255, 255, 0.08);
-      --surface-strong-border: rgba(255, 255, 255, 0.1);
+      --surface-strong-border: rgba(255, 255, 255, 0.12);
       --surface-hover-border: rgba(255, 255, 255, 0.2);
 
-      --field-bg: rgba(15, 23, 42, 0.6);
-      --field-panel-bg: rgba(15, 23, 42, 0.35);
-      --field-elevated-bg: rgba(15, 23, 42, 0.36);
-      --field-muted-bg: rgba(15, 23, 42, 0.22);
-      --field-subtle-bg: rgba(15, 23, 42, 0.24);
+      --field-bg: rgba(28, 28, 30, 0.6);
+      --field-panel-bg: rgba(28, 28, 30, 0.35);
+      --field-elevated-bg: rgba(44, 44, 46, 0.36);
+      --field-muted-bg: rgba(28, 28, 30, 0.22);
+      --field-subtle-bg: rgba(28, 28, 30, 0.24);
       --result-bg: rgba(0, 0, 0, 0.2);
 
       --chart-bg: rgba(255, 255, 255, 0.03);
@@ -79,110 +106,124 @@ DASHBOARD_HTML = """<!doctype html>
       --chart-axis: rgba(255, 255, 255, 0.35);
       --chart-label: rgba(255, 255, 255, 0.72);
 
-      --tab-active-bg: rgba(15, 118, 110, 0.2);
-      --tab-active-border: rgba(45, 212, 191, 0.35);
-      --tab-active-text: #d8fff7;
+      --tab-active-bg: rgba(0, 122, 255, 0.15);
+      --tab-active-border: rgba(0, 122, 255, 0.3);
+      --tab-active-text: #64b5ff;
 
-      --primary-card-bg: linear-gradient(180deg, rgba(8, 47, 73, 0.55), rgba(15, 23, 42, 0.32));
-      --primary-card-border: rgba(56, 189, 248, 0.28);
-      --primary-card-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.08);
-      --primary-card-text: #e0f2fe;
-      --warning-card-bg: linear-gradient(180deg, rgba(69, 26, 3, 0.52), rgba(15, 23, 42, 0.34));
-      --warning-card-border: rgba(245, 158, 11, 0.34);
-      --warning-card-shadow: inset 0 1px 0 rgba(253, 186, 116, 0.08);
+      --primary-card-bg: linear-gradient(180deg, rgba(0, 50, 100, 0.4), rgba(28, 28, 30, 0.32));
+      --primary-card-border: rgba(0, 122, 255, 0.28);
+      --primary-card-shadow: inset 0 1px 0 rgba(100, 181, 255, 0.08);
+      --primary-card-text: #bfdbfe;
+      --warning-card-bg: linear-gradient(180deg, rgba(80, 50, 0, 0.4), rgba(28, 28, 30, 0.34));
+      --warning-card-border: rgba(255, 149, 0, 0.34);
+      --warning-card-shadow: inset 0 1px 0 rgba(255, 200, 100, 0.08);
       --warning-card-text: #fde68a;
-      --critical-card-bg: linear-gradient(180deg, rgba(69, 10, 10, 0.58), rgba(15, 23, 42, 0.36));
-      --critical-card-border: rgba(239, 68, 68, 0.38);
+      --critical-card-bg: linear-gradient(180deg, rgba(80, 10, 10, 0.45), rgba(28, 28, 30, 0.36));
+      --critical-card-border: rgba(255, 59, 48, 0.38);
       --critical-card-shadow: inset 0 1px 0 rgba(252, 165, 165, 0.08);
       --critical-card-text: #fecaca;
 
-      --stall-soft: rgba(249, 115, 22, 0.12);
+      --stall-soft: rgba(255, 149, 0, 0.12);
       --stall-text: #fdba74;
-      --progress-track-bg: rgba(148, 163, 184, 0.18);
-      --progress-main-color: #0f766e;
-      --progress-runtime-color: #c2551a;
+      --progress-track-bg: rgba(152, 152, 157, 0.18);
+      --progress-main-color: #007AFF;
+      --progress-runtime-color: #FF9500;
 
-      --radius: 16px;
+      --radius: 12px;
       --radius-sm: 10px;
     }
 
     html[data-theme="light"] {
       color-scheme: light;
-      --bg-base: #eef4f8;
-      --bg-gradient: radial-gradient(circle at top left, rgba(14, 165, 233, 0.16), transparent 38%),
-                     radial-gradient(circle at bottom right, rgba(16, 185, 129, 0.12), transparent 40%),
-                     linear-gradient(145deg, #f8fbfe 0%, #edf4f8 48%, #e5edf4 100%);
-      --glass-bg: rgba(255, 255, 255, 0.76);
-      --glass-border: rgba(148, 163, 184, 0.24);
-      --glass-shadow: 0 16px 44px 0 rgba(15, 23, 42, 0.1);
 
-      --text-main: #0f172a;
-      --text-muted: #475569;
-      --heading-gradient: linear-gradient(135deg, #0f172a 0%, #0f766e 100%);
-      --accent: #0284c7;
-      --accent-hover: #0369a1;
-      --accent-soft: rgba(14, 165, 233, 0.12);
-      --accent-border: rgba(2, 132, 199, 0.28);
-      --accent-strong-soft: rgba(14, 165, 233, 0.12);
-      --accent-strong-border: rgba(2, 132, 199, 0.24);
+      /* — macOS Design Tokens — Light */
+      --mac-bg-primary: #FFFFFF;
+      --mac-bg-secondary: #F5F5F7;
+      --mac-bg-tertiary: rgba(0, 0, 0, 0.04);
+      --mac-bg-sidebar: rgba(236, 236, 238, 0.82);
+      --mac-bg-toolbar: rgba(246, 246, 248, 0.88);
+      --mac-bg-hover: rgba(0, 0, 0, 0.04);
+      --mac-bg-active: rgba(0, 122, 255, 0.12);
+      --mac-text-primary: #1D1D1F;
+      --mac-text-secondary: #6E6E73;
+      --mac-text-tertiary: #AEAEB2;
+      --mac-border: rgba(0, 0, 0, 0.08);
+      --mac-divider: rgba(0, 0, 0, 0.06);
+
+      /* — Theme Variables — Light */
+      --bg-base: #F5F5F7;
+      --bg-gradient: linear-gradient(180deg, #FFFFFF 0%, #F5F5F7 100%);
+      --glass-bg: rgba(255, 255, 255, 0.82);
+      --glass-border: rgba(0, 0, 0, 0.08);
+      --glass-shadow: 0 4px 24px 0 rgba(0, 0, 0, 0.08);
+
+      --text-main: #1D1D1F;
+      --text-muted: #6E6E73;
+      --heading-gradient: linear-gradient(135deg, #1D1D1F 0%, #3A3A3C 100%);
+      --accent: #007AFF;
+      --accent-hover: #0056CC;
+      --accent-soft: rgba(0, 122, 255, 0.1);
+      --accent-border: rgba(0, 122, 255, 0.24);
+      --accent-strong-soft: rgba(0, 122, 255, 0.1);
+      --accent-strong-border: rgba(0, 122, 255, 0.2);
       --accent-contrast: #ffffff;
-      --accent-text-soft: #075985;
-      --accent-shadow: 0 8px 18px rgba(2, 132, 199, 0.16);
+      --accent-text-soft: #003d99;
+      --accent-shadow: 0 4px 12px rgba(0, 122, 255, 0.15);
 
-      --success: #047857;
-      --success-soft: rgba(16, 185, 129, 0.12);
-      --success-border: rgba(16, 185, 129, 0.26);
-      --warning: #b45309;
-      --warning-soft: rgba(245, 158, 11, 0.12);
-      --warning-border: rgba(245, 158, 11, 0.28);
-      --danger: #b91c1c;
-      --danger-soft: rgba(239, 68, 68, 0.12);
-      --danger-border: rgba(239, 68, 68, 0.24);
-      --danger-shadow: 0 8px 18px rgba(220, 38, 38, 0.12);
+      --success: #34C759;
+      --success-soft: rgba(52, 199, 89, 0.1);
+      --success-border: rgba(52, 199, 89, 0.24);
+      --warning: #FF9500;
+      --warning-soft: rgba(255, 149, 0, 0.1);
+      --warning-border: rgba(255, 149, 0, 0.24);
+      --danger: #FF3B30;
+      --danger-soft: rgba(255, 59, 48, 0.1);
+      --danger-border: rgba(255, 59, 48, 0.2);
+      --danger-shadow: 0 4px 12px rgba(255, 59, 48, 0.1);
 
-      --surface-soft: rgba(255, 255, 255, 0.5);
-      --surface-muted: rgba(255, 255, 255, 0.58);
-      --surface-raised: rgba(255, 255, 255, 0.68);
-      --surface-emphasis: rgba(255, 255, 255, 0.74);
-      --surface-hover: rgba(255, 255, 255, 0.92);
-      --surface-border: rgba(148, 163, 184, 0.18);
-      --surface-strong-border: rgba(148, 163, 184, 0.24);
-      --surface-hover-border: rgba(71, 85, 105, 0.22);
+      --surface-soft: rgba(0, 0, 0, 0.015);
+      --surface-muted: rgba(0, 0, 0, 0.025);
+      --surface-raised: rgba(255, 255, 255, 0.8);
+      --surface-emphasis: rgba(0, 0, 0, 0.04);
+      --surface-hover: rgba(0, 0, 0, 0.04);
+      --surface-border: rgba(0, 0, 0, 0.08);
+      --surface-strong-border: rgba(0, 0, 0, 0.12);
+      --surface-hover-border: rgba(0, 0, 0, 0.15);
 
-      --field-bg: rgba(248, 250, 252, 0.94);
-      --field-panel-bg: rgba(248, 250, 252, 0.94);
-      --field-elevated-bg: rgba(255, 255, 255, 0.88);
-      --field-muted-bg: rgba(248, 250, 252, 0.88);
-      --field-subtle-bg: rgba(248, 250, 252, 0.9);
-      --result-bg: rgba(255, 255, 255, 0.8);
+      --field-bg: rgba(245, 245, 247, 0.9);
+      --field-panel-bg: rgba(245, 245, 247, 0.9);
+      --field-elevated-bg: rgba(255, 255, 255, 0.9);
+      --field-muted-bg: rgba(245, 245, 247, 0.85);
+      --field-subtle-bg: rgba(245, 245, 247, 0.88);
+      --result-bg: rgba(255, 255, 255, 0.85);
 
-      --chart-bg: rgba(255, 255, 255, 0.74);
-      --chart-border: rgba(148, 163, 184, 0.24);
-      --chart-axis: rgba(71, 85, 105, 0.4);
-      --chart-label: rgba(15, 23, 42, 0.72);
+      --chart-bg: rgba(255, 255, 255, 0.8);
+      --chart-border: rgba(0, 0, 0, 0.08);
+      --chart-axis: rgba(0, 0, 0, 0.35);
+      --chart-label: rgba(0, 0, 0, 0.65);
 
-      --tab-active-bg: rgba(14, 116, 144, 0.1);
-      --tab-active-border: rgba(14, 116, 144, 0.2);
-      --tab-active-text: #0f766e;
+      --tab-active-bg: rgba(0, 122, 255, 0.08);
+      --tab-active-border: rgba(0, 122, 255, 0.2);
+      --tab-active-text: #007AFF;
 
-      --primary-card-bg: linear-gradient(180deg, rgba(224, 242, 254, 0.92), rgba(240, 249, 255, 0.84));
-      --primary-card-border: rgba(56, 189, 248, 0.28);
-      --primary-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
-      --primary-card-text: #075985;
-      --warning-card-bg: linear-gradient(180deg, rgba(254, 243, 199, 0.92), rgba(255, 251, 235, 0.84));
-      --warning-card-border: rgba(245, 158, 11, 0.28);
-      --warning-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
-      --warning-card-text: #92400e;
-      --critical-card-bg: linear-gradient(180deg, rgba(254, 226, 226, 0.92), rgba(254, 242, 242, 0.84));
-      --critical-card-border: rgba(239, 68, 68, 0.26);
-      --critical-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+      --primary-card-bg: linear-gradient(180deg, rgba(219, 234, 254, 0.85), rgba(240, 249, 255, 0.75));
+      --primary-card-border: rgba(0, 122, 255, 0.2);
+      --primary-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+      --primary-card-text: #003d99;
+      --warning-card-bg: linear-gradient(180deg, rgba(255, 237, 186, 0.85), rgba(255, 248, 225, 0.75));
+      --warning-card-border: rgba(255, 149, 0, 0.24);
+      --warning-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
+      --warning-card-text: #7c3a00;
+      --critical-card-bg: linear-gradient(180deg, rgba(254, 226, 226, 0.85), rgba(254, 242, 242, 0.75));
+      --critical-card-border: rgba(255, 59, 48, 0.2);
+      --critical-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.82);
       --critical-card-text: #991b1b;
 
-      --stall-soft: rgba(249, 115, 22, 0.14);
+      --stall-soft: rgba(255, 149, 0, 0.12);
       --stall-text: #c2410c;
-      --progress-track-bg: rgba(148, 163, 184, 0.2);
-      --progress-main-color: #0f766e;
-      --progress-runtime-color: #b45309;
+      --progress-track-bg: rgba(174, 174, 178, 0.2);
+      --progress-main-color: #007AFF;
+      --progress-runtime-color: #FF9500;
     }
 
     * { box-sizing: border-box; }
@@ -192,15 +233,17 @@ DASHBOARD_HTML = """<!doctype html>
       background: var(--bg-gradient);
       background-attachment: fixed;
       font-family: var(--font-body);
-      min-height: 100vh;
+      height: 100vh;
+      overflow: hidden;
       -webkit-font-smoothing: antialiased;
       transition: background 0.25s ease, color 0.25s ease;
     }
 
     .shell {
-      max-width: 1680px;
-      margin: 0 auto;
-      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
       animation: fadeIn 0.6s ease-out;
     }
 
@@ -210,20 +253,110 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .glass-panel {
-      background: var(--glass-bg);
-      backdrop-filter: var(--glass-blur);
-      -webkit-backdrop-filter: var(--glass-blur);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius);
-      box-shadow: var(--glass-shadow);
-      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      border-bottom: 0.5px solid var(--mac-divider);
+    }
+
+    /* macOS TitleBar */
+    .titlebar {
+      height: 38px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      padding: 0 12px;
+      background: var(--mac-bg-toolbar);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-bottom: 0.5px solid var(--mac-divider);
+      z-index: 200;
+      position: relative;
+    }
+    .titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .titlebar-logo {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .titlebar-logo svg {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+    }
+    .titlebar-toggle {
+      width: 30px;
+      height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: var(--mac-radius-component);
+      cursor: pointer;
+      transition: background var(--mac-transition-fast), color var(--mac-transition-fast);
+    }
+    .titlebar-toggle:hover {
+      background: var(--mac-bg-hover);
+      color: var(--text-main);
+    }
+    .titlebar-center {
+      flex-shrink: 1;
+      min-width: 0;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-main);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      margin-right: 4px;
+    }
+    .titlebar-right {
+      position: absolute;
+      right: 12px;
+      top: 0;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+      pointer-events: none;
+    }
+    .titlebar-right > * {
+      pointer-events: auto;
+    }
+    .titlebar-right .status-pill {
+      font-size: 11px;
+      padding: 2px 8px;
+    }
+    .titlebar-right .titlebar-meta {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Content scroll + statusbar */
+    .content-scroll {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 20px 24px;
+    }
+    .content-statusbar {
+      display: none;
     }
 
     .hero {
-      display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(320px, 0.7fr);
-      gap: 16px;
-      margin-bottom: 16px;
+      display: none;
     }
 
     .hero-card {
@@ -244,21 +377,21 @@ DASHBOARD_HTML = """<!doctype html>
 
     .eyebrow {
       display: inline-block;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: 0.1em;
+      padding: 4px 12px;
+      border-radius: var(--mac-radius-full);
+      background: var(--mac-bg-tertiary);
+      color: var(--mac-blue);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
-      margin-bottom: 12px;
+      margin-bottom: 10px;
     }
 
     h1, h2, h3 {
       margin: 0;
-      font-weight: 700;
-      letter-spacing: -0.02em;
+      font-weight: 600;
+      letter-spacing: -0.01em;
     }
 
     h1, h2 {
@@ -270,12 +403,10 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     h1 {
-      font-size: clamp(1.8rem, 3vw, 2.4rem);
-      line-height: 1.1;
+      font-size: clamp(1.6rem, 2.8vw, 2.2rem);
+      line-height: 1.15;
       margin-bottom: 8px;
-      background: var(--heading-gradient);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
+      color: var(--text-main);
     }
 
     .hero-copy {
@@ -286,29 +417,56 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .toolbar {
+      display: none;
+    }
+
+    /* Titlebar inline action buttons */
+    .titlebar-actions {
       display: flex;
-      flex-direction: row;
-      flex-wrap: wrap;
       align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 10px 16px;
-      margin-bottom: 16px;
-      position: sticky;
-      top: 10px;
-      z-index: 100;
+      gap: 2px;
+      margin-left: 4px;
+    }
+    .titlebar-btn {
+      width: 26px;
+      height: 26px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      border-radius: var(--mac-radius-component);
+      cursor: pointer;
+      transition: background var(--mac-transition-fast), color var(--mac-transition-fast);
+      position: relative;
+    }
+    .titlebar-btn:hover {
+      background: var(--mac-bg-hover);
+      color: var(--text-main);
+    }
+    .titlebar-btn.active {
+      color: var(--mac-blue);
+    }
+    .titlebar-btn.active:hover {
+      background: rgba(0, 122, 255, 0.1);
+    }
+    /* Theme icon visibility */
+    html[data-theme="light"] .theme-icon-dark,
+    html:not([data-theme="light"]) .theme-icon-light {
+      display: none;
     }
 
     .toolbar-left, .toolbar-right {
       display: flex;
-      gap: 16px;
+      gap: 10px;
       flex-wrap: wrap;
       align-items: center;
     }
 
     .toolbar-row {
       display: flex;
-      gap: 12px;
+      gap: 8px;
       flex-wrap: wrap;
       align-items: center;
     }
@@ -319,23 +477,23 @@ DASHBOARD_HTML = """<!doctype html>
 
     .module-menu {
       position: absolute;
-      top: calc(100% + 10px);
+      top: calc(100% + 6px);
       right: 0;
       width: min(360px, 88vw);
-      padding: 14px;
-      border-radius: var(--radius);
-      border: 1px solid var(--glass-border);
-      background: var(--glass-bg);
-      backdrop-filter: var(--glass-blur);
-      -webkit-backdrop-filter: var(--glass-blur);
-      box-shadow: var(--glass-shadow);
+      padding: 12px;
+      border-radius: var(--mac-radius-card);
+      border: 0.5px solid var(--mac-border);
+      background: var(--mac-bg-secondary);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22), 0 0.5px 0 rgba(255, 255, 255, 0.06) inset;
       display: none;
-      z-index: 120;
+      z-index: 300;
     }
 
     .module-menu.open {
       display: grid;
-      gap: 12px;
+      gap: 10px;
     }
 
     .module-menu-head {
@@ -361,10 +519,14 @@ DASHBOARD_HTML = """<!doctype html>
       justify-content: space-between;
       gap: 12px;
       align-items: center;
-      padding: 10px 12px;
-      border-radius: var(--radius-sm);
-      background: var(--surface-muted);
-      border: 1px solid var(--surface-border);
+      padding: 8px 12px;
+      border-radius: var(--mac-radius-component);
+      background: var(--mac-bg-tertiary);
+      border: none;
+      transition: background var(--mac-transition-fast);
+    }
+    .module-menu-row:hover {
+      background: var(--mac-bg-hover);
     }
 
     .module-menu-label {
@@ -396,8 +558,10 @@ DASHBOARD_HTML = """<!doctype html>
 
     .mobile-nav {
       display: none;
-      padding: 14px;
-      margin-bottom: 20px;
+      padding: 12px;
+      margin-bottom: 0;
+      background: var(--mac-bg-toolbar);
+      border-bottom: 0.5px solid var(--mac-divider);
     }
 
     .mobile-only {
@@ -421,20 +585,20 @@ DASHBOARD_HTML = """<!doctype html>
     .mobile-nav-button {
       appearance: none;
       width: 100%;
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-sm);
-      padding: 12px 10px;
-      background: var(--surface-raised);
-      color: var(--text-muted);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-component);
+      padding: 10px 10px;
+      background: var(--mac-bg-tertiary);
+      color: var(--mac-text-secondary);
       font-size: 13px;
-      font-weight: 700;
+      font-weight: 600;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: all var(--mac-transition-fast);
     }
 
     .mobile-nav-button.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
+      background: var(--mac-bg-active);
+      border-color: var(--mac-blue);
       color: var(--text-main);
     }
 
@@ -453,96 +617,101 @@ DASHBOARD_HTML = """<!doctype html>
     /* Buttons */
     .button {
       appearance: none;
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-sm);
-      padding: 10px 18px;
-      background: var(--surface-emphasis);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-component);
+      padding: 4px 10px;
+      background: var(--mac-bg-tertiary);
       color: var(--text-main);
-      font-weight: 600;
-      font-size: 14px;
+      font-weight: 500;
+      font-size: 12px;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: filter var(--mac-transition-fast), transform var(--mac-transition-fast);
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      gap: 5px;
+      line-height: 1.3;
     }
-
     .button:hover:not(:disabled) {
-      background: var(--surface-hover);
-      border-color: var(--surface-hover-border);
-      transform: translateY(-1px);
+      filter: brightness(1.1);
     }
-
+    .button:active:not(:disabled) {
+      transform: scale(0.98);
+    }
     .button.primary {
-      background: var(--accent);
-      color: var(--accent-contrast);
+      background: var(--mac-blue);
+      color: #fff;
       border: none;
     }
     .button.primary:hover:not(:disabled) {
-      background: var(--accent-hover);
-      box-shadow: var(--accent-shadow);
+      filter: brightness(1.12);
     }
-
     .button.danger {
-      background: var(--danger-soft);
-      color: var(--danger);
-      border-color: var(--danger-border);
+      background: var(--mac-red);
+      color: #fff;
+      border: none;
     }
     .button.danger:hover:not(:disabled) {
-      background: rgba(239, 68, 68, 0.2);
-      box-shadow: var(--danger-shadow);
+      filter: brightness(1.1);
     }
-
     .button.small {
-      padding: 8px 12px;
-      font-size: 12px;
+      padding: 3px 8px;
+      font-size: 11px;
     }
-
     .button:disabled {
       opacity: 0.5;
       cursor: not-allowed;
+      filter: none;
+      transform: none;
     }
 
-    /* Pills */
+    /* Pills / Badges */
     .status-pill {
       display: inline-flex;
       align-items: center;
-      padding: 6px 14px;
-      border-radius: 999px;
-      font-size: 13px;
+      padding: 3px 10px;
+      border-radius: var(--mac-radius-full);
+      font-size: 12px;
       font-weight: 600;
-      background: var(--surface-emphasis);
+      background: var(--mac-bg-tertiary);
       color: var(--text-muted);
-      border: 1px solid var(--glass-border);
+      border: none;
     }
-    .status-pill.ok { background: var(--success-soft); color: var(--success); border-color: var(--success-border); }
-    .status-pill.warn { background: var(--warning-soft); color: var(--warning); border-color: var(--warning-border); }
-    .status-pill.danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger-border); }
+    .status-pill.ok { background: var(--success-soft); color: var(--success); }
+    .status-pill.warn { background: var(--warning-soft); color: var(--warning); }
+    .status-pill.danger { background: var(--danger-soft); color: var(--danger); }
 
     /* Layout */
     .layout {
-      display: grid;
-      grid-template-columns: var(--rail-width) minmax(0, 1fr);
-      gap: 18px;
+      display: flex;
+      flex: 1;
+      overflow: hidden;
     }
 
-    body[data-rail-state="collapsed"] .layout {
-      grid-template-columns: 1fr;
-    }
-
-    /* Rail (Targets) */
+    /* Sidebar */
     .rail {
-      display: block;
+      width: 280px;
+      flex-shrink: 0;
+      background: var(--mac-bg-sidebar);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      border-right: 0.5px solid var(--mac-divider);
+      border-radius: 0;
+      box-shadow: none;
+      border-top: none;
+      border-bottom: none;
+      border-left: none;
+      transition: width var(--mac-transition-sidebar);
+      overflow: hidden;
     }
 
     .rail-inner {
-      padding: 16px;
+      width: 280px;
+      padding: 10px;
+      box-sizing: border-box;
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      position: sticky;
-      top: 10px;
-      max-height: calc(100vh - 20px);
+      gap: 10px;
+      height: 100%;
       overflow-y: auto;
       overflow-x: hidden;
     }
@@ -550,15 +719,27 @@ DASHBOARD_HTML = """<!doctype html>
     .rail-section {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
     }
 
     .rail-section-title {
-      color: var(--text-muted);
-      font-size: 12px;
-      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--mac-text-secondary);
+      font-size: 11px;
+      font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.06em;
+      padding: 4px;
+    }
+    .rail-section-icon {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
 
     .rail-header {
@@ -566,52 +747,86 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      transition: opacity var(--mac-transition-fast), height var(--mac-transition-fast);
     }
 
     body[data-rail-state="collapsed"] .rail {
+      width: 40px;
+    }
+    body[data-rail-state="collapsed"] .rail-inner {
+      align-items: center;
+    }
+    body[data-rail-state="collapsed"] .rail-section {
+      align-items: center;
+    }
+    body[data-rail-state="collapsed"] .rail-section-title span {
       display: none;
+    }
+    body[data-rail-state="collapsed"] .rail-section-title {
+      justify-content: center;
+      padding: 8px 0;
+    }
+    body[data-rail-state="collapsed"] .rail-header {
+      opacity: 0;
+      height: 0;
+      overflow: hidden;
+      margin: 0;
+      padding: 0;
+    }
+    body[data-rail-state="collapsed"] .target-card,
+    body[data-rail-state="collapsed"] .rail-run-pane {
+      display: none;
+    }
+
+    /* Main content area */
+    .content {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--mac-bg-primary);
     }
 
     .target-card {
       width: 100%;
       text-align: left;
-      border: 1px solid transparent;
-      border-radius: var(--radius-sm);
-      padding: 16px;
-      background: var(--surface-muted);
+      border: none;
+      border-radius: var(--mac-radius-component);
+      padding: 10px 12px;
+      background: transparent;
       cursor: pointer;
-      transition: all 0.2s ease;
+      transition: background var(--mac-transition-fast);
       position: relative;
       overflow: hidden;
     }
 
     .target-card:hover {
-      background: var(--surface-hover);
+      background: var(--mac-bg-hover);
     }
 
     .target-card.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
+      background: var(--mac-bg-active);
     }
-    
+
     .target-card.active::before {
       content: "";
       position: absolute;
       left: 0; top: 0; bottom: 0;
       width: 3px;
-      background: var(--accent);
+      border-radius: 0 2px 2px 0;
+      background: var(--mac-blue);
     }
 
     .target-name {
-      font-weight: 700;
-      font-size: 16px;
+      font-weight: 600;
+      font-size: 14px;
       color: var(--text-main);
-      margin-bottom: 4px;
+      margin-bottom: 2px;
     }
 
     .target-meta {
-      color: var(--text-muted);
-      font-size: 12px;
+      color: var(--mac-text-secondary);
+      font-size: 11px;
       line-height: 1.5;
     }
 
@@ -623,22 +838,22 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .panel {
-      padding: 18px;
+      padding: 20px;
     }
 
     .panel-head {
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
-      margin-bottom: 16px;
-      border-bottom: 1px solid var(--glass-border);
-      padding-bottom: 12px;
+      margin-bottom: 14px;
+      border-bottom: 0.5px solid var(--mac-divider);
+      padding-bottom: 10px;
       cursor: pointer;
       user-select: none;
-      transition: opacity 0.2s;
+      transition: opacity var(--mac-transition-fast);
     }
     .panel-head:hover {
-      opacity: 0.8;
+      opacity: 0.85;
     }
     .panel-title-area {
       flex: 1;
@@ -646,20 +861,20 @@ DASHBOARD_HTML = """<!doctype html>
     .panel-controls {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
     }
 
     .collapse-icon {
-      font-size: 14px;
-      color: var(--text-muted);
-      transition: transform 0.3s ease;
+      font-size: 13px;
+      color: var(--mac-text-secondary);
+      transition: transform var(--mac-transition-normal);
       display: flex;
       align-items: center;
       justify-content: center;
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: var(--surface-emphasis);
+      width: 24px;
+      height: 24px;
+      border-radius: var(--mac-radius-component);
+      background: var(--mac-bg-tertiary);
     }
     .panel.collapsed .collapse-icon {
       transform: rotate(-90deg);
@@ -669,17 +884,18 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .panel-kicker {
-      color: var(--accent);
-      font-size: 12px;
-      font-weight: 700;
+      color: var(--mac-blue);
+      font-size: 11px;
+      font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.06em;
       margin-bottom: 4px;
     }
-    
+
     .panel h2 {
-      font-size: 1.5rem;
+      font-size: 1.4rem;
       color: var(--text-main);
+      font-weight: 600;
     }
 
     /* Grids */
@@ -691,11 +907,11 @@ DASHBOARD_HTML = """<!doctype html>
     .template-chip {
       display: inline-flex;
       align-items: center;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--surface-hover);
-      border: 1px solid var(--glass-border);
-      color: var(--text-muted);
+      padding: 3px 10px;
+      border-radius: var(--mac-radius-full);
+      background: var(--mac-bg-tertiary);
+      border: 0.5px solid var(--mac-border);
+      color: var(--mac-text-secondary);
       font-size: 12px;
       line-height: 1.4;
     }
@@ -722,31 +938,31 @@ DASHBOARD_HTML = """<!doctype html>
 
     /* Cards */
     .data-card {
-      background: var(--surface-muted);
-      border: 1px solid var(--glass-border);
-      border-radius: var(--radius-sm);
+      background: var(--mac-bg-secondary);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
       padding: 16px;
-      transition: transform 0.2s ease, background 0.2s ease;
+      transition: background var(--mac-transition-fast);
     }
     .data-card:hover {
-      background: var(--surface-emphasis);
-      transform: translateY(-2px);
+      background: var(--mac-bg-hover);
     }
 
     .metric-value {
-      font-size: 2.5rem;
+      font-size: 2rem;
       font-weight: 700;
       color: var(--text-main);
-      margin: 8px 0;
+      margin: 6px 0;
       font-family: var(--font-mono);
+      letter-spacing: -0.02em;
     }
 
     .data-label {
-      color: var(--text-muted);
-      font-size: 12px;
-      font-weight: 700;
+      color: var(--mac-text-secondary);
+      font-size: 11px;
+      font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
+      letter-spacing: 0.04em;
     }
     
     .data-caption {
@@ -755,8 +971,8 @@ DASHBOARD_HTML = """<!doctype html>
       line-height: 1.5;
     }
 
-    .rec-card { border-left-width: 4px; }
-    .rec-queue { font-size: 1.8rem; font-weight: 700; margin: 12px 0 8px; color: var(--text-main); }
+    .rec-card { border-left-width: 3px; }
+    .rec-queue { font-size: 1.6rem; font-weight: 700; margin: 10px 0 8px; color: var(--text-main); letter-spacing: -0.02em; }
     
     .bucket-body {
       margin-top: 12px;
@@ -771,27 +987,27 @@ DASHBOARD_HTML = """<!doctype html>
     table { width: 100%; border-collapse: collapse; }
     th, td {
       text-align: left;
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--glass-border);
-      font-size: 14px;
+      padding: 10px 14px;
+      border-bottom: 0.5px solid var(--mac-divider);
+      font-size: 13px;
     }
     th {
-      color: var(--text-muted);
+      color: var(--mac-text-secondary);
       font-weight: 600;
       text-transform: uppercase;
-      font-size: 12px;
+      font-size: 11px;
       letter-spacing: 0.05em;
-      background: var(--surface-soft);
+      background: transparent;
     }
-    tr:hover td { background: var(--surface-muted); }
+    tr:hover td { background: var(--mac-bg-hover); }
 
     .queue-tag {
       background: var(--accent-soft);
-      color: var(--accent);
-      padding: 4px 10px;
-      border-radius: 6px;
+      color: var(--mac-blue);
+      padding: 3px 10px;
+      border-radius: var(--mac-radius-component);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
     }
 
     #plannerPanel .rec-queue,
@@ -823,7 +1039,33 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .rail-run-pane {
-      padding: 16px;
+      padding: 6px;
+      overflow: hidden;
+      background: transparent;
+      border: none;
+      border-radius: 0;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+
+    .rail-run-pane > * {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .rail-run-pane .run-toolbar {
+      margin-bottom: 8px;
+    }
+
+    .rail-run-pane .run-card-actions {
+      gap: 6px;
+    }
+
+    .rail-run-pane .button.small {
+      padding: 4px 8px;
+      font-size: 11px;
     }
 
     .form-group {
@@ -834,9 +1076,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .form-label {
-      color: var(--text-muted);
-      font-size: 13px;
-      font-weight: 600;
+      color: var(--mac-text-secondary);
+      font-size: 12px;
+      font-weight: 500;
     }
 
     .form-value {
@@ -851,24 +1093,31 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .input-control {
-      background: var(--field-bg);
-      border: 1px solid var(--surface-strong-border);
-      border-radius: var(--radius-sm);
+      background: var(--mac-bg-tertiary);
+      border: none;
+      border-radius: var(--mac-radius-component);
       color: var(--text-main);
-      padding: 12px 14px;
-      font-size: 14px;
+      padding: 7px 12px;
+      height: 34px;
+      font-size: 13px;
       font-family: inherit;
-      transition: all 0.2s;
+      transition: box-shadow var(--mac-transition-fast);
+      box-sizing: border-box;
     }
-    
+
+    textarea.input-control {
+      height: auto;
+      min-height: 80px;
+      padding: 10px 12px;
+    }
+
     .input-control:focus {
       outline: none;
-      border-color: var(--accent);
-      box-shadow: 0 0 0 3px var(--accent-soft);
+      box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.3);
     }
-    
+
     .input-control:disabled {
-      opacity: 0.5;
+      opacity: 0.4;
       cursor: not-allowed;
     }
 
@@ -892,10 +1141,10 @@ DASHBOARD_HTML = """<!doctype html>
 
     .submit-result {
       margin-top: 16px;
-      border-radius: var(--radius-sm);
-      padding: 16px;
+      border-radius: var(--mac-radius-card);
+      padding: 14px;
       background: var(--result-bg);
-      border: 1px solid var(--glass-border);
+      border: 0.5px solid var(--mac-border);
       white-space: pre-wrap;
       font-family: var(--font-mono);
       font-size: 13px;
@@ -925,11 +1174,15 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-tree {
       display: grid;
-      gap: 8px;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
     }
 
     .run-tree-branch {
       margin: 0;
+      min-width: 0;
+      overflow: hidden;
     }
 
     .run-tree-branch summary {
@@ -942,27 +1195,32 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-tree-row {
       display: grid;
-      grid-template-columns: 16px auto minmax(60px, 1fr) auto;
-      gap: 8px;
+      grid-template-columns: 14px auto minmax(40px, 1fr) auto;
+      gap: 6px;
       align-items: center;
       width: 100%;
-      padding: 6px 8px;
-      border-radius: var(--radius-sm);
-      background: var(--surface-soft);
-      border: 1px solid transparent;
+      padding: 5px 6px;
+      border-radius: var(--mac-radius-component);
+      background: transparent;
+      border: 0.5px solid transparent;
       cursor: pointer;
+      transition: background var(--mac-transition-fast);
+      min-width: 0;
+      overflow: hidden;
     }
 
     .run-tree-row:hover {
-      background: var(--surface-emphasis);
-      border-color: var(--surface-hover-border);
+      background: var(--mac-bg-hover);
+      border-color: var(--mac-border);
     }
 
     .run-tree-caret {
       width: 12px;
-      text-align: center;
-      color: var(--text-muted);
-      font-size: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--mac-text-secondary);
+      transition: transform var(--mac-transition-fast);
     }
 
     .run-tree-branch[open] > summary .run-tree-caret {
@@ -971,16 +1229,18 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-tree-kind {
       color: var(--text-muted);
-      font-size: 10px;
+      font-size: 9px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.08em;
-      min-width: 16px;
+      letter-spacing: 0.06em;
+      min-width: 12px;
+      max-width: 16px;
+      overflow: hidden;
     }
 
     .run-tree-label {
       color: var(--text-main);
-      font-size: 13px;
+      font-size: 12px;
       font-weight: 600;
       min-width: 0;
       overflow: hidden;
@@ -1005,44 +1265,59 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-tree-tail {
       display: flex;
-      gap: 8px;
+      gap: 4px;
       align-items: center;
       justify-content: flex-end;
-      flex-wrap: nowrap;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .run-tree-tail .status-pill,
+    .run-tree-tail .compact-chip,
+    .run-tree-tail .template-chip {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 10px;
+      padding: 2px 6px;
     }
 
     .run-tree-children {
-      margin-left: 14px;
-      padding-left: 14px;
-      border-left: 1px solid var(--surface-border);
+      margin-left: 10px;
+      padding-left: 10px;
+      border-left: 0.5px solid var(--mac-divider);
       display: grid;
-      gap: 6px;
-      margin-top: 6px;
+      gap: 4px;
+      margin-top: 4px;
     }
 
     .run-tree-leaf {
       appearance: none;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr);
-      gap: 8px;
+      gap: 6px;
       align-items: center;
       width: 100%;
-      padding: 6px 8px;
-      border-radius: var(--radius-sm);
-      border: 1px solid transparent;
-      background: var(--field-panel-bg);
+      padding: 5px 6px;
+      border-radius: var(--mac-radius-component);
+      border: 0.5px solid transparent;
+      background: transparent;
       text-align: left;
       cursor: pointer;
+      transition: background var(--mac-transition-fast);
+      min-width: 0;
+      overflow: hidden;
     }
 
     .run-tree-leaf:hover {
-      background: var(--surface-emphasis);
-      border-color: var(--surface-hover-border);
+      background: var(--mac-bg-hover);
+      border-color: var(--mac-border);
     }
 
     .run-tree-leaf.active {
-      background: var(--accent-soft);
-      border-color: var(--accent-border);
+      background: var(--mac-bg-active);
+      border-color: rgba(0, 122, 255, 0.3);
     }
 
     .compact-chip {
@@ -1112,9 +1387,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-summary-card {
-      border: 1px solid var(--surface-border);
-      border-radius: var(--radius-sm);
-      background: var(--field-elevated-bg);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-secondary);
       padding: 12px 14px;
       display: grid;
       gap: 6px;
@@ -1122,10 +1397,10 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-summary-kicker {
-      color: var(--text-muted);
-      font-size: 12px;
-      font-weight: 700;
-      letter-spacing: 0.08em;
+      color: var(--mac-text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
       text-transform: uppercase;
     }
 
@@ -1145,9 +1420,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-section {
-      border: 1px solid var(--surface-border);
-      border-radius: var(--radius-sm);
-      background: var(--surface-soft);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-secondary);
       overflow: hidden;
     }
 
@@ -1168,10 +1443,11 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       text-align: left;
       cursor: pointer;
+      transition: background var(--mac-transition-fast);
     }
 
     .run-detail-section-toggle:hover {
-      background: var(--surface-raised);
+      background: var(--mac-bg-hover);
     }
 
     .run-detail-section-heading {
@@ -1215,35 +1491,40 @@ DASHBOARD_HTML = """<!doctype html>
     .run-detail-tab-bar {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 2px;
+      background: var(--mac-bg-tertiary);
+      border-radius: var(--mac-radius-component);
+      padding: 2px;
     }
 
     .run-detail-tab {
       appearance: none;
-      border: 1px solid var(--surface-border);
-      border-radius: 999px;
-      background: var(--surface-muted);
-      color: var(--text-main);
-      padding: 8px 12px;
+      border: none;
+      border-radius: calc(var(--mac-radius-component) - 1px);
+      background: transparent;
+      color: var(--mac-text-secondary);
+      padding: 6px 14px;
       font-size: 13px;
+      font-weight: 500;
       line-height: 1.2;
       cursor: pointer;
+      transition: all var(--mac-transition-fast);
     }
 
     .run-detail-tab:hover {
-      background: var(--surface-hover);
+      color: var(--text-main);
     }
 
     .run-detail-tab.active {
-      background: var(--tab-active-bg);
-      border-color: var(--tab-active-border);
-      color: var(--tab-active-text);
+      background: var(--mac-bg-secondary);
+      color: var(--text-main);
+      box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.12);
     }
 
     .run-detail-tab-panel {
-      border: 1px solid var(--surface-border);
-      border-radius: var(--radius-sm);
-      background: var(--field-muted-bg);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-secondary);
       padding: 12px;
       display: grid;
       gap: 12px;
@@ -1264,9 +1545,9 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-inline-details,
     .run-detail-subgroup {
-      border: 1px solid var(--surface-border);
-      border-radius: var(--radius-sm);
-      background: var(--field-subtle-bg);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-secondary);
       overflow: hidden;
     }
 
@@ -1288,7 +1569,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-inline-details[open] summary,
     .run-detail-subgroup[open] summary {
-      border-bottom: 1px solid var(--surface-border);
+      border-bottom: 0.5px solid var(--mac-divider);
     }
 
     .run-inline-details-body,
@@ -1312,9 +1593,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-key-item {
-      border: 1px solid var(--surface-border);
-      border-radius: var(--radius-sm);
-      background: var(--field-panel-bg);
+      border: 0.5px solid var(--mac-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-tertiary);
       padding: 12px 14px;
       display: grid;
       gap: 6px;
@@ -1422,10 +1703,10 @@ DASHBOARD_HTML = """<!doctype html>
       right: 0;
       width: min(340px, 78vw);
       padding: 12px 14px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--surface-border);
-      background: var(--field-elevated-bg);
-      box-shadow: var(--glass-shadow);
+      border-radius: var(--mac-radius-card);
+      border: 0.5px solid var(--mac-border);
+      background: var(--mac-bg-secondary);
+      box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18), 0 0.5px 0 rgba(255, 255, 255, 0.06) inset;
       color: var(--text-main);
       font-size: 13px;
       line-height: 1.6;
@@ -1485,9 +1766,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-reason-item {
-      border-radius: var(--radius-sm);
-      background: var(--field-panel-bg);
-      border: 1px solid var(--surface-border);
+      border-radius: var(--mac-radius-card);
+      background: var(--mac-bg-tertiary);
+      border: 0.5px solid var(--mac-border);
       padding: 12px 14px;
       line-height: 1.5;
     }
@@ -1497,7 +1778,11 @@ DASHBOARD_HTML = """<!doctype html>
 
     /* Responsive */
     @media (max-width: 1024px) {
-      .hero, .layout { grid-template-columns: 1fr; }
+      .layout { flex-direction: column; }
+      .rail { width: 100%; border-right: none; border-bottom: 0.5px solid var(--mac-divider); height: auto; max-height: 200px; }
+      .rail-inner { width: 100%; height: auto; flex-direction: row; flex-wrap: wrap; }
+      body[data-rail-state="collapsed"] .rail { width: 100%; height: 0; overflow: hidden; }
+      body[data-rail-state="collapsed"] .target-card { display: flex; }
       .submit-grid { grid-template-columns: 1fr; }
       .bucket-grid { grid-template-columns: repeat(2, 1fr); }
       .run-import-grid { grid-template-columns: 1fr; }
@@ -1509,7 +1794,7 @@ DASHBOARD_HTML = """<!doctype html>
       body.mobile-focus-mode .mobile-nav {
         display: block;
         position: sticky;
-        top: 12px;
+        top: 0;
         z-index: 15;
       }
       body.mobile-focus-mode .rail {
@@ -1518,20 +1803,22 @@ DASHBOARD_HTML = """<!doctype html>
         padding: 12px;
         gap: 10px;
         scroll-snap-type: x proximity;
+        max-height: none;
       }
       body.mobile-focus-mode .target-card {
         min-width: 220px;
         flex: 0 0 220px;
         scroll-snap-align: start;
       }
-      body.mobile-focus-mode .hero-card { padding: 24px; }
-      body.mobile-focus-mode .toolbar { padding: 18px; }
+      body.mobile-focus-mode .toolbar { padding: 8px 12px; }
       body.mobile-focus-mode .panel { padding: 18px; }
       body.mobile-focus-mode .data-card { padding: 16px; }
       body.mobile-focus-mode .toolbar-row.mass-actions { display: none; }
+      body.mobile-focus-mode .titlebar { display: none; }
+      body.mobile-focus-mode .content-statusbar { display: none; }
     }
     @media (max-width: 640px) {
-      .shell { padding: 16px; }
+      .content-scroll { padding: 16px; }
       .bucket-grid { grid-template-columns: 1fr; }
       .mobile-nav-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       .run-detail-header { flex-direction: column; align-items: stretch; }
@@ -1552,33 +1839,52 @@ DASHBOARD_HTML = """<!doctype html>
       </div>
     </section>
 
-    <div class="toolbar glass-panel">
-      <div class="toolbar-left">
-        <div class="toolbar-row">
-          <button type="button" class="button" onclick="toggleRail()" title="折叠/展开项目侧边栏">
-            <span style="font-size: 16px; margin-right: 4px; line-height: 1;">☰</span> 项目导航
-          </button>
-          <button id="refreshButton" class="button">⟳ 刷新快照</button>
-          <button id="autoButton" class="button">自动刷新：开启</button>
-          <button id="themeButton" class="button">主题：浅色</button>
-          <div class="module-manager">
-            <button id="moduleButton" class="button" type="button">模块</button>
-            <div id="moduleMenu" class="module-menu" aria-hidden="true"></div>
-          </div>
+    <!-- macOS TitleBar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="titlebar-logo" title="AutoSimLab">
+          <svg width="20" height="20" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="tlBg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#141926"/><stop offset="100%" stop-color="#0a0d14"/></linearGradient>
+              <linearGradient id="tlHl" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="rgba(255,255,255,0.12)"/><stop offset="100%" stop-color="rgba(0,0,0,0.4)"/></linearGradient>
+            </defs>
+            <rect x="100" y="100" width="824" height="824" rx="180" fill="url(#tlBg)"/>
+            <rect x="100" y="100" width="824" height="824" rx="180" fill="url(#tlHl)"/>
+            <g transform="translate(512,512)">
+              <path d="M0,-140 L120,-70 120,70 0,140 -120,70 -120,-70Z" fill="#1e293b" stroke="#3b82f6" stroke-width="12" stroke-linejoin="round"/>
+              <path d="M0,0 L0,-140 M0,0 L120,70 M0,0 L-120,70" stroke="#0ea5e9" stroke-width="8" stroke-linecap="round"/>
+              <circle cx="0" cy="0" r="16" fill="#38bdf8"/>
+              <circle cx="120" cy="-70" r="12" fill="#8b5cf6"/>
+              <circle cx="-120" cy="70" r="12" fill="#2dd4bf"/>
+            </g>
+            <polyline points="200,680 340,540 450,620 620,440 820,500" fill="none" stroke="#06b6d4" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="820" cy="500" r="16" fill="#fff"/><circle cx="820" cy="500" r="8" fill="#1d4ed8"/>
+            <circle cx="512" cy="512" r="280" fill="none" stroke="rgba(255,255,255,0.1)" stroke-width="12"/>
+            <rect x="102" y="102" width="820" height="820" rx="180" fill="none" stroke="rgba(255,255,255,0.3)" stroke-width="4"/>
+          </svg>
         </div>
-        <div class="toolbar-row mass-actions">
-          <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
-          <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.add('collapsed'))" class="button">全部折叠</button>
-        </div>
+        <button class="titlebar-toggle" onclick="toggleRail()" title="折叠/展开侧边栏">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="2" width="14" height="12" rx="2"/><line x1="5.5" y1="2" x2="5.5" y2="14"/></svg>
+        </button>
       </div>
-      <div class="toolbar-right">
-        <div class="toolbar-row">
-          <span id="statusPill" class="status-pill">{{INITIAL_STATUS}}</span>
+      <div class="titlebar-center" id="titlebarTitle">AutoSimLab Live Monitor</div>
+      <div class="titlebar-actions">
+        <button id="refreshButton" class="titlebar-btn" title="刷新"><svg width="14" height="14" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6.5a5 5 0 0 1 9-3M11.5 6.5a5 5 0 0 1-9 3"/><polyline points="1.5,2.5 1.5,4.5 3.5,4.5"/><polyline points="11.5,10.5 11.5,8.5 9.5,8.5"/></svg></button>
+        <button id="autoButton" class="titlebar-btn active" title="自动刷新：开启"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><polyline points="8,4.5 8,8 10.5,9.5"/></svg></button>
+        <button id="themeButton" class="titlebar-btn" title="主题：浅色"><svg class="theme-icon-light" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3"/><line x1="8" y1="1.5" x2="8" y2="3"/><line x1="8" y1="13" x2="8" y2="14.5"/><line x1="1.5" y1="8" x2="3" y2="8"/><line x1="13" y1="8" x2="14.5" y2="8"/><line x1="3.4" y1="3.4" x2="4.5" y2="4.5"/><line x1="11.5" y1="11.5" x2="12.6" y2="12.6"/><line x1="3.4" y1="12.6" x2="4.5" y2="11.5"/><line x1="11.5" y1="4.5" x2="12.6" y2="3.4"/></svg><svg class="theme-icon-dark" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8.5a5.5 5.5 0 0 1-7-7 6 6 0 1 0 7 7z"/></svg></button>
+        <div class="module-manager">
+          <button id="moduleButton" class="titlebar-btn" type="button" title="模块"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="1.5" width="5" height="5" rx="1"/><rect x="9.5" y="1.5" width="5" height="5" rx="1"/><rect x="1.5" y="9.5" width="5" height="5" rx="1"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/></svg></button>
+          <div id="moduleMenu" class="module-menu" aria-hidden="true"></div>
         </div>
-        <div class="toolbar-row muted" style="font-size: 13px" id="lastUpdated">{{INITIAL_LAST_UPDATED}}</div>
-        <div class="toolbar-row muted" style="font-size: 13px; color: var(--danger)" id="clientError"></div>
+        <button class="titlebar-btn" onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" title="全部展开"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,6 8,2 12,6"/><polyline points="4,10 8,14 12,10"/></svg></button>
+        <button class="titlebar-btn" onclick="document.querySelectorAll('.panel').forEach(p => p.classList.add('collapsed'))" title="全部折叠"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4,2 8,6 12,2"/><polyline points="4,14 8,10 12,14"/></svg></button>
       </div>
-    </div>
+      <div class="titlebar-right">
+        <span id="statusPillTb" class="status-pill">{{INITIAL_STATUS}}</span>
+        <span class="titlebar-meta" id="lastUpdatedTb">{{INITIAL_LAST_UPDATED}}</span>
+        <span class="titlebar-meta" style="color: var(--danger)" id="clientErrorTb"></span>
+      </div>
+    </header>
 
     <section class="mobile-nav mobile-only glass-panel" id="mobileNav">
       <div class="mobile-nav-row">
@@ -1590,17 +1896,20 @@ DASHBOARD_HTML = """<!doctype html>
     </section>
 
     <section class="layout">
-      <aside class="glass-panel rail">
+      <aside class="rail">
         <div class="rail-inner">
-          <div class="rail-header">
-          <div class="rail-section-title">Navigation</div>
-        </div>
         <div class="rail-section">
-          <div class="rail-section-title">Clusters</div>
+          <div class="rail-section-title">
+            <span class="rail-section-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="12" height="5" rx="1.5"/><rect x="2" y="9" width="12" height="5" rx="1.5"/></svg></span>
+            <span>Clusters</span>
+          </div>
           <div id="targetRail">{{INITIAL_TARGET_RAIL}}</div>
         </div>
         <div class="rail-section">
-          <div class="rail-section-title">Runs</div>
+          <div class="rail-section-title">
+            <span class="rail-section-icon"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="6,3 13,8 6,13"/></svg></span>
+            <span>Runs</span>
+          </div>
           <div id="runListPane" class="data-card run-list-pane rail-run-pane">
             <div class="run-toolbar">
               <div class="run-card-actions" style="flex-wrap: nowrap; width: 100%;">
@@ -1669,6 +1978,8 @@ DASHBOARD_HTML = """<!doctype html>
       </aside>
 
       <main class="content">
+        <!-- Toolbar merged into titlebar -->
+        <div class="content-scroll">
         <!-- Overview -->
         <section id="overviewPanel" class="glass-panel panel" data-mobile-focus="info">
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
@@ -1678,7 +1989,7 @@ DASHBOARD_HTML = """<!doctype html>
             </div>
             <div class="panel-controls">
               <div id="overviewMeta" class="muted" style="font-size: 13px">{{INITIAL_OVERVIEW_META}}</div>
-              <div class="collapse-icon">▼</div>
+              <div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div>
             </div>
           </div>
           <div class="panel-body">
@@ -1692,7 +2003,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="panel-kicker">Automation</div>
               <h2>Attempt Detail</h2>
             </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+            <div class="panel-controls"><div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div></div>
           </div>
           <div class="panel-body">
             <div id="runsWorkspace" class="submit-grid runs-workspace" data-mobile-run-view="list">
@@ -1710,7 +2021,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="panel-kicker">Submission</div>
               <h2>Prepare & Submit</h2>
             </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+            <div class="panel-controls"><div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div></div>
           </div>
           <div class="panel-body">
             <div class="data-card" style="margin-bottom: 16px;">
@@ -1929,7 +2240,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="panel-kicker">Template Library</div>
               <h2>Browse & Fill Gaps</h2>
             </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+            <div class="panel-controls"><div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div></div>
           </div>
           <div class="panel-body">
             <div class="summary-grid" id="templateLibrarySummary"></div>
@@ -1979,7 +2290,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="panel-kicker">Resource Planner</div>
               <h2>Recommendations, Nodes & Queues</h2>
             </div>
-            <div class="panel-controls"><div class="collapse-icon">▼</div></div>
+            <div class="panel-controls"><div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div></div>
           </div>
           <div class="panel-body">
             <div class="data-card" style="margin-bottom: 16px;">
@@ -2025,6 +2336,13 @@ DASHBOARD_HTML = """<!doctype html>
           </div>
         </section>
 
+        </div><!-- /content-scroll -->
+        <!-- Status Bar -->
+        <div class="content-statusbar">
+          <span id="statusPill" class="status-pill">{{INITIAL_STATUS}}</span>
+          <span class="muted" style="font-size: 12px" id="lastUpdated">{{INITIAL_LAST_UPDATED}}</span>
+          <span class="muted" style="font-size: 12px; color: var(--danger)" id="clientError"></span>
+        </div>
       </main>
     </section>
   </div>
@@ -2113,9 +2431,9 @@ DASHBOARD_HTML = """<!doctype html>
       themeButton: document.getElementById("themeButton"),
       moduleButton: document.getElementById("moduleButton"),
       moduleMenu: document.getElementById("moduleMenu"),
-      statusPill: document.getElementById("statusPill"),
-      lastUpdated: document.getElementById("lastUpdated"),
-      clientError: document.getElementById("clientError"),
+      statusPill: document.getElementById("statusPillTb"),
+      lastUpdated: document.getElementById("lastUpdatedTb"),
+      clientError: document.getElementById("clientErrorTb"),
       overviewPanel: document.getElementById("overviewPanel"),
       runsPanel: document.getElementById("runsPanel"),
       submitPanel: document.getElementById("submitPanel"),
@@ -2265,7 +2583,7 @@ DASHBOARD_HTML = """<!doctype html>
     function syncModuleButton() {
       if (!els.moduleButton) return;
       const visibleCount = moduleDefinitions.filter((item) => state.moduleVisibility[item.key] !== false).length;
-      els.moduleButton.textContent = `模块 ${visibleCount}/${moduleDefinitions.length}`;
+      els.moduleButton.setAttribute("title", `模块 ${visibleCount}/${moduleDefinitions.length}`);
       els.moduleButton.setAttribute("aria-pressed", String(state.moduleMenuOpen));
     }
 
@@ -2394,7 +2712,7 @@ DASHBOARD_HTML = """<!doctype html>
       if (!els.themeButton) return;
       const current = normalizeThemeMode(state.themeMode);
       const next = current === "light" ? "深色" : "浅色";
-      els.themeButton.textContent = `主题：${current === "light" ? "浅色" : "深色"}`;
+      els.themeButton.setAttribute("title", `主题：${current === "light" ? "浅色" : "深色"}`);
       els.themeButton.setAttribute("aria-label", `切换到${next}主题`);
       els.themeButton.setAttribute("title", `切换到${next}主题`);
       els.themeButton.setAttribute("aria-pressed", String(current === "light"));
@@ -2868,7 +3186,7 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:10px">
           <div class="muted" style="font-size:12px; margin-bottom:6px">${escapeHtml(title)} (${escapeHtml(unit)})</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:560px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:560px; height:auto; border-radius:10px; background:var(--chart-bg); border:0.5px solid var(--chart-border)">
             <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <polyline fill="none" stroke="${escapeHtml(color)}" stroke-width="2.5" points="${polyline}"/>
@@ -3195,7 +3513,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Convergence history (log scale)</div>
           <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;">
-            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:10px; background:var(--chart-bg); border:0.5px solid var(--chart-border)">
               <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
               <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
               ${polylines}
@@ -3240,7 +3558,7 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Energy vs optimization step</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:10px; background:var(--chart-bg); border:0.5px solid var(--chart-border)">
             <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
             <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" points="${polyline}"/>
@@ -3309,7 +3627,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Cell parameters vs optimization step</div>
           <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;">
-            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:10px; background:var(--chart-bg); border:0.5px solid var(--chart-border)">
               <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
               <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
               <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
@@ -4169,7 +4487,7 @@ DASHBOARD_HTML = """<!doctype html>
           return `
             <details class="run-tree-branch"${taskOpen ? " open" : ""}>
               <summary class="run-tree-row">
-                <span class="run-tree-caret">▸</span>
+                <span class="run-tree-caret"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5,2 7,5 3.5,8"/></svg></span>
                 <span class="run-tree-kind">T</span>
                 <span class="run-tree-row-main">
                   <span class="run-tree-label">${escapeHtml(taskName)}</span>
@@ -4187,7 +4505,7 @@ DASHBOARD_HTML = """<!doctype html>
         return `
           <details class="run-tree-branch"${projectOpen ? " open" : ""}>
             <summary class="run-tree-row">
-              <span class="run-tree-caret">▸</span>
+              <span class="run-tree-caret"><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5,2 7,5 3.5,8"/></svg></span>
               <span class="run-tree-kind">P</span>
               <span class="run-tree-row-main">
                 <span class="run-tree-label">${escapeHtml(group.project_name)}</span>
@@ -4196,7 +4514,6 @@ DASHBOARD_HTML = """<!doctype html>
               <span class="run-tree-tail">
                 ${attemptsChip}
                 ${importedChip}
-                <span class="status-pill ${statusPillClass(group.status)}">${escapeHtml(displayRunStatus(group.status))}</span>
                 <button class="button danger small" data-run-action="delete-group" data-group-id="${escapeHtml(encodeDataValue(group.group_id))}">删除</button>
               </span>
             </summary>
@@ -6805,7 +7122,8 @@ DASHBOARD_HTML = """<!doctype html>
     els.refreshButton.addEventListener("click", () => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}));
     els.autoButton.addEventListener("click", () => {
       state.autoRefresh = !state.autoRefresh;
-      els.autoButton.textContent = `自动刷新：${state.autoRefresh ? "开启" : "关闭"}`;
+      els.autoButton.setAttribute("title", `自动刷新：${state.autoRefresh ? "开启" : "关闭"}`);
+      els.autoButton.classList.toggle("active", state.autoRefresh);
       if(state.timer) clearInterval(state.timer);
       if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
