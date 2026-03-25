@@ -1,9 +1,12 @@
 import http.client
 import json
+import shutil
+import subprocess
 import threading
 import sys
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -11,6 +14,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from autosimlab import dashboard as dashboard_module
+from autosimlab import automation as automation_module
 from autosimlab import monitoring as monitoring_module
 from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler, render_dashboard_html
 from autosimlab.automation import AutomationService, RunRepository, RunSpec
@@ -420,8 +424,38 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="cp2kPreviewButton"' in html
     assert 'id="cp2kInputTextarea"' in html
     assert 'id="cp2kScriptPreview"' in html
+    assert 'id="targetRail"><button type="button" class="target-card active"' in html
+    assert ">alpha<" in html
+    assert "{{INITIAL_TARGET_RAIL}}" not in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
+
+
+def test_rendered_dashboard_script_is_valid_javascript(tmp_path: Path) -> None:
+    node = shutil.which("node")
+    if not node:
+        return
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+    html = render_dashboard_html(service, "alpha")
+    scripts: list[str] = []
+    search_from = 0
+    while True:
+        start = html.find("<script>", search_from)
+        if start < 0:
+            break
+        body_start = start + len("<script>")
+        end = html.find("</script>", body_start)
+        assert end >= 0
+        scripts.append(html[body_start:end])
+        search_from = end + len("</script>")
+    assert len(scripts) >= 2
+    with NamedTemporaryFile("w", encoding="utf-8", suffix=".js", delete=False) as handle:
+        handle.write(scripts[-1])
+        temp_js = handle.name
+    try:
+        subprocess.run([node, "--check", temp_js], check=True, capture_output=True, text=True)
+    finally:
+        Path(temp_js).unlink(missing_ok=True)
 
 
 def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path) -> None:
@@ -429,6 +463,9 @@ def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path)
 
     html = render_dashboard_html(service, "alpha")
 
+    assert 'renderRunDetailSection("decision", "Decision"' in html
+    assert 'renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false)' in html
+    assert 'renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, false);' in html
     assert 'renderRunDetailSection("electronic", "SCF", "", electronicContent, false)' in html
     assert "平均迭代数 ± 波动" in html
     assert "run-key-item-primary" in html
@@ -2182,6 +2219,91 @@ def test_dashboard_post_delete_run_endpoint_removes_one_run(tmp_path: Path) -> N
         thread.join(timeout=5)
 
 
+def test_dashboard_post_attempt_delete_and_restore_endpoints_only_touch_selected_attempt(tmp_path: Path) -> None:
+    service, _ = _automation_dashboard_service(tmp_path)
+    input_dir = _write_cp2k_input_dir(tmp_path, "delete-attempt")
+    run = service.automation.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+            job_name="delete-attempt",
+        )
+    )
+    second_layout = automation_module._ensure_attempt_layout(run.run_dir, 1)
+    automation_module._upsert_attempt_entry(
+        run.manifest,
+        run.run_dir,
+        0,
+        updates={"status": "completed", "job_id": "job-0", "remote_dir": "/remote/0"},
+    )
+    automation_module._upsert_attempt_entry(
+        run.manifest,
+        run.run_dir,
+        1,
+        updates={
+            "status": "stalled",
+            "action": "retry",
+            "source_attempt_index": 0,
+            "job_id": "job-1",
+            "remote_dir": "/remote/1",
+        },
+    )
+    run.manifest["current_attempt_index"] = 1
+    run.inputs_dir = str(second_layout["inputs_dir"])
+    run.submit_dir = str(second_layout["submit_dir"])
+    run.raw_results_dir = str(second_layout["raw_results_dir"])
+    run.parsed_dir = str(second_layout["parsed_dir"])
+    run.figures_dir = str(second_layout["figures_dir"])
+    run.report_dir = str(second_layout["report_dir"])
+    run.job_id = "job-1"
+    run.remote_dir = "/remote/1"
+    run.status = "stalled"
+    service.automation.repo.update_run(run)
+
+    first_attempt_dir = Path(run.run_dir) / "attempts" / "0000"
+    second_attempt_dir = Path(run.run_dir) / "attempts" / "0001"
+    assert first_attempt_dir.exists()
+    assert second_attempt_dir.exists()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            f"/api/runs/{run.run_id}/attempt-delete",
+            body=json.dumps({"attempt_index": 0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["deleted_attempt_index"] == 0
+        assert len(service.automation.list_runs()) == 1
+        assert not first_attempt_dir.exists()
+        assert second_attempt_dir.exists()
+
+        conn.request(
+            "POST",
+            f"/api/runs/{run.run_id}/attempt-restore",
+            body=json.dumps({"attempt_index": 0}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["restored_attempt_index"] == 0
+        assert first_attempt_dir.exists()
+        assert len(service.automation.list_runs()) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
 def test_dashboard_post_delete_run_group_endpoint_removes_group(tmp_path: Path) -> None:
     service, _ = _automation_dashboard_service(tmp_path)
     input_dir = _write_cp2k_input_dir(tmp_path, "delete-group")
@@ -2359,6 +2481,20 @@ class FakeAutomation:
             "summary": {"summary_metrics": {"band_gap_ev": 0.3}},
         }
         return record
+
+    def delete_run_attempt(self, run_id: str, *, attempt_index: int):
+        return {
+            "run": {"run_id": run_id, "current_attempt_index": max(0, attempt_index - 1), "attempts": [], "deleted_attempts": [{"attempt_index": attempt_index}]},
+            "deleted_attempt_index": attempt_index,
+            "current_attempt_index": max(0, attempt_index - 1),
+        }
+
+    def restore_run_attempt(self, run_id: str, *, attempt_index: int):
+        return {
+            "run": {"run_id": run_id, "current_attempt_index": attempt_index, "attempts": [{"attempt_index": attempt_index}], "deleted_attempts": []},
+            "restored_attempt_index": attempt_index,
+            "current_attempt_index": attempt_index,
+        }
 
 
 class RefreshAwareAutomation(FakeAutomation):

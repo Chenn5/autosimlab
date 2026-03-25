@@ -1543,6 +1543,26 @@ class DashboardService:
             status = HTTPStatus.NOT_FOUND if message.startswith("Unknown run:") else HTTPStatus.BAD_REQUEST
             raise DashboardRequestError(message, status=status) from exc
 
+    def delete_run_attempt(self, run_id: str, *, attempt_index: int) -> dict[str, Any]:
+        if attempt_index < 0:
+            raise DashboardRequestError("attempt_index must be >= 0", status=HTTPStatus.BAD_REQUEST)
+        try:
+            return self.automation.delete_run_attempt(run_id, attempt_index=attempt_index)
+        except RuntimeError as exc:
+            message = str(exc)
+            status = HTTPStatus.NOT_FOUND if message.startswith("Unknown ") else HTTPStatus.BAD_REQUEST
+            raise DashboardRequestError(message, status=status) from exc
+
+    def restore_run_attempt(self, run_id: str, *, attempt_index: int) -> dict[str, Any]:
+        if attempt_index < 0:
+            raise DashboardRequestError("attempt_index must be >= 0", status=HTTPStatus.BAD_REQUEST)
+        try:
+            return self.automation.restore_run_attempt(run_id, attempt_index=attempt_index)
+        except RuntimeError as exc:
+            message = str(exc)
+            status = HTTPStatus.NOT_FOUND if message.startswith("Unknown ") else HTTPStatus.BAD_REQUEST
+            raise DashboardRequestError(message, status=status) from exc
+
     def delete_run_group(self, group_id: str) -> dict[str, Any]:
         if not group_id.strip():
             raise DashboardRequestError("group_id is required", status=HTTPStatus.BAD_REQUEST)
@@ -2047,6 +2067,34 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                 try:
                     _ = self.rfile.read(int(self.headers.get("Content-Length", "0") or "0"))
                     self._send_json(service.delete_run(run_id))
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/attempt-delete"):
+                run_id = unquote(path[len("/api/runs/") : -len("/attempt-delete")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    if payload.get("attempt_index") is None:
+                        raise DashboardRequestError("attempt_index is required", status=HTTPStatus.BAD_REQUEST)
+                    self._send_json(service.delete_run_attempt(run_id, attempt_index=int(payload.get("attempt_index"))))
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/attempt-restore"):
+                run_id = unquote(path[len("/api/runs/") : -len("/attempt-restore")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    if payload.get("attempt_index") is None:
+                        raise DashboardRequestError("attempt_index is required", status=HTTPStatus.BAD_REQUEST)
+                    self._send_json(service.restore_run_attempt(run_id, attempt_index=int(payload.get("attempt_index"))))
                 except DashboardRequestError as exc:
                     self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net

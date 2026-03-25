@@ -2604,8 +2604,11 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert context_payload["SCF_GUESS"] == "RESTART"
     assert "RESTART_FILE_NAME aimd_nvt_gamma.restart" in context_payload["EXT_RESTART_BLOCK_OPTIONAL"]
     assert context_payload["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME aimd_nvt_gamma.wfn"
+    assert Path(run.inputs_dir, "aimd_nvt_gamma.restart").read_text(encoding="utf-8") == "restart\n"
+    assert Path(run.inputs_dir, "aimd_nvt_gamma.wfn").read_text(encoding="utf-8") == "wfn\n"
     assert run.manifest["cp2k"]["restart_generation"] == 1
     assert run.manifest["cp2k"]["resume_mode"] == "exact_resume"
+    assert run.manifest["cp2k"]["staged_resume_files"] == ["aimd_nvt_gamma.restart", "aimd_nvt_gamma.wfn"]
     assert run.manifest["current_attempt_index"] == 1
     assert Path(run.inputs_dir).parent.name == "0001"
     assert old_inputs_dir.exists()
@@ -2615,6 +2618,64 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert run.manifest["submission_history"][1]["source_remote_dir"] == "~/autosimlab-runs/zstu_grjin/20260314-120000-sic"
     assert run.manifest["submission_history"][1]["resume_mode"] == "exact_resume"
     assert "run.retry_prepared" in [item.event_type for item in repo.list_events(run.run_id)]
+
+
+def test_delete_run_attempt_only_moves_selected_attempt_to_trash_and_can_restore(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.monitor_files = {
+        f"{project}.restart": {"size": 32, "mtime": 20},
+        f"{project}.wfn": {"size": 64, "mtime": 21},
+    }
+    broker.runner.fetch_payloads = {
+        f"{project}.restart": "restart\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    [run] = service.monitor_live_runs(run.run_id)
+    run.status = "stalled"
+    repo.update_run(run)
+    run = service.request_retry(run.run_id, note="retry with restart")
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    first_attempt_dir = Path(run.run_dir) / "attempts" / "0000"
+    second_attempt_dir = Path(run.run_dir) / "attempts" / "0001"
+    assert first_attempt_dir.exists()
+    assert second_attempt_dir.exists()
+
+    deleted = service.delete_run_attempt(run.run_id, attempt_index=0)
+
+    assert deleted["deleted_attempt_index"] == 0
+    assert repo.get_run(run.run_id).run_id == run.run_id
+    assert not first_attempt_dir.exists()
+    assert second_attempt_dir.exists()
+    detail_after_delete = service.get_run_detail(run.run_id)
+    assert [item["attempt_index"] for item in detail_after_delete["attempts"]] == [1]
+    assert [item["attempt_index"] for item in detail_after_delete["deleted_attempts"]] == [0]
+
+    restored = service.restore_run_attempt(run.run_id, attempt_index=0)
+
+    assert restored["restored_attempt_index"] == 0
+    assert first_attempt_dir.exists()
+    detail_after_restore = service.get_run_detail(run.run_id)
+    assert [item["attempt_index"] for item in detail_after_restore["attempts"]] == [0, 1]
+    assert detail_after_restore["deleted_attempts"] == []
 
 
 def test_completed_geometry_optimization_with_unconverged_steps_is_retryable(tmp_path: Path) -> None:

@@ -10,7 +10,7 @@
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path, but `geo_opt`/`cell_opt`/`band`/`pdos`/`vibrational` specs now also surface structured progress and health diagnostics
   - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
-  - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
+  - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
@@ -38,7 +38,9 @@ Useful commands:
 
 - `python3 scripts/autosimlab-net doctor`
 - `python3 scripts/autosimlab-net sync-rules`
+- `python3 scripts/autosimlab-net sync-rules --no-apply`
 - `python3 scripts/autosimlab-net ensure <target>`
+- `python3 scripts/autosimlab-net ensure <target> --timeout <seconds>`
 - `python3 scripts/autosimlab-net ensure <target> --no-apply`
 - `python3 scripts/autosimlab-net down`
 - `python3 scripts/autosimlab-net down [name] --force`
@@ -69,6 +71,9 @@ Useful commands:
 - `python3 scripts/autosimlab run approve <run_id> --action retry --note <note>`
 - `python3 scripts/autosimlab run cancel <run_id>`
 - `python3 scripts/autosimlab run retry <run_id> --note <note>`
+- `python3 scripts/autosimlab run retry <run_id> --queue <queue> --ppn <ppn> --walltime <walltime> --retry-action-type <resume_exact|resume_warm|rerun_fresh>`
+- `python3 scripts/autosimlab run retry <run_id> --restart-file <restart_file> --wfn-file <wfn_file>`
+- `python3 scripts/autosimlab run retry-withdraw <run_id> --note <note>`
 - `python3 scripts/autosimlab run poll [run_id]`
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`

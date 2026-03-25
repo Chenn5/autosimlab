@@ -336,6 +336,7 @@ class RunRepository:
         )
 
     def insert_run(self, run: RunRecord) -> RunRecord:
+        _sync_current_attempt_entry(run)
         with self._connect() as conn:
             conn.execute(
                 """
@@ -387,6 +388,7 @@ class RunRepository:
         return run
 
     def update_run(self, run: RunRecord) -> RunRecord:
+        _sync_current_attempt_entry(run)
         with self._connect() as conn:
             conn.execute(
                 """
@@ -1150,6 +1152,7 @@ class CP2KWorkflowAdapter:
             return run
         source_attempt_index = _current_attempt_index(run)
         source_raw_results_dir = Path(run.raw_results_dir)
+        manifest = dict(run.manifest or {})
         latest_retry = repo.get_latest_approval(run.run_id, "retry")
         retry_payload = dict(latest_retry.payload) if latest_retry else {}
         restart_selection = {
@@ -1170,10 +1173,15 @@ class CP2KWorkflowAdapter:
             work_dir=source_raw_results_dir,
             selection=restart_selection,
         )
-        next_attempt_index = source_attempt_index + 1
+        next_attempt_index = _next_attempt_index(manifest)
         attempt_root = _attempt_dir(run.run_dir, next_attempt_index)
         _cp2k_launch_service().prepare_run_dir(task_id, resumed_context, run_dir=attempt_root)
         _set_current_attempt(run, next_attempt_index)
+        staged_resume_files = _stage_cp2k_resume_files(
+            source_raw_results_dir,
+            Path(run.inputs_dir),
+            plan.files_used,
+        )
         manifest = dict(run.manifest or {})
         cp2k_manifest = dict(manifest.get("cp2k") or {})
         cp2k_manifest.update(_cp2k_metadata_from_inputs(Path(run.inputs_dir), "input.inp"))
@@ -1195,6 +1203,7 @@ class CP2KWorkflowAdapter:
                 "file_availability": dict(plan.file_availability),
                 "missing_required_files": dict(plan.missing_required_files),
                 "missing_preferred_files": dict(plan.missing_preferred_files),
+                "staged_resume_files": list(staged_resume_files),
             }
         )
         manifest["cp2k"] = cp2k_manifest
@@ -1217,6 +1226,7 @@ class CP2KWorkflowAdapter:
                 "stitch_capability": plan.stitch_capability,
                 "analysis_capability": plan.analysis_capability,
                 "diagnostic_capability": plan.diagnostic_capability,
+                "staged_resume_files": list(staged_resume_files),
                 "queue": run.queue,
                 "ppn": run.ppn,
                 "walltime": run.walltime,
@@ -1260,6 +1270,7 @@ class CP2KWorkflowAdapter:
                 "resume_level": plan.resume_level,
                 "resume_mode": plan.resume_mode,
                 "resume_files": plan.files_used,
+                "staged_resume_files": staged_resume_files,
                 "resume_notes": plan.notes,
                 "startup_capability": plan.startup_capability,
                 "stitch_capability": plan.stitch_capability,
@@ -2630,7 +2641,8 @@ class AutomationService:
                 )
             ],
             "live_curves": live_curves,
-            "attempts": list((run.manifest or {}).get("attempts") or []),
+            "attempts": _active_attempt_entries(run.manifest or {}),
+            "deleted_attempts": _deleted_attempt_entries(run.manifest or {}),
             "current_attempt_index": current_attempt_index,
         }
 
@@ -2754,6 +2766,95 @@ class AutomationService:
     def delete_run(self, run_id: str) -> dict[str, Any]:
         deleted = self._delete_runs([run_id])
         return {"deleted_run_ids": [run.run_id for run in deleted]}
+
+    def delete_run_attempt(self, run_id: str, *, attempt_index: int) -> dict[str, Any]:
+        run = self.repo.get_run(run_id)
+        manifest = dict(run.manifest or {})
+        entry = _attempt_entry(manifest, attempt_index)
+        if entry is None or _attempt_is_deleted(entry):
+            raise RuntimeError(f"Unknown attempt {attempt_index} for run {run_id}")
+        active_attempts = _active_attempt_entries(manifest)
+        if len(active_attempts) <= 1:
+            raise RuntimeError("The last remaining attempt cannot be deleted from attempt view; delete the whole run/project instead.")
+        is_current_attempt = attempt_index == _current_attempt_index(manifest)
+        if is_current_attempt:
+            attempt_status = str(run.status or "").strip().lower()
+            if attempt_status in {"queued", "running", "submitting", "awaiting_submit_approval", "awaiting_retry_approval"}:
+                raise RuntimeError(f"Attempt {attempt_index} is still active and cannot be deleted locally yet.")
+
+        deleted_at = _utcnow()
+        trashed_attempt_dir = _trash_attempt_workspace(run.run_dir, attempt_index, deleted_at=deleted_at)
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            attempt_index,
+            updates={
+                "deleted_at": deleted_at,
+                "trashed_attempt_dir": str(trashed_attempt_dir) if trashed_attempt_dir is not None else None,
+            },
+        )
+
+        selected_deleted_current = is_current_attempt
+        if selected_deleted_current:
+            replacement_index = _latest_active_attempt_index(manifest, exclude={attempt_index})
+            if replacement_index is None:
+                raise RuntimeError(f"Run {run_id} has no remaining attempt after deleting {attempt_index}")
+            manifest["current_attempt_index"] = replacement_index
+            run.manifest = manifest
+            _load_attempt_into_run(run, replacement_index)
+            run.live_monitor = _minimal_live_monitor_for_attempt_switch(run)
+        else:
+            run.manifest = manifest
+        run.updated_at = deleted_at
+        self.repo.update_run(run)
+        self.repo.add_event(
+            run_id,
+            event_type="run.attempt_deleted",
+            status=run.status,
+            message=f"Deleted local attempt {attempt_index}",
+            payload={
+                "attempt_index": attempt_index,
+                "deleted_at": deleted_at,
+                "replacement_attempt_index": _current_attempt_index(run) if selected_deleted_current else None,
+            },
+        )
+        return {
+            "run": self._serialize_run(run),
+            "deleted_attempt_index": attempt_index,
+            "current_attempt_index": _current_attempt_index(run),
+        }
+
+    def restore_run_attempt(self, run_id: str, *, attempt_index: int) -> dict[str, Any]:
+        run = self.repo.get_run(run_id)
+        manifest = dict(run.manifest or {})
+        entry = _attempt_entry(manifest, attempt_index)
+        if entry is None or not _attempt_is_deleted(entry):
+            raise RuntimeError(f"Attempt {attempt_index} is not deleted for run {run_id}")
+        _restore_trashed_attempt_workspace(entry, run.run_dir, attempt_index)
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            attempt_index,
+            updates={
+                "deleted_at": None,
+                "trashed_attempt_dir": None,
+            },
+        )
+        run.manifest = manifest
+        run.updated_at = _utcnow()
+        self.repo.update_run(run)
+        self.repo.add_event(
+            run_id,
+            event_type="run.attempt_restored",
+            status=run.status,
+            message=f"Restored local attempt {attempt_index}",
+            payload={"attempt_index": attempt_index},
+        )
+        return {
+            "run": self._serialize_run(run),
+            "restored_attempt_index": attempt_index,
+            "current_attempt_index": _current_attempt_index(run),
+        }
 
     def delete_task_group(self, group_id: str) -> dict[str, Any]:
         requested_group_id = group_id
@@ -3271,13 +3372,14 @@ class AutomationService:
         manifest = dict(run.manifest or {})
         current_attempt_index = _current_attempt_index(manifest)
         attempts = []
-        for item in _attempt_entries(manifest):
+        for item in _active_attempt_entries(manifest):
             entry = dict(item)
             if _safe_int(entry.get("attempt_index")) == current_attempt_index:
                 entry["status"] = run.status
             else:
                 entry["status"] = entry.get("status") or "completed"
             attempts.append(entry)
+        deleted_attempts = [dict(item) for item in _deleted_attempt_entries(manifest)]
         current_attempt = next(
             (dict(item) for item in attempts if _safe_int(item.get("attempt_index")) == current_attempt_index),
             {},
@@ -3286,6 +3388,7 @@ class AutomationService:
             {
                 "current_attempt_index": current_attempt_index,
                 "attempts": attempts,
+                "deleted_attempts": deleted_attempts,
                 "current_attempt": current_attempt,
                 "current_retry_reason": manifest.get("current_retry_reason"),
                 "current_retry_action_type": manifest.get("current_retry_action_type"),
@@ -3664,6 +3767,18 @@ def _attempt_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
     return [dict(item) for item in raw if isinstance(item, dict)]
 
 
+def _attempt_is_deleted(entry: dict[str, Any]) -> bool:
+    return bool(str(entry.get("deleted_at") or "").strip())
+
+
+def _active_attempt_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    return [dict(item) for item in _attempt_entries(manifest) if not _attempt_is_deleted(item)]
+
+
+def _deleted_attempt_entries(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    return [dict(item) for item in _attempt_entries(manifest) if _attempt_is_deleted(item)]
+
+
 def _attempt_entry(manifest: dict[str, Any], attempt_index: int) -> dict[str, Any] | None:
     for item in _attempt_entries(manifest):
         if _safe_int(item.get("attempt_index")) == attempt_index:
@@ -3689,17 +3804,22 @@ def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, An
         "ppn": None,
         "walltime": None,
         "action": None,
+        "status": None,
+        "last_error": None,
         "source_attempt_index": None,
         "retry_reason": None,
         "retry_action_type": None,
         "resume_mode": None,
         "resume_files": [],
+        "staged_resume_files": [],
         "resume_notes": [],
         "file_availability": {},
         "startup_capability": None,
         "stitch_capability": None,
         "analysis_capability": None,
         "diagnostic_capability": None,
+        "deleted_at": None,
+        "trashed_attempt_dir": None,
     }
 
 
@@ -3750,6 +3870,8 @@ def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
     entry = _attempt_entry(manifest, attempt_index)
     if entry is None:
         raise RuntimeError(f"Unknown attempt {attempt_index} for run {run.run_id}")
+    if _attempt_is_deleted(entry):
+        raise RuntimeError(f"Attempt {attempt_index} has been deleted for run {run.run_id}")
     cloned = copy.deepcopy(run)
     layout = _attempt_layout(run.run_dir, attempt_index)
     cloned.inputs_dir = str(entry.get("inputs_dir") or layout["inputs_dir"])
@@ -3768,6 +3890,8 @@ def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
         cloned.ppn = _safe_int(entry.get("ppn")) or cloned.ppn
     if entry.get("walltime") is not None:
         cloned.walltime = entry.get("walltime")
+    if entry.get("last_error") is not None:
+        cloned.last_error = entry.get("last_error")
     manifest["current_attempt_index"] = attempt_index
     manifest["current_retry_reason"] = entry.get("retry_reason")
     manifest["current_retry_action_type"] = entry.get("retry_action_type")
@@ -3779,6 +3903,145 @@ def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
     if attempt_index != _current_attempt_index(run):
         cloned.status = str(entry.get("status") or "completed")
     return cloned
+
+
+def _load_attempt_into_run(run: RunRecord, attempt_index: int) -> RunRecord:
+    restored = _run_for_attempt(run, attempt_index)
+    run.inputs_dir = restored.inputs_dir
+    run.submit_dir = restored.submit_dir
+    run.raw_results_dir = restored.raw_results_dir
+    run.parsed_dir = restored.parsed_dir
+    run.figures_dir = restored.figures_dir
+    run.report_dir = restored.report_dir
+    run.job_id = restored.job_id
+    run.remote_dir = restored.remote_dir
+    run.queue = restored.queue
+    run.ppn = restored.ppn
+    run.walltime = restored.walltime
+    run.status = restored.status
+    run.last_error = restored.last_error
+    run.manifest = restored.manifest
+    run.analysis = restored.analysis
+    return run
+
+
+def _next_attempt_index(run_or_manifest: RunRecord | dict[str, Any] | None) -> int:
+    manifest = run_or_manifest.manifest if isinstance(run_or_manifest, RunRecord) else (run_or_manifest or {})
+    indices = [_safe_int(item.get("attempt_index")) for item in _attempt_entries(manifest)]
+    return (max(indices) + 1) if indices else 0
+
+
+def _latest_active_attempt_index(manifest: dict[str, Any], *, exclude: set[int] | None = None) -> int | None:
+    blocked = exclude or set()
+    candidates = [
+        _safe_int(item.get("attempt_index"))
+        for item in _active_attempt_entries(manifest)
+        if _safe_int(item.get("attempt_index")) not in blocked
+    ]
+    return max(candidates) if candidates else None
+
+
+def _sync_current_attempt_entry(run: RunRecord) -> None:
+    manifest = dict(run.manifest or {})
+    attempt_index = _current_attempt_index(manifest)
+    _upsert_attempt_entry(
+        manifest,
+        run.run_dir,
+        attempt_index,
+        updates={
+            "status": run.status,
+            "last_error": run.last_error,
+            "job_id": run.job_id,
+            "remote_dir": run.remote_dir,
+            "queue": run.queue,
+            "ppn": run.ppn,
+            "walltime": run.walltime,
+        },
+    )
+    run.manifest = manifest
+
+
+def _stage_cp2k_resume_files(source_root: Path, destination_root: Path, files_used: list[str]) -> list[str]:
+    staged: list[str] = []
+    if not files_used:
+        return staged
+    destination_root.mkdir(parents=True, exist_ok=True)
+    for raw_name in files_used:
+        file_name = str(raw_name or "").strip()
+        if not file_name:
+            continue
+        source_path = _locate_resume_file(source_root, file_name)
+        if source_path is None:
+            raise RuntimeError(f"Could not stage restart asset {file_name}: not found under {source_root}")
+        shutil.copy2(source_path, destination_root / source_path.name)
+        staged.append(source_path.name)
+    return staged
+
+
+def _locate_resume_file(source_root: Path, file_name: str) -> Path | None:
+    direct = source_root / file_name
+    if direct.is_file():
+        return direct
+    candidates = sorted(
+        (
+            path
+            for path in source_root.rglob(file_name)
+            if path.is_file()
+        ),
+        key=lambda item: (item.stat().st_mtime, str(item)),
+    )
+    return candidates[-1] if candidates else None
+
+
+def _trash_attempt_workspace(run_dir: str | Path, attempt_index: int, *, deleted_at: str) -> Path | None:
+    attempt_root = _attempt_dir(run_dir, attempt_index)
+    if not attempt_root.exists():
+        return None
+    stamp = re.sub(r"[^0-9]", "", deleted_at)[:14] or dt.datetime.now().strftime("%Y%m%d%H%M%S")
+    trash_root = Path(run_dir).expanduser().resolve() / ".trash" / "attempts"
+    trash_root.mkdir(parents=True, exist_ok=True)
+    destination = trash_root / f"{attempt_index:04d}-{stamp}"
+    counter = 1
+    while destination.exists():
+        destination = trash_root / f"{attempt_index:04d}-{stamp}-{counter}"
+        counter += 1
+    shutil.move(str(attempt_root), str(destination))
+    return destination
+
+
+def _restore_trashed_attempt_workspace(entry: dict[str, Any], run_dir: str | Path, attempt_index: int) -> None:
+    attempt_root = _attempt_dir(run_dir, attempt_index)
+    if attempt_root.exists():
+        raise RuntimeError(f"Attempt workspace already exists for {attempt_index}: {attempt_root}")
+    trashed = str(entry.get("trashed_attempt_dir") or "").strip()
+    if not trashed:
+        raise RuntimeError(f"Attempt {attempt_index} has no recorded trash location")
+    trash_path = Path(trashed).expanduser().resolve()
+    if not trash_path.exists():
+        raise RuntimeError(f"Deleted attempt workspace is missing: {trash_path}")
+    attempt_root.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(trash_path), str(attempt_root))
+
+
+def _minimal_live_monitor_for_attempt_switch(run: RunRecord) -> dict[str, Any]:
+    live = _normalize_live_monitor(run.live_monitor)
+    live["scheduler_state"] = run.status
+    if run.status == "completed":
+        live["health_state"] = "completed"
+        live["health_message"] = "Showing the most recent remaining local attempt."
+        live["recommendation"] = "continue"
+        live["reasons"] = ["Selected attempt was removed locally; switched to the latest remaining attempt."]
+    elif run.status == "cancelled":
+        live["health_state"] = "cancelled"
+        live["health_message"] = "Showing a cancelled local attempt."
+        live["recommendation"] = None
+        live["reasons"] = []
+    else:
+        live["health_state"] = "watch"
+        live["health_message"] = "Switched to a remaining local attempt after deleting another attempt."
+        live["recommendation"] = "continue_watch"
+        live["reasons"] = ["Selected attempt was removed locally; switched to the latest remaining attempt."]
+    return _refresh_monitor_contract(run, live)
 
 
 def _parse_imported_submit_settings(target: Any, inputs_dir: Path) -> dict[str, Any]:

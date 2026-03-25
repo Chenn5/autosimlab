@@ -33,6 +33,9 @@ DASHBOARD_HTML = """<!doctype html>
 
       --text-main: #f8fafc;
       --text-muted: #94a3b8;
+      --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-heading: "TsangerJinKai02-W04", "STKaiti", "Kaiti SC", serif;
+      --font-mono: "JetBrains Mono", "TsangerJinKai02-W04", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
       --heading-gradient: linear-gradient(135deg, #ffffff 0%, #cbd5e1 100%);
       --accent: #38bdf8;
       --accent-hover: #0284c7;
@@ -188,16 +191,16 @@ DASHBOARD_HTML = """<!doctype html>
       color: var(--text-main);
       background: var(--bg-gradient);
       background-attachment: fixed;
-      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: var(--font-body);
       min-height: 100vh;
       -webkit-font-smoothing: antialiased;
       transition: background 0.25s ease, color 0.25s ease;
     }
 
     .shell {
-      max-width: 1400px;
+      max-width: 1680px;
       margin: 0 auto;
-      padding: 32px;
+      padding: 20px;
       animation: fadeIn 0.6s ease-out;
     }
 
@@ -254,9 +257,16 @@ DASHBOARD_HTML = """<!doctype html>
 
     h1, h2, h3 {
       margin: 0;
-      font-family: "Outfit", "Inter", sans-serif;
       font-weight: 700;
       letter-spacing: -0.02em;
+    }
+
+    h1, h2 {
+      font-family: var(--font-heading);
+    }
+
+    h3 {
+      font-family: var(--font-body);
     }
 
     h1 {
@@ -282,10 +292,10 @@ DASHBOARD_HTML = """<!doctype html>
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 12px 20px;
-      margin-bottom: 20px;
+      padding: 10px 16px;
+      margin-bottom: 16px;
       position: sticky;
-      top: 12px;
+      top: 10px;
       z-index: 100;
     }
 
@@ -301,6 +311,87 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 12px;
       flex-wrap: wrap;
       align-items: center;
+    }
+
+    .module-manager {
+      position: relative;
+    }
+
+    .module-menu {
+      position: absolute;
+      top: calc(100% + 10px);
+      right: 0;
+      width: min(360px, 88vw);
+      padding: 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--glass-border);
+      background: var(--glass-bg);
+      backdrop-filter: var(--glass-blur);
+      -webkit-backdrop-filter: var(--glass-blur);
+      box-shadow: var(--glass-shadow);
+      display: none;
+      z-index: 120;
+    }
+
+    .module-menu.open {
+      display: grid;
+      gap: 12px;
+    }
+
+    .module-menu-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .module-menu-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .module-menu-grid {
+      display: grid;
+      gap: 8px;
+    }
+
+    .module-menu-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-muted);
+      border: 1px solid var(--surface-border);
+    }
+
+    .module-menu-label {
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .module-menu-label strong {
+      font-size: 13px;
+      line-height: 1.3;
+    }
+
+    .module-menu-label span {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .module-menu-note {
+      color: var(--text-muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .panel-hidden {
+      display: none !important;
     }
 
     .mobile-nav {
@@ -432,7 +523,7 @@ DASHBOARD_HTML = """<!doctype html>
     .layout {
       display: grid;
       grid-template-columns: var(--rail-width) minmax(0, 1fr);
-      gap: 24px;
+      gap: 18px;
     }
 
     body[data-rail-state="collapsed"] .layout {
@@ -445,13 +536,13 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .rail-inner {
-      padding: 20px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 12px;
       position: sticky;
-      top: 12px;
-      max-height: calc(100vh - 24px);
+      top: 10px;
+      max-height: calc(100vh - 20px);
       overflow-y: auto;
       overflow-x: hidden;
     }
@@ -459,7 +550,7 @@ DASHBOARD_HTML = """<!doctype html>
     .rail-section {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
 
     .rail-section-title {
@@ -528,20 +619,20 @@ DASHBOARD_HTML = """<!doctype html>
     .content {
       display: flex;
       flex-direction: column;
-      gap: 24px;
+      gap: 18px;
     }
 
     .panel {
-      padding: 24px;
+      padding: 18px;
     }
 
     .panel-head {
       display: flex;
       justify-content: space-between;
       align-items: flex-end;
-      margin-bottom: 20px;
+      margin-bottom: 16px;
       border-bottom: 1px solid var(--glass-border);
-      padding-bottom: 16px;
+      padding-bottom: 12px;
       cursor: pointer;
       user-select: none;
       transition: opacity 0.2s;
@@ -592,10 +683,10 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     /* Grids */
-    .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
-    .recommend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
-    .bucket-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-    .template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+    .summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .recommend-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+    .bucket-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .template-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
     .template-chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .template-chip {
       display: inline-flex;
@@ -634,7 +725,7 @@ DASHBOARD_HTML = """<!doctype html>
       background: var(--surface-muted);
       border: 1px solid var(--glass-border);
       border-radius: var(--radius-sm);
-      padding: 20px;
+      padding: 16px;
       transition: transform 0.2s ease, background 0.2s ease;
     }
     .data-card:hover {
@@ -647,7 +738,7 @@ DASHBOARD_HTML = """<!doctype html>
       font-weight: 700;
       color: var(--text-main);
       margin: 8px 0;
-      font-family: 'Outfit', sans-serif;
+      font-family: var(--font-mono);
     }
 
     .data-label {
@@ -703,11 +794,18 @@ DASHBOARD_HTML = """<!doctype html>
       font-weight: 600;
     }
 
+    #plannerPanel .rec-queue,
+    #plannerPanel .bucket-body,
+    #plannerPanel .queue-tag,
+    #plannerPanel tbody td {
+      font-family: var(--font-mono);
+    }
+
     /* Forms */
     .submit-grid {
       display: grid;
       grid-template-columns: 1.2fr 0.8fr;
-      gap: 20px;
+      gap: 16px;
     }
 
     .runs-workspace {
@@ -799,7 +897,7 @@ DASHBOARD_HTML = """<!doctype html>
       background: var(--result-bg);
       border: 1px solid var(--glass-border);
       white-space: pre-wrap;
-      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-family: var(--font-mono);
       font-size: 13px;
       line-height: 1.6;
     }
@@ -910,7 +1008,7 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 8px;
       align-items: center;
       justify-content: flex-end;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
     }
 
     .run-tree-children {
@@ -961,7 +1059,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-shell {
-      gap: 18px;
+      gap: 14px;
     }
 
     .run-detail-empty {
@@ -1010,16 +1108,16 @@ DASHBOARD_HTML = """<!doctype html>
     .run-summary-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
+      gap: 10px;
     }
 
     .run-summary-card {
       border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
       background: var(--field-elevated-bg);
-      padding: 14px 16px;
+      padding: 12px 14px;
       display: grid;
-      gap: 8px;
+      gap: 6px;
       min-width: 0;
     }
 
@@ -1034,6 +1132,7 @@ DASHBOARD_HTML = """<!doctype html>
     .run-summary-value {
       font-size: 22px;
       font-weight: 700;
+      font-family: var(--font-mono);
       line-height: 1.15;
       word-break: break-word;
     }
@@ -1062,7 +1161,7 @@ DASHBOARD_HTML = """<!doctype html>
       border: none;
       background: transparent;
       color: inherit;
-      padding: 14px 16px;
+      padding: 12px 14px;
       display: flex;
       justify-content: space-between;
       gap: 12px;
@@ -1086,6 +1185,11 @@ DASHBOARD_HTML = """<!doctype html>
       line-height: 1.3;
     }
 
+    .run-detail-section[data-section-id="live-curves"] .run-detail-section-heading strong {
+      font-size: clamp(1.22rem, 1.8vw, 1.5rem);
+      line-height: 1.15;
+    }
+
     .run-detail-section-meta,
     .run-detail-section-indicator {
       color: var(--text-muted);
@@ -1098,9 +1202,9 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-section-body {
-      padding: 0 16px 16px;
+      padding: 0 14px 14px;
       display: grid;
-      gap: 16px;
+      gap: 12px;
     }
 
     .run-detail-tabs {
@@ -1140,7 +1244,7 @@ DASHBOARD_HTML = """<!doctype html>
       border: 1px solid var(--surface-border);
       border-radius: var(--radius-sm);
       background: var(--field-muted-bg);
-      padding: 14px;
+      padding: 12px;
       display: grid;
       gap: 12px;
     }
@@ -1251,9 +1355,15 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-key-value {
+      font-family: var(--font-mono);
       font-weight: 600;
       line-height: 1.5;
       word-break: break-word;
+    }
+
+    .run-progress-primary,
+    .run-status-banner {
+      font-family: var(--font-mono);
     }
 
     .run-key-caption {
@@ -1261,6 +1371,111 @@ DASHBOARD_HTML = """<!doctype html>
       font-size: 12px;
       line-height: 1.45;
       word-break: break-word;
+    }
+
+    .run-key-item-head,
+    .run-reason-head,
+    .run-detail-tab-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .run-key-help {
+      position: relative;
+      flex: 0 0 auto;
+      margin-left: auto;
+    }
+
+    .run-key-help summary {
+      list-style: none;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .run-key-help summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .run-key-help[open] summary {
+      border-color: var(--warning-border);
+      background: var(--warning-soft);
+      color: var(--warning);
+    }
+
+    .run-key-help-body {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      width: min(340px, 78vw);
+      padding: 12px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--surface-border);
+      background: var(--field-elevated-bg);
+      box-shadow: var(--glass-shadow);
+      color: var(--text-main);
+      font-size: 13px;
+      line-height: 1.6;
+      white-space: normal;
+      z-index: 15;
+    }
+
+    .run-key-help-body.wide {
+      width: min(420px, 84vw);
+    }
+
+    .run-key-value-mono {
+      font-family: var(--font-mono);
+    }
+
+    .run-key-value-emphasis {
+      font-size: clamp(1.18rem, 1.4vw, 1.55rem);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+    }
+
+    .run-key-grid-technical .run-key-item {
+      gap: 10px;
+    }
+
+    .run-key-grid-technical {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .run-key-grid-technical .form-label {
+      font-size: 12px;
+    }
+
+    .run-key-grid-technical .run-key-value {
+      font-family: var(--font-mono);
+      font-size: clamp(1.32rem, 1.7vw, 1.85rem);
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+    }
+
+    .run-reason-formula {
+      font-family: var(--font-mono);
+      font-size: clamp(1.05rem, 1.25vw, 1.28rem);
+      line-height: 1.35;
+      letter-spacing: -0.02em;
+      word-break: break-word;
+    }
+
+    .run-meta-grid {
+      font-family: var(--font-mono);
     }
 
     .run-reason-list,
@@ -1288,6 +1503,7 @@ DASHBOARD_HTML = """<!doctype html>
       .run-import-grid { grid-template-columns: 1fr; }
       .run-group-header, .run-attempt-row { flex-direction: column; align-items: stretch; }
       .run-card-actions { justify-content: flex-start; }
+      .run-key-grid-technical { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 860px) {
       body.mobile-focus-mode .mobile-nav {
@@ -1345,6 +1561,10 @@ DASHBOARD_HTML = """<!doctype html>
           <button id="refreshButton" class="button">⟳ 刷新快照</button>
           <button id="autoButton" class="button">自动刷新：开启</button>
           <button id="themeButton" class="button">主题：浅色</button>
+          <div class="module-manager">
+            <button id="moduleButton" class="button" type="button">模块</button>
+            <div id="moduleMenu" class="module-menu" aria-hidden="true"></div>
+          </div>
         </div>
         <div class="toolbar-row mass-actions">
           <button onclick="document.querySelectorAll('.panel').forEach(p => p.classList.remove('collapsed'))" class="button">全部展开</button>
@@ -1377,7 +1597,7 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
         <div class="rail-section">
           <div class="rail-section-title">Clusters</div>
-          <div id="targetRail"></div>
+          <div id="targetRail">{{INITIAL_TARGET_RAIL}}</div>
         </div>
         <div class="rail-section">
           <div class="rail-section-title">Runs</div>
@@ -1668,7 +1888,6 @@ DASHBOARD_HTML = """<!doctype html>
                     </div>
                     <div class="form-group">
                       <span class="form-label">参数覆盖</span>
-                      <div class="muted">先生成一次 preview，系统会把常用可调参数填进下面的表单。改完后请重新生成 preview，再提交。</div>
                       <div id="cp2kParameterOverrideGrid" class="run-import-grid"></div>
                       <div class="submit-actions">
                         <button id="cp2kSyncParamsButton" class="button small" type="button">从 input 同步参数</button>
@@ -1819,6 +2038,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     const themeStorageKey = "autosimlab.dashboard.theme";
     const railStateStorageKey = "autosimlab.dashboard.railState";
+    const moduleVisibilityStorageKey = "autosimlab.dashboard.moduleVisibility";
     const themeModes = new Set(["light", "dark"]);
     const initialThemeMode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
     const railStateModes = {
@@ -1861,6 +2081,8 @@ DASHBOARD_HTML = """<!doctype html>
       mobileRunView: "list",
       themeMode: initialThemeMode,
       railState: "expanded",
+      moduleVisibility: {},
+      moduleMenuOpen: false,
       runDetailSections: {},
       runDetailTab: null,
       runElectronicTab: null,
@@ -1889,6 +2111,8 @@ DASHBOARD_HTML = """<!doctype html>
       refreshButton: document.getElementById("refreshButton"),
       autoButton: document.getElementById("autoButton"),
       themeButton: document.getElementById("themeButton"),
+      moduleButton: document.getElementById("moduleButton"),
+      moduleMenu: document.getElementById("moduleMenu"),
       statusPill: document.getElementById("statusPill"),
       lastUpdated: document.getElementById("lastUpdated"),
       clientError: document.getElementById("clientError"),
@@ -1990,6 +2214,14 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kSpecSubmitResult: document.getElementById("cp2kSpecSubmitResult")
     };
 
+    const moduleDefinitions = [
+      {key: "overviewPanel", label: "Overview", hint: "Cluster summary and top-level health.", focus: "info", defaultVisible: true, element: els.overviewPanel},
+      {key: "runsPanel", label: "Attempt Detail", hint: "Run detail, approvals, and monitoring.", focus: "runs", defaultVisible: true, element: els.runsPanel},
+      {key: "submitPanel", label: "Prepare & Submit", hint: "Task preparation and submission flows.", focus: "submit", defaultVisible: true, element: els.submitPanel},
+      {key: "templateLibraryPanel", label: "Browse & Fill Gaps", hint: "Template coverage and gap scanning.", focus: "info", defaultVisible: false, element: els.templateLibraryPanel},
+      {key: "plannerPanel", label: "Recommendations, Nodes & Queues", hint: "Resource planning and queue layout.", focus: "info", defaultVisible: true, element: els.plannerPanel},
+    ];
+
     function applyRailState(mode) {
       const normalized = railStateModes[mode] ? mode : "expanded";
       state.railState = normalized;
@@ -2003,6 +2235,99 @@ DASHBOARD_HTML = """<!doctype html>
       const newMode = state.railState === "expanded" ? "collapsed" : "expanded";
       applyRailState(newMode);
     };
+
+    function defaultModuleVisibility() {
+      return Object.fromEntries(moduleDefinitions.map((item) => [item.key, item.defaultVisible !== false]));
+    }
+
+    function normalizeModuleVisibility(value) {
+      const defaults = defaultModuleVisibility();
+      if (!value || typeof value !== "object") return defaults;
+      const normalized = {...defaults};
+      moduleDefinitions.forEach((item) => {
+        if (typeof value[item.key] === "boolean") normalized[item.key] = value[item.key];
+      });
+      return normalized;
+    }
+
+    function visibleModulesForFocus(focus) {
+      return moduleDefinitions.filter((item) => item.focus === focus && state.moduleVisibility[item.key] !== false);
+    }
+
+    function ensureVisibleMobileFocus() {
+      const activeCount = visibleModulesForFocus(state.mobileFocus).length;
+      if (activeCount > 0) return;
+      const fallback = ["runs", "submit", "info"].find((focus) => visibleModulesForFocus(focus).length > 0) || "runs";
+      state.mobileFocus = fallback;
+      document.body.dataset.mobileFocus = state.mobileFocus;
+    }
+
+    function syncModuleButton() {
+      if (!els.moduleButton) return;
+      const visibleCount = moduleDefinitions.filter((item) => state.moduleVisibility[item.key] !== false).length;
+      els.moduleButton.textContent = `模块 ${visibleCount}/${moduleDefinitions.length}`;
+      els.moduleButton.setAttribute("aria-pressed", String(state.moduleMenuOpen));
+    }
+
+    function renderModuleMenu() {
+      if (!els.moduleMenu) return;
+      const rows = moduleDefinitions.map((item) => {
+        const visible = state.moduleVisibility[item.key] !== false;
+        return `
+          <div class="module-menu-row">
+            <div class="module-menu-label">
+              <strong>${escapeHtml(item.label)}</strong>
+              <span>${escapeHtml(item.hint)}</span>
+            </div>
+            <button class="button small${visible ? "" : " danger"}" type="button" data-module-action="toggle" data-module-key="${escapeHtml(item.key)}">${visible ? "隐藏" : "显示"}</button>
+          </div>
+        `;
+      }).join("");
+      updateElementHTML(els.moduleMenu, `
+        <div class="module-menu-head">
+          <div class="module-menu-label">
+            <strong>模块显示</strong>
+            <span>手动控制顶层模块的显示与隐藏。</span>
+          </div>
+          <div class="module-menu-actions">
+            <button class="button small" type="button" data-module-action="show-all">全部显示</button>
+            <button class="button small" type="button" data-module-action="defaults">恢复默认</button>
+          </div>
+        </div>
+        <div class="module-menu-grid">${rows}</div>
+        <div class="module-menu-note">Browse & Fill Gaps 当前默认隐藏，但你可以随时手动打开。</div>
+      `);
+      els.moduleMenu.classList.toggle("open", state.moduleMenuOpen);
+      els.moduleMenu.setAttribute("aria-hidden", String(!state.moduleMenuOpen));
+      syncModuleButton();
+    }
+
+    function applyModuleVisibility({persist = true} = {}) {
+      state.moduleVisibility = normalizeModuleVisibility(state.moduleVisibility);
+      moduleDefinitions.forEach((item) => {
+        if (!item.element) return;
+        item.element.classList.toggle("panel-hidden", state.moduleVisibility[item.key] === false);
+      });
+      ensureVisibleMobileFocus();
+      syncRunsWorkspaceMode();
+      syncMobileFocusButtons();
+      renderModuleMenu();
+      if (!persist) return;
+      try {
+        localStorage.setItem(moduleVisibilityStorageKey, JSON.stringify(state.moduleVisibility));
+      } catch (err) {}
+    }
+
+    function setModuleMenuOpen(open) {
+      state.moduleMenuOpen = Boolean(open);
+      renderModuleMenu();
+    }
+
+    function toggleModuleVisibility(key) {
+      if (!moduleDefinitions.some((item) => item.key === key)) return;
+      state.moduleVisibility = {...state.moduleVisibility, [key]: !(state.moduleVisibility[key] !== false)};
+      applyModuleVisibility();
+    }
 
     const mobileFocuses = new Set(["runs", "submit", "info"]);
     const cp2kParameterMeta = {
@@ -2170,6 +2495,7 @@ DASHBOARD_HTML = """<!doctype html>
     };
     window.selectMobileFocus = (focus) => {
       state.mobileFocus = normalizeMobileFocus(focus);
+      ensureVisibleMobileFocus();
       document.body.dataset.mobileFocus = state.mobileFocus;
       ensureMobileFocusPanelsExpanded(state.mobileFocus);
       syncRunsWorkspaceMode();
@@ -2267,54 +2593,54 @@ DASHBOARD_HTML = """<!doctype html>
     }
     const displayRunStatus = (status) => {
       const labels = {
-        awaiting_submit_approval: "等待审批",
-        awaiting_retry_approval: "等待重试审批",
-        submit_failed: "提交失败",
-        stalled: "已停滞",
-        queued: "排队中",
-        submitting: "提交中",
-        running: "运行中",
-        completed: "已完成",
-        cancelled: "已取消",
-        draft: "草稿",
+        awaiting_submit_approval: "Awaiting Approval",
+        awaiting_retry_approval: "Awaiting Retry Approval",
+        submit_failed: "Submit Failed",
+        stalled: "Stalled",
+        queued: "Queued",
+        submitting: "Submitting",
+        running: "Running",
+        completed: "Completed",
+        cancelled: "Cancelled",
+        draft: "Draft",
       };
       return labels[status] || status || "-";
     };
     function retryReasonLabel(value) {
       const labels = {
-        walltime_exhausted: "达到 walltime 上限",
-        ionic_step_budget_exhausted: "离子步数预算不够",
-        scheduler_preempted_or_node_failure: "调度抢占或节点异常",
-        submit_failed: "提交阶段失败",
-        benign_no_progress_stall: "长时间无明显进展",
-        electronic_divergence_or_trajectory_unstable: "电子收敛或轨迹不稳定",
-        task_requires_rerun: "任务只支持重新运行",
-        unknown: "原因未明确",
+        walltime_exhausted: "Walltime Exhausted",
+        ionic_step_budget_exhausted: "Ionic Step Budget Exhausted",
+        scheduler_preempted_or_node_failure: "Scheduler Preemption / Node Failure",
+        submit_failed: "Submit Failed",
+        benign_no_progress_stall: "No Meaningful Progress",
+        electronic_divergence_or_trajectory_unstable: "Electronic Divergence / Unstable Trajectory",
+        task_requires_rerun: "Task Requires Rerun",
+        unknown: "Unknown",
       };
       return labels[value] || value || "-";
     }
     function retryActionLabel(value) {
       const labels = {
-        resume_exact: "精确续接",
-        resume_warm: "暖启动重试",
-        rerun_fresh: "重新提交",
-        stop_and_debug: "停止并诊断",
+        resume_exact: "Exact Resume",
+        resume_warm: "Warm Restart",
+        rerun_fresh: "Fresh Rerun",
+        stop_and_debug: "Stop & Debug",
       };
       return labels[value] || value || "-";
     }
     function stitchCapabilityLabel(value) {
       const labels = {
-        strict_stitch: "可严格拼接",
-        warm_stitch: "可弱拼接（暖启动，非严格连续）",
-        no_stitch: "不建议拼接",
+        strict_stitch: "Strict Stitch",
+        warm_stitch: "Warm Stitch (Non-Strict)",
+        no_stitch: "No Stitch",
       };
       return labels[value] || value || "-";
     }
     function completenessCapabilityLabel(value) {
       const labels = {
-        complete: "完整",
-        partial: "部分可用",
-        unavailable: "不可用",
+        complete: "Complete",
+        partial: "Partial",
+        unavailable: "Unavailable",
       };
       return labels[value] || value || "-";
     }
@@ -2749,7 +3075,7 @@ DASHBOARD_HTML = """<!doctype html>
       const info = getOptimizationStatusDisplay(ionicProgress, curves);
       if (!info.latest) return "";
       return `
-        <div style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:${info.status.bg}; color:${info.status.color}; border:1px solid var(--surface-border); font-weight:700;">
+        <div class="run-status-banner" style="margin-bottom:12px; padding:10px 12px; border-radius:10px; background:${info.status.bg}; color:${info.status.color}; border:1px solid var(--surface-border); font-weight:700;">
           ${escapeHtml(info.status.text)}
         </div>
       `;
@@ -2771,7 +3097,7 @@ DASHBOARD_HTML = """<!doctype html>
         if (analysis.bottleneckMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:var(--warning-soft); color:var(--warning); font-size:11px;">bottleneck</span>`);
         if (analysis.stalledMetrics.has(item.metric_id)) tags.push(`<span style="padding:2px 8px; border-radius:999px; background:var(--stall-soft); color:var(--stall-text); font-size:11px;">stall</span>`);
         return `
-          <div style="display:grid; grid-template-columns:minmax(0,1.8fr) minmax(120px,0.8fr) minmax(120px,0.8fr) 70px; gap:10px; align-items:center; font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; padding:8px 0; border-top:1px solid var(--surface-border);">
+          <div style="display:grid; grid-template-columns:minmax(0,1.8fr) minmax(120px,0.8fr) minmax(120px,0.8fr) 70px; gap:10px; align-items:center; font-family:var(--font-mono); font-size:12px; padding:8px 0; border-top:1px solid var(--surface-border);">
             <div style="display:flex; align-items:center; gap:8px; min-width:0;">
               <span>${escapeHtml(item.label)}</span>
               ${tags.join("")}
@@ -2793,7 +3119,7 @@ DASHBOARD_HTML = """<!doctype html>
         : "";
       return `
         <div class="run-key-item" style="gap:10px;">
-          <div class="run-key-value" style="font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:13px;">${escapeHtml(header)}</div>
+          <div class="run-key-value" style="font-family:var(--font-mono); font-size:13px;">${escapeHtml(header)}</div>
           ${usedTime}
           <div style="display:grid; gap:0;">${rows}</div>
           ${energyNote}
@@ -2868,16 +3194,18 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Convergence history (log scale)</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
-            ${polylines}
-            <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(maxY, 1))}</text>
-            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(minY, 1))}</text>
-          </svg>
-          <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
+          <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;">
+            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+              <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+              <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+              ${polylines}
+              <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
+              <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+              <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(maxY, 1))}</text>
+              <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatScientific(minY, 1))}</text>
+            </svg>
+            <div style="display:grid; gap:6px; padding-top:10px;">${legend}</div>
+          </div>
         </div>
       `;
     }
@@ -2980,20 +3308,22 @@ DASHBOARD_HTML = """<!doctype html>
       return `
         <div style="margin-top:12px;">
           <div class="muted" style="font-size:12px; margin-bottom:6px;">Cell parameters vs optimization step</div>
-          <svg viewBox="0 0 ${width} ${height}" style="width:100%; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
-            <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
-            <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
-            <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
-            ${leftPolylines}
-            ${volumePolyline}
-            <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
-            <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
-            <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxLeft, 3))}</text>
-            <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minLeft, 3))}</text>
-            <text x="${padL + chartW + 4}" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxRight, 3))}</text>
-            <text x="${padL + chartW + 4}" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minRight, 3))}</text>
-          </svg>
-          <div style="display:grid; gap:6px; margin-top:10px;">${legend}</div>
+          <div style="display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap;">
+            <svg viewBox="0 0 ${width} ${height}" style="flex:1 1 0%; min-width:300px; max-width:640px; height:auto; border-radius:14px; background:var(--chart-bg); border:1px solid var(--chart-border)">
+              <line x1="${padL}" y1="${padT + chartH}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+              <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+              <line x1="${padL + chartW}" y1="${padT}" x2="${padL + chartW}" y2="${padT + chartH}" stroke="var(--chart-axis)" stroke-width="1.5"/>
+              ${leftPolylines}
+              ${volumePolyline}
+              <text x="${padL}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(minX))}</text>
+              <text x="${padL + chartW - 72}" y="${height - 12}" fill="var(--chart-label)" font-size="11">step ${escapeHtml(String(maxX))}</text>
+              <text x="8" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxLeft, 3))}</text>
+              <text x="8" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minLeft, 3))}</text>
+              <text x="${padL + chartW + 4}" y="${padT + 8}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(maxRight, 3))}</text>
+              <text x="${padL + chartW + 4}" y="${padT + chartH}" fill="var(--chart-label)" font-size="11">${escapeHtml(formatNumeric(minRight, 3))}</text>
+            </svg>
+            <div style="display:grid; gap:6px; padding-top:10px;">${legend}</div>
+          </div>
         </div>
       `;
     }
@@ -3898,11 +4228,11 @@ DASHBOARD_HTML = """<!doctype html>
 
     function recommendationLabel(value) {
       const labels = {
-        continue: "继续跑",
-        continue_watch: "继续观察",
-        consider_adjust: "考虑减配",
-        inspect_or_stop: "应立即检查",
-        stop_and_debug: "停止并排障",
+        continue: "Run",
+        continue_watch: "Watch",
+        consider_adjust: "Adjust",
+        inspect_or_stop: "Inspect / Stop",
+        stop_and_debug: "Stop / Debug",
       };
       return labels[value] || value || "-";
     }
@@ -3952,53 +4282,53 @@ DASHBOARD_HTML = """<!doctype html>
     function formatScfStatus(status, innerMaxHitCount, lastInnerMaxSteps) {
       const text = String(status || "").trim().toLowerCase();
       if (!text && !innerMaxHitCount) return "-";
-      if (text === "not_converged") return "Not converged";
+      if (text === "not_converged") return "Not conv";
       if (text === "running") return "Running";
       if (text === "inner_loop_max_hit") {
-        return `Inner MAX_SCF hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps} steps)` : ""}`;
+        return `Inner MAX hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps})` : ""}`;
       }
       if (text === "converged" && Number(innerMaxHitCount || 0) > 0) {
-        return `Converged after inner MAX_SCF hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps} steps)` : ""}`;
+        return `Conv after MAX hit${lastInnerMaxSteps ? ` (${lastInnerMaxSteps})` : ""}`;
       }
-      if (text === "converged") return "Converged";
+      if (text === "converged") return "Conv";
       return status || "-";
     }
 
-    function formatScfPattern(mode) {
-      const text = String(mode || "").trim().toLowerCase();
+    function compactScfToken(token) {
+      const text = String(token || "").trim().toLowerCase();
       if (!text) return "-";
       const labels = {
-        monotonic: "Monotonic decay",
-        monotonic_slow: "Slow monotonic decay",
-        oscillatory_converged: "Oscillatory but converged",
-        oscillatory_unconverged: "Oscillatory and not converged",
-        oscillatory_in_progress: "Oscillatory (in progress)",
-        flat: "Flat / no clear descent",
+        monotonic: "mono",
+        monotonic_slow: "mono-slow",
+        oscillatory_converged: "osc-ok",
+        oscillatory_unconverged: "osc-fail",
+        oscillatory_in_progress: "osc...",
+        flat: "flat",
+        ot_in_progress: "OT...",
+        ot_normal: "OT ok",
+        ot_slow: "OT slow",
+        ot_energy_rise: "OT E+",
+        ot_density_stagnation: "OT dRho~",
+        ot_density_oscillation: "OT dRho osc",
+        ot_not_converged: "OT fail",
+        diag_in_progress: "DG...",
+        diag_direct_converged: "DG dir-ok",
+        diag_oscillatory_converging: "DG osc-ok",
+        diag_oscillatory_diverging: "DG osc-up",
+        diag_slow: "DG slow",
+        diag_charge_sloshing: "DG slosh",
+        diag_not_converged: "DG fail",
+        scf_method_conflict: "OT+DG clash",
       };
-      return labels[text] || mode;
+      return labels[text] || token;
+    }
+
+    function formatScfPattern(mode) {
+      return compactScfToken(mode);
     }
 
     function formatScfDiagnosticMode(mode) {
-      const text = String(mode || "").trim().toLowerCase();
-      if (!text) return "-";
-      const labels = {
-        ot_in_progress: "OT in progress",
-        ot_normal: "OT normal",
-        ot_slow: "OT slow",
-        ot_energy_rise: "OT energy rise",
-        ot_density_stagnation: "OT density stagnation",
-        ot_density_oscillation: "OT density oscillation",
-        ot_not_converged: "OT not converged",
-        diag_in_progress: "DIAG in progress",
-        diag_direct_converged: "DIAG direct convergence",
-        diag_oscillatory_converging: "DIAG oscillatory convergence",
-        diag_oscillatory_diverging: "DIAG oscillation growth",
-        diag_slow: "DIAG slow",
-        diag_charge_sloshing: "Charge sloshing",
-        diag_not_converged: "DIAG not converged",
-        scf_method_conflict: "Method conflict",
-      };
-      return labels[text] || mode;
+      return compactScfToken(mode);
     }
 
     function renderProgressBar(label, fraction, primary, secondary, color) {
@@ -4007,7 +4337,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group">
           <span class="form-label">${escapeHtml(label)}</span>
           <div style="display:flex; justify-content:space-between; gap:12px; margin-bottom:8px; font-size:13px">
-            <strong>${escapeHtml(primary || "-")}</strong>
+            <strong class="run-progress-primary">${escapeHtml(primary || "-")}</strong>
             <span class="muted">${escapeHtml(secondary || "-")}</span>
           </div>
           <div style="height:10px; border-radius:999px; background:var(--progress-track-bg); overflow:hidden">
@@ -4023,14 +4353,36 @@ DASHBOARD_HTML = """<!doctype html>
       return text.replace("T", " ").replace("Z", "").slice(0, 19) || text;
     }
 
+    function renderInfoToggle(content, label = "查看说明", options = {}) {
+      const htmlMode = Boolean(options?.html);
+      const raw = htmlMode ? String(content || "").trim() : String(content || "").trim();
+      if (!raw) return "";
+      const bodyClass = ["run-key-help-body", options?.wide ? "wide" : "", options?.className || ""].filter(Boolean).join(" ");
+      const body = htmlMode ? raw : escapeHtml(raw);
+      return `
+        <details class="run-key-help">
+          <summary aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">!</summary>
+          <div class="${escapeHtml(bodyClass)}">${body}</div>
+        </details>
+      `;
+    }
+
     function renderRunKeyItem(label, value, caption = "", options = {}) {
       const tone = String(options?.tone || "").trim().toLowerCase();
+      const valueClass = [
+        "run-key-value",
+        options?.mono ? "run-key-value-mono" : "",
+        options?.emphasis ? "run-key-value-emphasis" : "",
+      ].filter(Boolean).join(" ");
       const itemClass = ["run-key-item", tone ? `run-key-item-${tone}` : ""].filter(Boolean).join(" ");
+      const helpToggle = caption ? renderInfoToggle(caption, `${label} 说明`) : "";
       return `
         <div class="${escapeHtml(itemClass)}">
-          <span class="form-label">${escapeHtml(label)}</span>
-          <div class="run-key-value">${escapeHtml(value || "-")}</div>
-          ${caption ? `<div class="run-key-caption">${escapeHtml(caption)}</div>` : ""}
+          <div class="run-key-item-head">
+            <span class="form-label">${escapeHtml(label)}</span>
+            ${helpToggle}
+          </div>
+          <div class="${escapeHtml(valueClass)}">${escapeHtml(value || "-")}</div>
         </div>
       `;
     }
@@ -4045,15 +4397,17 @@ DASHBOARD_HTML = """<!doctype html>
       return Boolean(text && text !== "-" && text !== "- / -" && text !== "undefined" && text !== "null");
     }
 
-    function renderRunKeyGridFromEntries(entries, emptyText = "No structured data yet.") {
+    function renderRunKeyGridFromEntries(entries, emptyText = "No structured data yet.", gridOptions = {}) {
+      const baseItemOptions = gridOptions?.itemOptions && typeof gridOptions.itemOptions === "object" ? gridOptions.itemOptions : {};
       const items = (entries || [])
         .filter((entry) => Array.isArray(entry) && entry.length >= 2 && (hasDisplayValue(entry[1]) || Boolean(entry[3]?.showWhenEmpty)))
         .map(([label, value, caption, options]) => {
           const displayValue = hasDisplayValue(value) ? String(value) : "-";
-          return renderRunKeyItem(label, displayValue, caption ? String(caption) : "", options || {});
+          return renderRunKeyItem(label, displayValue, caption ? String(caption) : "", {...baseItemOptions, ...(options || {})});
         });
+      const gridClass = ["run-key-grid", gridOptions?.className || ""].filter(Boolean).join(" ");
       return items.length
-        ? `<div class="run-key-grid">${items.join("")}</div>`
+        ? `<div class="${escapeHtml(gridClass)}">${items.join("")}</div>`
         : `<div class="muted">${escapeHtml(emptyText)}</div>`;
     }
 
@@ -4072,10 +4426,10 @@ DASHBOARD_HTML = """<!doctype html>
     function formatWhyStatus(value) {
       const text = String(value || "").trim().toLowerCase();
       const labels = {
-        watch: "继续观察",
-        warning: "需要处理",
-        healthy: "情况正常",
-        failed: "已失败",
+        watch: "Watch",
+        warning: "Act",
+        healthy: "OK",
+        failed: "Fail",
       };
       return labels[text] || value || "-";
     }
@@ -4184,7 +4538,7 @@ DASHBOARD_HTML = """<!doctype html>
       if (!value || typeof value !== "object") return "-";
       const entries = Object.entries(value)
         .filter(([key, count]) => String(key || "").trim() && hasDisplayValue(count))
-        .map(([key, count]) => `${key}: ${count}`);
+        .map(([key, count]) => `${compactScfToken(key)} x${count}`);
       return entries.length ? entries.join(" · ") : "-";
     }
 
@@ -4208,12 +4562,17 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderDiagnosticInterpretation(title, formula, explanation, conclusion) {
       if (!formula && !explanation && !conclusion) return "";
+      const detailRows = [];
+      if (explanation) detailRows.push(`<div class="muted">${escapeHtml(explanation)}</div>`);
+      if (conclusion) detailRows.push(`<div>${escapeHtml(conclusion)}</div>`);
+      const helpToggle = renderInfoToggle(detailRows.join(""), `${title} 说明`, {html: true, wide: true});
       return `
         <div class="run-reason-item">
-          <div class="run-summary-kicker">${escapeHtml(title)}</div>
-          ${formula ? `<div style="font-weight:700; line-height:1.5;">${escapeHtml(formula)}</div>` : ""}
-          ${explanation ? `<div class="muted" style="font-size:13px; line-height:1.6;">${escapeHtml(explanation)}</div>` : ""}
-          ${conclusion ? `<div style="line-height:1.6;">${escapeHtml(conclusion)}</div>` : ""}
+          <div class="run-reason-head">
+            <div class="run-summary-kicker">${escapeHtml(title)}</div>
+            ${helpToggle}
+          </div>
+          ${formula ? `<div class="run-reason-formula">${escapeHtml(formula)}</div>` : ""}
         </div>
       `;
     }
@@ -4388,7 +4747,7 @@ DASHBOARD_HTML = """<!doctype html>
           summary: preview,
           content: `
             ${diagnosticInterpretation(diag, id)}
-            ${renderRunKeyGridFromEntries(visible, "")}
+            ${renderRunKeyGridFromEntries(visible, "", {className: "run-key-grid-technical"})}
           `,
         });
       };
@@ -4527,12 +4886,18 @@ DASHBOARD_HTML = """<!doctype html>
               : "");
           const cards = entries.map((entry) => `
             <div class="run-reason-item">
-              <div class="run-summary-kicker">${escapeHtml(formatWhyStatus(String(entry.status || "watch")))}</div>
-              <div style="font-weight:700; line-height:1.5;">${escapeHtml(String(entry.title || "-"))}</div>
-              ${entry.summary ? `<div style="line-height:1.5;">${escapeHtml(String(entry.summary))}</div>` : ""}
-              ${entry.evidence ? `<div class="muted" style="font-size:13px; line-height:1.6;"><strong>Evidence:</strong> ${escapeHtml(String(entry.evidence))}</div>` : ""}
-              ${entry.conclusion ? `<div class="muted" style="font-size:13px; line-height:1.6;">${escapeHtml(String(entry.conclusion))}</div>` : ""}
-              ${entry.suggestion ? `<div class="muted" style="font-size:13px; line-height:1.6; white-space:pre-line;"><strong>Suggested:</strong> ${escapeHtml(String(entry.suggestion))}</div>` : ""}
+              <div class="run-reason-head">
+                <div>
+                  <div class="run-summary-kicker">${escapeHtml(formatWhyStatus(String(entry.status || "watch")))}</div>
+                  <div style="font-weight:700; line-height:1.5;">${escapeHtml(String(entry.title || "-"))}</div>
+                </div>
+                ${renderInfoToggle([
+                  entry.summary ? `<div>${escapeHtml(String(entry.summary))}</div>` : "",
+                  entry.evidence ? `<div class="muted"><strong>Evidence:</strong> ${escapeHtml(String(entry.evidence))}</div>` : "",
+                  entry.conclusion ? `<div class="muted">${escapeHtml(String(entry.conclusion))}</div>` : "",
+                  entry.suggestion ? `<div class="muted" style="white-space:pre-line;"><strong>Suggested:</strong> ${escapeHtml(String(entry.suggestion))}</div>` : "",
+                ].filter(Boolean).join(""), `${String(entry.title || "诊断")} 说明`, {html: true, wide: true})}
+              </div>
             </div>
           `).join("");
           return {
@@ -4594,10 +4959,10 @@ DASHBOARD_HTML = """<!doctype html>
       const content = `
         ${summaryLinkHtml}
         ${summaryMetricsHtml}
-        ${renderRunDetailSection("analysis-tables-inner", "Tables", "Structured tables exported by the analysis pipeline.", renderAnalysisLinks(runId, tablePaths, "table"), true)}
-        ${renderRunDetailSection("analysis-plots-inner", "Plots", "PNG outputs generated from task_spec.post_analysis.", plotsPreviewHtml, true)}
+        ${renderRunDetailSection("analysis-tables-inner", "Tables", "Structured tables exported by the analysis pipeline.", renderAnalysisLinks(runId, tablePaths, "table"), false)}
+        ${renderRunDetailSection("analysis-plots-inner", "Plots", "PNG outputs generated from task_spec.post_analysis.", plotsPreviewHtml, false)}
       `;
-      return renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, true);
+      return renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, false);
     }
 
     function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false) {
@@ -4607,7 +4972,7 @@ DASHBOARD_HTML = """<!doctype html>
           <button class="run-detail-section-toggle" type="button" data-run-detail-action="toggle-section" data-section-id="${escapeHtml(sectionId)}" aria-expanded="${open ? "true" : "false"}">
             <span class="run-detail-section-heading">
               <strong>${escapeHtml(title)}</strong>
-              <span class="run-detail-section-meta">${escapeHtml(summary)}</span>
+              ${summary ? `<span class="run-detail-section-meta">${escapeHtml(summary)}</span>` : ""}
             </span>
             <span class="run-detail-section-indicator">${open ? "收起" : "展开"}</span>
           </button>
@@ -4619,6 +4984,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderRunDetailTabs(tabs, activeTabId) {
       if (!Array.isArray(tabs) || !tabs.length) return "";
       const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const summaryToggle = active.summary ? renderInfoToggle(active.summary, `${active.label} 说明`) : "";
       const buttons = tabs.map((item) => `
         <button
           class="run-detail-tab${item.id === active.id ? " active" : ""}"
@@ -4631,8 +4997,10 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="run-detail-tabs">
           <div class="run-detail-tab-bar">${buttons}</div>
           <div class="run-detail-tab-panel">
-            <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
-            <div class="run-summary-meta">${escapeHtml(active.summary || "")}</div>
+            <div class="run-detail-tab-head">
+              <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
+              ${summaryToggle}
+            </div>
             ${active.content}
           </div>
         </div>
@@ -4642,6 +5010,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderDiagnosticsTabs(tabs, activeTabId) {
       if (!Array.isArray(tabs) || !tabs.length) return "";
       const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const summaryToggle = active.summary ? renderInfoToggle(active.summary, `${active.label} 说明`) : "";
       const buttons = tabs.map((item) => `
         <button
           class="run-detail-tab${item.id === active.id ? " active" : ""}"
@@ -4654,8 +5023,10 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="run-detail-tabs">
           <div class="run-detail-tab-bar">${buttons}</div>
           <div class="run-detail-tab-panel">
-            <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
-            <div class="run-summary-meta">${escapeHtml(active.summary || "")}</div>
+            <div class="run-detail-tab-head">
+              <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
+              ${summaryToggle}
+            </div>
             ${active.content}
           </div>
         </div>
@@ -4665,6 +5036,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderElectronicTabs(tabs, activeTabId) {
       if (!Array.isArray(tabs) || !tabs.length) return "";
       const active = tabs.find(item => item.id === activeTabId) || tabs[0];
+      const summaryToggle = active.summary ? renderInfoToggle(active.summary, `${active.label} 说明`) : "";
       const buttons = tabs.map((item) => `
         <button
           class="run-detail-tab${item.id === active.id ? " active" : ""}"
@@ -4677,7 +5049,10 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="run-detail-tabs">
           <div class="run-detail-tab-bar">${buttons}</div>
           <div class="run-detail-tab-panel">
-            ${active.summary ? `<div class="run-summary-meta">${escapeHtml(active.summary)}</div>` : ""}
+            <div class="run-detail-tab-head">
+              <div class="run-summary-kicker">${escapeHtml(active.label)}</div>
+              ${summaryToggle}
+            </div>
             ${active.content}
           </div>
         </div>
@@ -4706,6 +5081,8 @@ DASHBOARD_HTML = """<!doctype html>
         : {};
       const actionButtons = [];
       const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
+      const encodedAttemptIndex = escapeHtml(encodeDataValue(String(currentAttemptIndex)));
+      const deletedAttempts = Array.isArray(detail.deleted_attempts || run.deleted_attempts) ? (detail.deleted_attempts || run.deleted_attempts) : [];
       if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="submit">批准提交</button>`);
       if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="retry">批准重试</button>`);
       if (pending?.action === "retry") actionButtons.push(
@@ -4721,7 +5098,7 @@ DASHBOARD_HTML = """<!doctype html>
         actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "刷新分析" : "运行分析"}</button>`);
       }
       if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
-      actionButtons.push(`<button class="button danger" data-run-detail-action="delete" data-run-id="${encodedRunId}">删除本次尝试</button>`);
+      actionButtons.push(`<button class="button danger" data-run-detail-action="delete-attempt" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}">删除本次尝试</button>`);
       const healthDecision = live.health_decision && typeof live.health_decision === "object" ? live.health_decision : {};
       const electronicProgress = live.electronic_progress && typeof live.electronic_progress === "object" ? live.electronic_progress : {};
       const ionicProgress = live.ionic_progress && typeof live.ionic_progress === "object" ? live.ionic_progress : {};
@@ -4869,9 +5246,10 @@ DASHBOARD_HTML = """<!doctype html>
       const mainProgressTitle = mainProgressKind === "ionic"
         ? (vibrationalTask ? "Displacement Progress" : "Ionic Progress")
         : (mainProgressKind === "electronic" ? "电子收敛进度" : (mainProgressKind === "artifacts" ? "Artifact Readiness" : "Main Progress"));
-      const mainProgressSummary = progressKind === "none"
-        ? "No structured progress yet."
-        : `${mainProgressTitle} · ${progressPrimary}`;
+      const mainProgressMeta = /^-?\\d+(?:\\.\\d+)?%$/.test(String(progressSecondary || "").trim())
+        ? ""
+        : `${mainProgressTitle} · ${progressSecondary}`;
+      const mainProgressSummary = "";
       const runtimeTotal = Number(live.estimated_total_runtime_seconds || 0);
       const runtimeRemaining = Number(live.estimated_remaining_seconds || 0);
       const runtimeElapsed = runtimeTotal > 0 ? Math.max(runtimeTotal - runtimeRemaining, 0) : null;
@@ -4888,8 +5266,8 @@ DASHBOARD_HTML = """<!doctype html>
       const queueLabel = `${run.queue || "-"} / ${String(run.ppn || "-")}`;
       const updatedAt = formatTimestamp(run.updated_at || live.last_progress_at || run.created_at);
       const createdAt = formatTimestamp(run.created_at);
-      const approvalLabel = pending ? `待处理：${pending.action === "retry" ? "重试" : "提交"}` : "无待处理审批";
-      const importedLabel = run.is_imported ? "是" : "否";
+      const approvalLabel = pending ? `Pending: ${pending.action === "retry" ? "Retry" : "Submit"}` : "No Pending Approval";
+      const importedLabel = run.is_imported ? "Yes" : "No";
       const artifactSummary = artifactReadiness.required_count != null
         ? `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? 0} / ${artifactReadiness.required_count} ready`
         : (artifacts.length
@@ -4903,22 +5281,22 @@ DASHBOARD_HTML = """<!doctype html>
       const summaryCards = [
         `
           <div class="run-summary-card" style="background:${bannerStyle.bg}; border-color:${bannerStyle.border}; color:${bannerStyle.text}">
-            <div class="run-summary-kicker">建议动作</div>
+            <div class="run-summary-kicker">Recommendation</div>
             <div class="run-summary-value">${escapeHtml(recommendationText)}</div>
             <div class="run-summary-meta">${escapeHtml(healthText)}</div>
           </div>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">主要进度</div>
+            <div class="run-summary-kicker">Main Progress</div>
             <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
-            <div class="run-summary-meta">${escapeHtml(`${mainProgressTitle} · ${progressSecondary}`)}</div>
+            ${mainProgressMeta ? `<div class="run-summary-meta">${escapeHtml(mainProgressMeta)}</div>` : ""}
             ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "var(--progress-main-color)")}
           </div>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">${runtimeTotal > 0 ? "程序耗时 / ETA" : "当前阶段"}</div>
+            <div class="run-summary-kicker">${runtimeTotal > 0 ? "Runtime / ETA" : "Current Phase"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
             <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
             ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "var(--progress-runtime-color)") : ""}
@@ -4926,7 +5304,7 @@ DASHBOARD_HTML = """<!doctype html>
         `,
         `
           <div class="run-summary-card">
-            <div class="run-summary-kicker">调度器</div>
+            <div class="run-summary-kicker">Scheduler</div>
             <div class="run-summary-value">${escapeHtml(schedulerPrimary || "-")}</div>
             <div class="run-summary-meta">${escapeHtml(`Job ${jobLabel} · Queue / PPN ${queueLabel}`)}</div>
             <div class="run-summary-meta">${escapeHtml(`Updated ${updatedAt}`)}</div>
@@ -4935,7 +5313,7 @@ DASHBOARD_HTML = """<!doctype html>
       ].join("");
 
       const metadataContent = `
-        <div class="run-key-grid">
+        <div class="run-key-grid run-meta-grid">
           ${renderRunKeyItem("Run ID", run.run_id || "-")}
           ${renderRunKeyItem("当前尝试", String(currentAttemptIndex))}
           ${renderRunKeyItem("监控器", live.monitor_title || "-")}
@@ -4974,10 +5352,23 @@ DASHBOARD_HTML = """<!doctype html>
         ? `<div class="run-key-grid">${attempts.map((item) => renderWhyItem({
             title: `第 ${Number(item?.attempt_index ?? 0)} 代`,
             measured: `${displayRunStatus(Number(item?.attempt_index) === currentAttemptIndex ? run.status : (item?.status || ""))} · ${retryActionLabel(String(item?.retry_action_type || item?.startup_capability || (Number(item?.attempt_index) === 0 ? "rerun_fresh" : "")))}`,
-            detail: `远端目录：${item?.remote_dir || "-"}\nJob ID：${item?.job_id || "-"}\n重试原因：${retryReasonLabel(String(item?.retry_reason || ""))}\n轨迹拼接：${stitchCapabilityLabel(String(item?.stitch_capability || ""))}`,
+            detail: `Remote Dir: ${item?.remote_dir || "-"}\nJob ID: ${item?.job_id || "-"}\nRetry Reason: ${retryReasonLabel(String(item?.retry_reason || ""))}\nStitch: ${stitchCapabilityLabel(String(item?.stitch_capability || ""))}`,
             status: Number(item?.attempt_index) === currentAttemptIndex ? "primary" : "watch",
           })).join("")}</div>`
         : "<div class='muted'>暂无尝试历史。</div>";
+      const deletedAttemptCardsHtml = deletedAttempts.length
+        ? `<div class="run-key-grid">${deletedAttempts.map((item) => `
+            <div class="data-card">
+              <div class="data-label">已删除 Attempt</div>
+              <div class="target-name" style="margin-top: 8px;">${escapeHtml(`A${Number(item?.attempt_index ?? 0)}`)}</div>
+              <div class="data-caption" style="margin-top: 8px;">${escapeHtml(`删除时间：${formatTimestamp(item?.deleted_at)}`)}</div>
+              <div class="data-caption" style="margin-top: 4px;">${escapeHtml(`远端目录：${item?.remote_dir || "-"}`)}</div>
+              <div class="submit-actions" style="margin-top: 12px;">
+                <button class="button small" type="button" data-run-detail-action="restore-attempt" data-run-id="${encodedRunId}" data-attempt-index="${escapeHtml(encodeDataValue(String(item?.attempt_index ?? 0)))}">恢复</button>
+              </div>
+            </div>
+          `).join("")}</div>`
+        : "";
       const fileAvailability = retryAssessment.file_availability && typeof retryAssessment.file_availability === "object"
         ? retryAssessment.file_availability
         : (currentAttempt.file_availability || cp2kMeta.file_availability || {});
@@ -5025,14 +5416,16 @@ DASHBOARD_HTML = """<!doctype html>
                 ["Completed / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
                 ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
-              "暂无位移进度数据。"
+              "暂无位移进度数据。",
+              {className: "run-key-grid-technical"}
             )
           : renderRunKeyGridFromEntries(
               [
                 ["Current / Target", `${formatNumeric(ionicProgress.current_step, 0)} / ${formatNumeric(ionicProgress.target_steps, 0)}`],
                 ["ETA", formatSeconds(live.estimated_remaining_seconds)],
               ],
-              "暂无离子进度数据。"
+              "暂无离子进度数据。",
+              {className: "run-key-grid-technical"}
             ))
         : (mainProgressKind === "electronic"
           ? renderRunKeyGridFromEntries(
@@ -5040,7 +5433,8 @@ DASHBOARD_HTML = """<!doctype html>
                 ["Current SCF / Limit", `${formatNumeric(electronicProgress.scf_iteration, 0)} / ${formatNumeric(electronicProgress.scf_iteration_limit, 0)}`],
                 ["Method", electronicProgress.scf_method],
               ],
-              "暂无电子收敛进度数据。"
+              "暂无电子收敛进度数据。",
+              {className: "run-key-grid-technical"}
             )
           : (mainProgressKind === "artifacts"
             ? renderRunKeyGridFromEntries(
@@ -5048,7 +5442,8 @@ DASHBOARD_HTML = """<!doctype html>
                   ["Required Ready", `${artifactReadiness.required_ready_count ?? artifactReadiness.ready_count ?? "-"} / ${artifactReadiness.required_count ?? "-"}`],
                   ["Preview Ready", `${artifactReadiness.preview_ready_count ?? "-"} / ${artifactReadiness.previewable_required_count ?? "-"}`],
                 ],
-                "暂无产物就绪度数据。"
+                "暂无产物就绪度数据。",
+                {className: "run-key-grid-technical"}
               )
             : `<div class="muted">暂无结构化进度。</div>`));
       const mainProgressContent = `
@@ -5111,7 +5506,8 @@ DASHBOARD_HTML = """<!doctype html>
           ["最近一轮结果", showCompletedScfStatus ? formatScfStatus(electronicProgress.last_scf_status, electronicProgress.inner_scf_max_hit_count, electronicProgress.last_inner_loop_max_steps) : null, "这里只显示已经走到明确结果的最近一轮，例如 Converged、Not converged、Inner MAX_SCF hit。对正在跑的任务，更该优先看迭代数、接近上限比例和未收敛轮数。", {tone: statusTone}],
           ["后期 SCF 再次变难", formatConvergenceFlag(electronicProgress.scf_late_rise_detected), "优化后期 SCF 是否又重新变难。对几何优化来说，这是很有用的早期预警。", {tone: lateRiseDetected ? "warning" : "primary"}],
         ],
-        "暂无关键 SCF 信号。"
+        "暂无关键 SCF 信号。",
+        {className: "run-key-grid-technical"}
       );
       const electronicDiagnosticGrid = renderRunKeyGridFromEntries(
         [
@@ -5132,7 +5528,8 @@ DASHBOARD_HTML = """<!doctype html>
           ["最近 dE (a.u.)", formatNumeric(electronicProgress.last_scf_energy_delta, 8), "最近一轮 SCF 最后一次电子能量变化，用来判断它是在平稳下降、振荡，还是反弹。"],
           ["当前总能量 (a.u.)", formatNumeric(electronicProgress.energy_current_au, 6), "当前总能量，更多是上下文值，本身不是主要的 SCF 健康评分。"],
         ],
-        "暂无 SCF 诊断信号。"
+        "暂无 SCF 诊断信号。",
+        {className: "run-key-grid-technical"}
       );
       const electronicParameterGrid = renderRunKeyGridFromEntries(
         [
@@ -5147,7 +5544,8 @@ DASHBOARD_HTML = """<!doctype html>
           ["DIAG 混合强度 (ALPHA)", formatNumeric(electronicProgress.diag_alpha, 3), "对角化 mixing 的激进程度。太大容易振荡，太小则可能过慢。", {showWhenEmpty: showDiagParameterBlock}],
           ["DIAG 历史缓冲", formatNumeric(electronicProgress.diag_nbuffer, 0), "对角化 mixing 的历史缓冲长度。太小会让 charge sloshing 更难压住。", {showWhenEmpty: showDiagParameterBlock}],
         ],
-        "暂无 SCF 参数上下文。"
+        "暂无 SCF 参数上下文。",
+        {className: "run-key-grid-technical"}
       );
       const electronicTabs = [
         {id: "focus", label: "重点", summary: "先看是否卡住、接近上限或已经出问题。", content: electronicFocusGrid},
@@ -5174,7 +5572,8 @@ DASHBOARD_HTML = """<!doctype html>
               ["Gibbs (kJ/mol)", formatNumeric(live.gibbs_free_energy_kj_mol, 3)],
             ]
           : null,
-        vibrationalTask ? "当前尝试暂无位移信号。" : "当前尝试暂无离子进度信号。"
+        vibrationalTask ? "当前尝试暂无位移信号。" : "当前尝试暂无离子进度信号。",
+        {className: "run-key-grid-technical"}
       );
       const optimizationIonicContent = !vibrationalTask ? `
         ${renderOptimizationStatusSummary(ionicProgress, curves)}
@@ -5191,7 +5590,8 @@ DASHBOARD_HTML = """<!doctype html>
             ["Est. Remaining Steps", formatNumeric(ionicProgress.remaining_steps_estimate, 1)],
             ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
           ],
-          "当前尝试暂无离子进度信号。"
+          "当前尝试暂无离子进度信号。",
+          {className: "run-key-grid-technical"}
         )}
         ${renderOptimizationStatusCard(ionicProgress, curves)}
         ${renderOptimizationConvergenceChart(curves, ionicProgress)}
@@ -5206,7 +5606,8 @@ DASHBOARD_HTML = """<!doctype html>
           ["All Required Ready", artifactReadiness.all_required_ready === true ? "yes" : (artifactReadiness.all_required_ready === false ? "no" : null)],
           ["Progress", hasDisplayValue(artifactReadiness.progress_percent) ? `${formatNumeric(artifactReadiness.progress_percent, 1)}%` : null],
         ],
-        "当前尝试暂无产物就绪信号。"
+        "当前尝试暂无产物就绪信号。",
+        {className: "run-key-grid-technical"}
       );
       const artifactItemsHtml = artifacts.length
         ? `<div class="run-key-grid">${artifacts.map(renderMonitorArtifactItem).join("")}</div>`
@@ -5253,57 +5654,75 @@ DASHBOARD_HTML = """<!doctype html>
           </table>
         </div>
       ` : `<div class="muted">当前尝试还没有记录步数据。</div>`;
-      const decisionSection = renderRunDetailSection("decision", "原因判断", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, true);
-      const mainProgressSection = renderRunDetailSection("main-progress", "主要进度", mainProgressSummary, mainProgressContent, true);
+      const decisionSection = renderRunDetailSection("decision", "Decision", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, false);
+      const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false);
       const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
         ? renderRunDetailSection("electronic", "SCF", "", electronicContent, false)
         : "";
       const ionicSection = ionicProgress.available
-        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", ionicContentFinal, false)
+        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", "", ionicContentFinal, false)
         : "";
       const artifactSection = (artifactReadiness.available || artifacts.length)
-        ? renderRunDetailSection("artifacts", "产物", artifactSummary, artifactContent, false)
+        ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
         : "";
-      const diagnosticsSection = renderRunDetailSection("diagnostics", "诊断", hasLive ? "诊断证据、解释和阅读提示。" : "暂无诊断。", diagnosticsContent, false);
+      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", "", diagnosticsContent, false);
       const liveCurvesSection = supportsLiveCurves
-        ? renderRunDetailSection("live-curves", "实时曲线", "结构化能量、力、SCF 与热力学趋势。", curveChartsHtml, false)
+        ? renderRunDetailSection("live-curves", "Live Curves", "", curveChartsHtml, false)
         : "";
       const recentStepsSection = supportsStepMetrics
-        ? renderRunDetailSection("recent-steps", "最近步进", stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", stepTable, false)
+        ? renderRunDetailSection("recent-steps", "Recent Steps", stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", stepTable, false)
         : "";
       const detailTabs = [
         (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "SCF", summary: "", content: electronicContent} : null,
         ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", content: ionicContentFinal} : null,
-        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "产物", summary: artifactSummary, content: artifactContent} : null,
-        hasLive ? {id: "diagnostics", label: "诊断", summary: "诊断证据、解释和阅读提示。", content: diagnosticsContent} : null,
-        supportsLiveCurves ? {id: "curves", label: "实时曲线", summary: "结构化能量、力、SCF 与热力学趋势。", content: curveChartsHtml} : null,
-        supportsStepMetrics ? {id: "steps", label: "最近步进", summary: stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", content: stepTable} : null,
+        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
+        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "诊断证据、解释和阅读提示。", content: diagnosticsContent} : null,
+        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "", content: curveChartsHtml} : null,
+        supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", content: stepTable} : null,
       ].filter(Boolean);
       const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())
         ? (geometryOptimizationTask ? "ionic" : "diagnostics")
         : (mainProgressKind === "electronic" ? "electronic" : (mainProgressKind === "artifacts" ? "artifacts" : "ionic"));
       const activeDetailTab = getRunDetailTab(defaultDetailTab, detailTabs);
       const detailTabsPanel = renderRunDetailTabs(detailTabs, activeDetailTab);
-      const restartSection = renderRunDetailSection(
-        "restart",
-        "续跑留痕",
-        Object.keys(cp2kMeta || {}).length
-          ? "恢复策略、重试代次与关键续接文件。"
-          : "暂无续跑留痕。",
-        restartContent,
+      const attemptsRestartSummaryParts = [];
+      if (attempts.length) attemptsRestartSummaryParts.push(`${attempts.length} attempts`);
+      if (Object.keys(cp2kMeta || {}).length) attemptsRestartSummaryParts.push("restart trace");
+      if (deletedAttempts.length) attemptsRestartSummaryParts.push(`${deletedAttempts.length} deleted`);
+      const attemptsRestartContent = `
+        <div class="run-detail-columns">
+          <div class="run-detail-column">
+            <div class="run-summary-kicker">Attempts</div>
+            ${attemptCardsHtml}
+          </div>
+          <div class="run-detail-column">
+            <div class="run-summary-kicker">Restart Trace</div>
+            ${restartContent}
+          </div>
+        </div>
+        ${deletedAttempts.length ? `
+          <details class="run-inline-details">
+            <summary>
+              <span class="run-summary-kicker">Deleted Attempts</span>
+              <span class="run-detail-subgroup-summary">${deletedAttempts.length} item(s) in local trash</span>
+            </summary>
+            <div class="run-inline-details-body">${deletedAttemptCardsHtml}</div>
+          </details>
+        ` : ""}
+      `;
+      const attemptsRestartSection = renderRunDetailSection(
+        "attempts-restart",
+        "Attempts & Restart",
+        attemptsRestartSummaryParts.join(" · ") || "No attempt history yet.",
+        attemptsRestartContent,
         false
       );
-      const attemptSection = renderRunDetailSection("attempt-history", "尝试历史", "当前尝试与历史尝试摘要。", attemptCardsHtml, false);
-      const fileRoleSection = renderRunDetailSection("file-roles", "文件能力", "本次重试依赖哪些关键文件，以及分析/拼接能力。", fileCapabilityContent, false);
       const html = `
         <div class="run-detail-header">
           <div class="run-detail-title">
             ${mobileBackButton}
-            <div class="run-summary-kicker">任务概览</div>
+            <div class="run-summary-kicker">Overview</div>
             <h3>${escapeHtml(headerTitle)}</h3>
-            <div class="run-detail-meta-line">${escapeHtml(projectName)}</div>
-            <div class="run-detail-meta-line">${escapeHtml(`${String(run.software || "-").toUpperCase()} · ${run.target || "-"}`)}</div>
-            <div class="run-detail-meta-line">${escapeHtml(live.monitor_title || "Structured monitor")}</div>
           </div>
           <div class="run-detail-action-group">
             <span class="status-pill ${statusPillClass(run.status)}">${escapeHtml(shownStatus)}</span>
@@ -5312,25 +5731,34 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
         <div class="run-summary-grid">${summaryCards}</div>
         ${decisionSection}
-        ${mainProgressSection}
+        <!-- ${mainProgressSection} Hidden to save vertical space -->
         ${detailTabsPanel}
-        ${attemptSection}
-        ${fileRoleSection}
+        ${attemptsRestartSection}
         ${renderAnalysisSection(run.run_id || "", analysis)}
-        ${restartSection}
-        ${renderRunDetailSection("run-meta", "任务元数据", "任务标识、来源、时间戳与静态上下文。", metadataContent, false)}
+        ${renderRunDetailSection("run-meta", "Run Metadata", "任务标识、来源、时间戳与静态上下文。", metadataContent, false)}
       `;
       updateElementHTML(els.runDetail, html);
     }
 
-    function setRunImportResult(kind, message) {
+    function setRunImportResult(kind, message, actions) {
       if (!message) {
         els.runImportResult.className = "submit-result hidden";
         els.runImportResult.textContent = "";
         return;
       }
       els.runImportResult.className = kind ? `submit-result ${kind}` : "submit-result";
-      els.runImportResult.textContent = message;
+      const actionButtons = Array.isArray(actions) && actions.length
+        ? `<div class="submit-actions" style="margin-top: 12px;">${actions.map((item) => `
+            <button
+              class="button small"
+              type="button"
+              data-run-result-action="${escapeHtml(item.action || "")}"
+              data-run-id="${escapeHtml(encodeDataValue(String(item.runId || "")))}"
+              data-attempt-index="${escapeHtml(encodeDataValue(String(item.attemptIndex ?? "")))}"
+            >${escapeHtml(item.label || "执行")}</button>
+          `).join("")}</div>`
+        : "";
+      updateElementHTML(els.runImportResult, `<div>${escapeHtml(String(message)).replace(/\\n/g, "<br>")}</div>${actionButtons}`);
     }
 
     function toggleRunImportForm(forceOpen) {
@@ -5416,7 +5844,7 @@ DASHBOARD_HTML = """<!doctype html>
       return `${subject}\n\nThis only removes local tracking and local downloaded/generated files.\nThe remote job and the remote directory will not be touched.`;
     }
 
-    async function deleteRunAttempt(runId) {
+    async function deleteLocalRun(runId) {
       try {
         const run = findRun(runId);
         if (!run) return;
@@ -5434,6 +5862,54 @@ DASHBOARD_HTML = """<!doctype html>
         if (!res.ok) throw new Error(payload.error || `Failed to delete ${runId}`);
         setRunImportResult("success", `Deleted local attempt\nRun ID: ${runId}`);
         await loadRuns({preferredRunId: nextRunId, clearSelection: deletedSelected && !sibling});
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      }
+    }
+
+    async function deleteRunAttempt(runId, attemptIndex) {
+      try {
+        const numericAttemptIndex = Number(attemptIndex);
+        if (!Number.isFinite(numericAttemptIndex)) return;
+        const run = findRun(runId);
+        if (!run) return;
+        if (!window.confirm(runDeleteMessage(`Move local attempt A${numericAttemptIndex} of ${runId} to trash?`) + `\n\nYou can restore it later from this run detail.`)) return;
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/attempt-delete`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({attempt_index: numericAttemptIndex}),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to delete attempt A${numericAttemptIndex}`);
+        const nextAttemptIndex = Number(payload.current_attempt_index ?? state.selectedRunAttemptIndex ?? 0);
+        state.selectedRunAttemptIndex = Number.isFinite(nextAttemptIndex) ? nextAttemptIndex : 0;
+        setRunImportResult(
+          "success",
+          `Moved local attempt A${numericAttemptIndex} to trash\nRun ID: ${runId}`,
+          [{action: "restore-attempt", label: "Undo", runId, attemptIndex: numericAttemptIndex}],
+        );
+        await loadRuns({preferredRunId: runId});
+        await loadRunDetail(runId, {attemptIndex: state.selectedRunAttemptIndex});
+      } catch (err) {
+        setRunImportResult("error", String(err));
+      }
+    }
+
+    async function restoreDeletedAttempt(runId, attemptIndex) {
+      try {
+        const numericAttemptIndex = Number(attemptIndex);
+        if (!Number.isFinite(numericAttemptIndex)) return;
+        const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/attempt-restore`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({attempt_index: numericAttemptIndex}),
+        });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload.error || `Failed to restore attempt A${numericAttemptIndex}`);
+        state.selectedRunAttemptIndex = numericAttemptIndex;
+        setRunImportResult("success", `Restored local attempt A${numericAttemptIndex}\nRun ID: ${runId}`);
+        await loadRuns({preferredRunId: runId});
+        await loadRunDetail(runId, {attemptIndex: numericAttemptIndex});
       } catch (err) {
         setRunImportResult("error", String(err));
       }
@@ -5802,7 +6278,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group"><span class="form-label">Default Accuracy</span>${renderPreviewValue(preview?.precision_policy ? `CUTOFF ${preview.precision_policy.cutoff_ry} Ry · REL_CUTOFF ${preview.precision_policy.rel_cutoff_ry} Ry · MAX_SCF ${preview.precision_policy.max_scf}` : "-")}</div>
         <div class="form-group"><span class="form-label">Preview Queue</span>${renderPreviewValue(preview?.queue || els.cp2kQueueSelect.value || "-")}</div>
         <div class="form-group"><span class="form-label">Preview Walltime</span>${renderPreviewValue(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div>
-      ` : `<div class="muted">Select a CP2K task to see its requirements.</div>`;
+      ` : "";
       updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
     }
 
@@ -5810,7 +6286,7 @@ DASHBOARD_HTML = """<!doctype html>
       const values = Object.keys(state.cp2kParameterValues || {}).length ? state.cp2kParameterValues : (preview?.parameter_values || {});
       const keys = cp2kParameterOrder.filter(key => Object.prototype.hasOwnProperty.call(values, key));
       if (!keys.length) {
-        updateElementHTML(els.cp2kParameterOverrideGrid, `<div class="muted">Generate a preview first to edit common CP2K parameters here.</div>`);
+        updateElementHTML(els.cp2kParameterOverrideGrid, "");
         if (els.cp2kSyncParamsButton) els.cp2kSyncParamsButton.disabled = true;
         return;
       }
@@ -6241,9 +6717,11 @@ DASHBOARD_HTML = """<!doctype html>
     function renderTargetRail() {
       const html = state.targets.map(t => {
         const active = t.name === state.selectedTarget ? " active" : "";
-        return `<button class="target-card${active}" onclick="selectTarget('${escapeHtml(t.name)}')">
+        const scheduler = String(t.scheduler || "-").toUpperCase();
+        const vpnProfile = String(t.vpn_profile || "-");
+        return `<button class="target-card${active}" type="button" data-target-name="${escapeHtml(encodeDataValue(t.name))}">
           <div class="target-name">${escapeHtml(t.name)}</div>
-          <div class="target-meta">${escapeHtml(t.scheduler.toUpperCase())} • ${escapeHtml(t.vpn_profile)}</div>
+          <div class="target-meta">${escapeHtml(scheduler)} • ${escapeHtml(vpnProfile)}</div>
         </button>`;
       }).join("");
       updateElementHTML(els.targetRail, html);
@@ -6290,6 +6768,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.selectedRunId = runId;
       state.selectedRunAttemptIndex = Number(run?.current_attempt_index ?? 0);
       state.selectedRunDetail = null;
+      state.runDetailSections = {};
       state.runDetailTab = null;
       state.runDiagnosticsTab = null;
       if (state.mobileMode) setMobileRunView("detail");
@@ -6301,6 +6780,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.selectedRunId = runId;
       state.selectedRunAttemptIndex = Number(attemptIndex);
       state.selectedRunDetail = null;
+      state.runDetailSections = {};
       state.runDetailTab = null;
       state.runDiagnosticsTab = null;
       if (state.mobileMode) setMobileRunView("detail");
@@ -6329,6 +6809,49 @@ DASHBOARD_HTML = """<!doctype html>
       if(state.timer) clearInterval(state.timer);
       if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     });
+    els.moduleButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setModuleMenuOpen(!state.moduleMenuOpen);
+    });
+    els.moduleMenu.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const actionEl = event.target.closest("[data-module-action]");
+      if (!actionEl) return;
+      const action = actionEl.dataset.moduleAction || "";
+      if (action === "toggle") {
+        toggleModuleVisibility(actionEl.dataset.moduleKey || "");
+        return;
+      }
+      if (action === "show-all") {
+        state.moduleVisibility = Object.fromEntries(moduleDefinitions.map((item) => [item.key, true]));
+        applyModuleVisibility();
+        return;
+      }
+      if (action === "defaults") {
+        state.moduleVisibility = defaultModuleVisibility();
+        applyModuleVisibility();
+      }
+    });
+    document.addEventListener("click", () => {
+      if (!state.moduleMenuOpen) return;
+      setModuleMenuOpen(false);
+    });
+    els.runImportResult.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-run-result-action]");
+      if (!target || !els.runImportResult.contains(target)) return;
+      const action = target.dataset.runResultAction || "";
+      const runId = decodeDataValue(target.dataset.runId || "");
+      const attemptIndex = decodeDataValue(target.dataset.attemptIndex || "");
+      if (action === "restore-attempt" && runId) {
+        restoreDeletedAttempt(runId, attemptIndex);
+      }
+    });
+    els.targetRail.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-target-name]");
+      if (!target || !els.targetRail.contains(target)) return;
+      const targetName = decodeDataValue(target.dataset.targetName || "");
+      if (targetName) window.selectTarget(targetName);
+    });
     els.runLocalDataOpenButton.addEventListener("click", openLocalRunsDataDir);
     els.runImportToggleButton.addEventListener("click", () => toggleRunImportForm());
     els.runImportCancelButton.addEventListener("click", () => toggleRunImportForm(false));
@@ -6339,7 +6862,7 @@ DASHBOARD_HTML = """<!doctype html>
       const action = target.dataset.runAction || "";
       if (action === "delete-run") {
         event.stopPropagation();
-        deleteRunAttempt(decodeDataValue(target.dataset.runId || ""));
+        deleteLocalRun(decodeDataValue(target.dataset.runId || ""));
         return;
       }
       if (action === "delete-group") {
@@ -6438,7 +6961,15 @@ DASHBOARD_HTML = """<!doctype html>
         return;
       }
       if (action === "delete") {
-        deleteRunAttempt(runId);
+        deleteLocalRun(runId);
+        return;
+      }
+      if (action === "delete-attempt") {
+        deleteRunAttempt(runId, decodeDataValue(target.dataset.attemptIndex || String(state.selectedRunAttemptIndex ?? 0)));
+        return;
+      }
+      if (action === "restore-attempt") {
+        restoreDeletedAttempt(runId, decodeDataValue(target.dataset.attemptIndex || ""));
       }
     });
     els.runImportSoftware.addEventListener("change", () => {
@@ -6588,6 +7119,13 @@ DASHBOARD_HTML = """<!doctype html>
     } catch (err) {
       applyRailState("expanded");
     }
+    try {
+      const savedModuleVisibility = localStorage.getItem(moduleVisibilityStorageKey);
+      state.moduleVisibility = savedModuleVisibility ? normalizeModuleVisibility(JSON.parse(savedModuleVisibility)) : defaultModuleVisibility();
+    } catch (err) {
+      state.moduleVisibility = defaultModuleVisibility();
+    }
+    applyModuleVisibility({persist: false});
 
     loadTargets().then(() => {
         applyMobileLayoutMode();
