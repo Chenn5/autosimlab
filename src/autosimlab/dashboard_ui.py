@@ -2329,7 +2329,7 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="panel-head" onclick="this.parentElement.classList.toggle('collapsed')">
             <div class="panel-title-area">
               <div class="panel-kicker">Resource Planner</div>
-              <h2>Recommendations, Nodes & Queues</h2>
+              <h2>Recommendation, Nodes & Queues</h2>
             </div>
             <div class="panel-controls"><div class="collapse-icon"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="2.5,4.5 6,8 9.5,4.5"/></svg></div></div>
           </div>
@@ -2337,35 +2337,25 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="data-card" style="margin-bottom: 16px;">
               <div class="form-grid-inner" style="margin-bottom: 8px;">
                 <div class="form-group">
-                  <span class="form-label">Dispatch Decisions</span>
-                  <div class="muted">先看当前推荐和 fallback，再往下看节点与队列细节，判断是否需要手动改队列。</div>
+                  <span class="form-label">Recommendation</span>
                 </div>
               </div>
               <div class="recommend-grid" id="recommendGrid"></div>
             </div>
-            <div class="data-card" style="margin-bottom: 16px;">
-              <div class="form-grid-inner" style="margin-bottom: 8px;">
-                <div class="form-group">
-                  <span class="form-label">Node Layout</span>
-                  <div class="muted">按当前快照归并 CPU、GPU 和 mixed 节点，便于快速判断资源分布。</div>
-                </div>
-              </div>
-              <div class="bucket-grid" id="bucketGrid"></div>
-            </div>
             <div class="data-card">
               <div class="form-grid-inner" style="margin-bottom: 8px;">
                 <div class="form-group">
-                  <span class="form-label">Queue Details</span>
-                  <div class="muted">同一面板里查看队列类型、负载和成员节点，少一次来回切换。</div>
+                  <span class="form-label">Nodes & Queues</span>
                 </div>
               </div>
-              <div class="table-container">
+              <div class="bucket-grid" id="bucketGrid"></div>
+              <div class="table-container" style="margin-top: 16px;">
                 <table>
                   <thead>
                     <tr>
                       <th>队列</th>
                       <th>类型</th>
-                      <th>作业</th>
+                      <th>负载</th>
                       <th>节点</th>
                       <th>成员节点</th>
                     </tr>
@@ -2579,7 +2569,7 @@ DASHBOARD_HTML = """<!doctype html>
       {key: "runsPanel", label: "Attempt Detail", hint: "Run detail, approvals, and monitoring.", focus: "runs", defaultVisible: true, element: els.runsPanel},
       {key: "submitPanel", label: "Prepare & Submit", hint: "Task preparation and submission flows.", focus: "submit", defaultVisible: true, element: els.submitPanel},
       {key: "templateLibraryPanel", label: "Browse & Fill Gaps", hint: "Template coverage and gap scanning.", focus: "info", defaultVisible: false, element: els.templateLibraryPanel},
-      {key: "plannerPanel", label: "Recommendations, Nodes & Queues", hint: "Resource planning and queue layout.", focus: "info", defaultVisible: true, element: els.plannerPanel},
+      {key: "plannerPanel", label: "Recommendation, Nodes & Queues", hint: "Resource planning and queue layout.", focus: "info", defaultVisible: true, element: els.plannerPanel},
     ];
 
     function applyRailState(mode) {
@@ -2891,6 +2881,57 @@ DASHBOARD_HTML = """<!doctype html>
       if (queue && queue.max_node_cpus) return String(queue.max_node_cpus);
       return fallback ? String(fallback) : "";
     };
+    const renderNameList = (names) => {
+      const items = Array.isArray(names) ? names.filter(Boolean).map((item) => String(item)) : [];
+      if (!items.length) return "-";
+      if (items.length <= 10) return items.join(", ");
+      return `${items.slice(0, 10).join(", ")}，...（另有 ${items.length - 10} 个）`;
+    };
+    const humanizeRecommendationReason = (reason) => {
+      const text = String(reason || "").trim();
+      if (!text) return "暂无建议";
+      if (text === "No snapshot yet") return "尚未拿到快照";
+      if (text === "No matching queues were detected") return "当前没有识别到匹配的队列";
+      if (text === "All matching queues look busy; this queue currently has the shortest pending backlog") {
+        return "匹配队列都比较忙，这个队列当前排队最短";
+      }
+      const availableNow = text.match(/^(\\d+) node group\\(s\\) available now \\(idle \\+ mixed\\)$/);
+      if (availableNow) return `当前还有 ${availableNow[1]} 组节点可用（idle + mixed）`;
+      return text;
+    };
+    const queueTypeLabel = (queue) => {
+      if (queue?.supports_hybrid) return "CPU+GPU";
+      if (queue?.supports_gpu) return "GPU";
+      if (Number(queue?.cpu_only_nodes || 0) > 0) return "CPU";
+      if (queue?.supports_cpu) return "CPU";
+      return "未知";
+    };
+    const resourceBucketSpecs = (resources) => {
+      const nodes = Array.isArray(resources?.nodes) ? resources.nodes : [];
+      return [
+        {label: "CPU", names: nodes.filter((node) => Number(node.cpus_total || 0) > 0 && Number(node.gpus_total || 0) === 0).map((node) => node.name)},
+        {label: "GPU", names: nodes.filter((node) => Number(node.gpus_total || 0) > 0).map((node) => node.name)},
+        {label: "Mixed", names: nodes.filter((node) => Boolean(node.mixed)).map((node) => node.name)},
+      ];
+    };
+    const bucketCardHtml = (label, names) => `
+      <div class="data-card">
+        <div class="data-label">${escapeHtml(`${label} · ${names.length}`)}</div>
+        <div class="bucket-body">${escapeHtml(renderNameList(names))}</div>
+      </div>
+    `;
+    const recommendationCardHtml = (title, recommendation, tone) => `
+      <article class="data-card rec-card" style="border-color:${tone}">
+        <div class="data-label">${escapeHtml(title)}</div>
+        <div class="rec-queue">${escapeHtml(recommendation?.queue || "-")}</div>
+        <div class="data-caption">${escapeHtml(humanizeRecommendationReason(recommendation?.reason))}</div>
+      </article>
+    `;
+    const queueJobsLabel = (queue) => `运行 ${Number(queue?.running_jobs || 0)} / 排队 ${Number(queue?.queued_jobs || 0)}`;
+    const queueNodeLoadLabel = (queue) => (
+      `${Number(queue?.total_nodes || 0)} total / ${Number(queue?.idle_nodes || 0)} idle / `
+      + `${Number(queue?.mixed_nodes || 0)} mixed / ${Number(queue?.busy_nodes || 0)} busy`
+    );
     const availableSubmissionModes = (payload) => {
       const modes = [{label: "现成脚本目录", value: "direct"}];
       if ((payload?.cp2k_task_catalog || []).length) {
@@ -3798,10 +3839,7 @@ DASHBOARD_HTML = """<!doctype html>
       // 1. Calculate Metrics
       const nodes = resources.nodes;
       const qs = resources.queues;
-      const allN = nodes.map(n=>n.name);
-      const pureCpu = nodes.filter(n=>n.cpus_total>0 && n.gpus_total===0).map(n=>n.name);
       const gpu = nodes.filter(n=>n.gpus_total>0).map(n=>n.name);
-      const mixedN = nodes.filter(n=>n.mixed).map(n=>n.name);
       const idle = nodes.filter(n=>n.idle).map(n=>n.name);
       
       const bestNow = (resources.recommendations || []).find(r=>r.resource==='any');
@@ -3815,24 +3853,26 @@ DASHBOARD_HTML = """<!doctype html>
       htmlSum += `<div class="data-card"><div class="data-label">Best Queue</div><div class="metric-value" style="color:var(--accent)">${escapeHtml(bestNow?.queue || "-")}</div></div>`;
       updateElementHTML(els.summaryGrid, htmlSum);
 
-      let htmlBuc = `<div class="data-card"><div class="data-label">Pure CPU</div><div class="bucket-body">${escapeHtml(pureCpu.join(", ") || "-")}</div></div>`;
-      htmlBuc += `<div class="data-card"><div class="data-label">GPUs</div><div class="bucket-body">${escapeHtml(gpu.join(", ") || "-")}</div></div>`;
-      htmlBuc += `<div class="data-card"><div class="data-label">Mixed State</div><div class="bucket-body">${escapeHtml(mixedN.join(", ") || "-")}</div></div>`;
+      const htmlBuc = resourceBucketSpecs(resources)
+        .map((bucket) => bucketCardHtml(bucket.label, bucket.names))
+        .join("");
       updateElementHTML(els.bucketGrid, htmlBuc);
       
-      let htmlRec = `<article class="data-card rec-card" style="border-color:var(--success)"><div class="data-label">Recommended (Submit Now)</div><div class="rec-queue">${escapeHtml(bestNow?.queue || "-")}</div><div class="data-caption">${escapeHtml(bestNow?.reason || "")}</div></article>`;
-      htmlRec +=   `<article class="data-card rec-card" style="border-color:var(--warning)"><div class="data-label">Fallback (When Full)</div><div class="rec-queue">${escapeHtml(bestFb?.queue || "-")}</div><div class="data-caption">${escapeHtml(bestFb?.reason || "")}</div></article>`;
+      let htmlRec = recommendationCardHtml("Current Recommendation", bestNow, "var(--success)");
+      htmlRec += recommendationCardHtml("Fallback", bestFb, "var(--warning)");
       updateElementHTML(els.recommendGrid, htmlRec);
       
       // Queue Detail Table
       const tbHtml = qs.map(q => {
-        const mems = nodes.filter(n => n.queues.includes(q.name)).map(n=>n.name).join(", ");
+        const mems = nodes
+          .filter((node) => Array.isArray(node.queues) && node.queues.includes(q.name))
+          .map((node) => node.name);
         return `<tr>
           <td><strong>${escapeHtml(q.name)}</strong></td>
-          <td><span class="queue-tag">${escapeHtml(q.supports_hybrid?"CPU+GPU":q.supports_gpu?"GPU":"CPU")}</span></td>
-          <td>${q.running_jobs}R / ${q.queued_jobs}Q</td>
-          <td>${q.idle_nodes} idle / ${q.busy_nodes} busy</td>
-          <td style="font-size: 13px; color: var(--text-muted)">${escapeHtml(mems)}</td>
+          <td><span class="queue-tag">${escapeHtml(queueTypeLabel(q))}</span></td>
+          <td>${escapeHtml(queueJobsLabel(q))}</td>
+          <td>${escapeHtml(queueNodeLoadLabel(q))}</td>
+          <td style="font-size: 13px; color: var(--text-muted)">${escapeHtml(renderNameList(mems))}</td>
         </tr>`;
       }).join("");
       updateElementHTML(els.queueTable, tbHtml);

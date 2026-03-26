@@ -19,7 +19,7 @@ from autosimlab import monitoring as monitoring_module
 from autosimlab.dashboard import DashboardService, DashboardSessionController, create_dashboard_handler, render_dashboard_html
 from autosimlab.automation import AutomationService, RunRepository, RunSpec
 from autosimlab.models import AppConfig, CommandResult, EnsureResult, Profile, SubmissionResult, Target
-from autosimlab.scheduler import QueueInfo, QueueRecommendation, SchedulerSnapshot
+from autosimlab.scheduler import NodeInfo, QueueInfo, QueueRecommendation, SchedulerSnapshot
 
 
 class FakeRunner:
@@ -429,6 +429,106 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert "{{INITIAL_TARGET_RAIL}}" not in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
+
+
+def test_render_dashboard_html_hides_planner_guidance_copy(tmp_path: Path) -> None:
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+
+    html = render_dashboard_html(service, "alpha")
+
+    assert "Recommendation, Nodes & Queues" in html
+    assert ">Recommendation<" in html
+    assert ">Nodes & Queues<" in html
+    assert "先看当前推荐和 fallback，再往下看节点与队列细节，判断是否需要手动改队列。" not in html
+    assert "按当前快照归并 CPU、GPU 和 mixed 节点，便于快速判断资源分布。" not in html
+    assert "同一面板里查看队列类型、负载和成员节点，少一次来回切换。" not in html
+    assert "Dispatch Decisions" not in html
+    assert "Node Layout" not in html
+    assert "Queue Details" not in html
+
+
+def test_initial_planner_render_groups_nodes_and_queue_details(tmp_path: Path) -> None:
+    broker = FakeBroker(_config())
+    broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
+        target=target_name,
+        scheduler="slurm",
+        queues=[
+            QueueInfo(
+                name="cpu",
+                state="up",
+                running_jobs=4,
+                queued_jobs=1,
+                total_nodes=1,
+                idle_nodes=1,
+                cpu_nodes=1,
+                cpu_only_nodes=1,
+                max_node_cpus=64,
+                supports_cpu=True,
+            ),
+            QueueInfo(
+                name="gpu",
+                state="up",
+                running_jobs=8,
+                queued_jobs=3,
+                total_nodes=2,
+                idle_nodes=1,
+                mixed_nodes=1,
+                cpu_nodes=2,
+                gpu_nodes=2,
+                hybrid_nodes=2,
+                max_node_cpus=64,
+                max_node_gpus=4,
+                supports_cpu=True,
+                supports_gpu=True,
+                supports_hybrid=True,
+            ),
+        ],
+        nodes=[
+            NodeInfo(name="cpu01", queues=["cpu"], state="idle", cpus_total=64, idle=True, available=True),
+            NodeInfo(
+                name="gpu01",
+                queues=["gpu"],
+                state="mix",
+                cpus_total=64,
+                cpus_allocated=32,
+                gpus_total=4,
+                gpus_allocated=2,
+                mixed=True,
+                available=True,
+            ),
+            NodeInfo(name="gpu02", queues=["gpu"], state="idle", cpus_total=64, gpus_total=4, idle=True, available=True),
+        ],
+        recommendations=[
+            QueueRecommendation(resource="any", queue="cpu", reason="1 node group(s) available now (idle + mixed)")
+        ],
+        fallbacks=[
+            QueueRecommendation(
+                resource="any",
+                queue="gpu",
+                reason="All matching queues look busy; this queue currently has the shortest pending backlog",
+            )
+        ],
+    )
+    service = _dashboard_service_with_temp_repo(broker, tmp_path)
+    payload = service.target_payload("alpha")
+
+    bucket_html = dashboard_module._render_initial_buckets(payload)
+    recommendation_html = dashboard_module._render_initial_recommendations(payload)
+    queue_table_html = dashboard_module._render_initial_queue_table(payload)
+
+    assert "CPU · 1" in bucket_html
+    assert "cpu01" in bucket_html
+    assert "GPU · 2" in bucket_html
+    assert "gpu01, gpu02" in bucket_html
+    assert "Mixed · 1" in bucket_html
+    assert "Current Recommendation" in recommendation_html
+    assert "Fallback" in recommendation_html
+    assert "当前还有 1 组节点可用（idle + mixed）" in recommendation_html
+    assert "匹配队列都比较忙，这个队列当前排队最短" in recommendation_html
+    assert "运行 8 / 排队 3" in queue_table_html
+    assert "2 total / 1 idle / 1 mixed / 0 busy" in queue_table_html
+    assert "CPU+GPU" in queue_table_html
+    assert "gpu01, gpu02" in queue_table_html
 
 
 def test_rendered_dashboard_script_is_valid_javascript(tmp_path: Path) -> None:

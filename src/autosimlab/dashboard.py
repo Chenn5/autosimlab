@@ -2780,19 +2780,10 @@ def _render_initial_summary(payload: dict[str, Any]) -> str:
 
 
 def _render_initial_buckets(payload: dict[str, Any]) -> str:
-    nodes = payload["resources"]["nodes"]
-    buckets = [
-        ("队列", [queue["name"] for queue in payload["resources"]["queues"]]),
-        ("全部节点", [node["name"] for node in nodes]),
-        ("CPU 节点", [node["name"] for node in nodes if node["cpus_total"] > 0]),
-        ("纯 CPU 节点", [node["name"] for node in nodes if node["cpus_total"] > 0 and node["gpus_total"] == 0]),
-        ("GPU 节点", [node["name"] for node in nodes if node["gpus_total"] > 0]),
-        ("CPU+GPU 节点", [node["name"] for node in nodes if node["cpus_total"] > 0 and node["gpus_total"] > 0]),
-        ("空闲节点", [node["name"] for node in nodes if node["idle"]]),
-        ("Mixed 节点", [node["name"] for node in nodes if node["mixed"]]),
-        ("忙碌节点", [node["name"] for node in nodes if node["available"] and not node["idle"] and not node["mixed"]]),
-    ]
-    return "".join(_bucket_card_html(label, names) for label, names in buckets)
+    resources = payload["resources"]
+    return "".join(
+        _bucket_card_html(f"{label} · {len(names)}", names) for label, names in _resource_bucket_specs(resources)
+    )
 
 
 def _render_initial_recommendations(payload: dict[str, Any]) -> str:
@@ -2801,8 +2792,8 @@ def _render_initial_recommendations(payload: dict[str, Any]) -> str:
     best_fallback = next((item for item in resources["fallbacks"] if item["resource"] == "any"), None)
     return "".join(
         [
-            _recommendation_card_html("现在最适合投到哪里", best_now, "#0f766e"),
-            _recommendation_card_html("如果都满了排哪里", best_fallback, "#c2551a"),
+            _recommendation_card_html("Current Recommendation", best_now, "#0f766e"),
+            _recommendation_card_html("Fallback", best_fallback, "#c2551a"),
         ]
     )
 
@@ -2822,12 +2813,13 @@ def _render_initial_queue_table(payload: dict[str, Any]) -> str:
     resources = payload["resources"]
     rows: list[str] = []
     for queue in resources["queues"]:
-        members = [node["name"] for node in resources["nodes"] if queue["name"] in node["queues"]]
-        jobs_text = f'{queue["running_jobs"]} running / {queue["queued_jobs"]} queued'
-        nodes_text = (
-            f'{queue["total_nodes"]} total / {queue["idle_nodes"]} idle / '
-            f'{queue["mixed_nodes"]} mixed / {queue["busy_nodes"]} busy'
-        )
+        members = [
+            node["name"]
+            for node in resources["nodes"]
+            if isinstance(node.get("queues"), list) and queue["name"] in node["queues"]
+        ]
+        jobs_text = f'运行 {queue["running_jobs"]} / 排队 {queue["queued_jobs"]}'
+        nodes_text = f'{queue["total_nodes"]} total / {queue["idle_nodes"]} idle / {queue["mixed_nodes"]} mixed / {queue["busy_nodes"]} busy'
         rows.append(
             "<tr>"
             f"<td><strong>{_html_escape(queue['name'])}</strong></td>"
@@ -2842,18 +2834,18 @@ def _render_initial_queue_table(payload: dict[str, Any]) -> str:
 
 def _metric_card_html(label: str, value: str, caption: str) -> str:
     return (
-        '<article class="metric-card">'
-        f'<div class="metric-label">{_html_escape(label)}</div>'
+        '<article class="data-card metric-card">'
+        f'<div class="data-label">{_html_escape(label)}</div>'
         f'<div class="metric-value">{_html_escape(value)}</div>'
-        f'<div class="muted" style="margin-top:10px;">{_html_escape(caption)}</div>'
+        f'<div class="data-caption" style="margin-top:10px;">{_html_escape(caption)}</div>'
         "</article>"
     )
 
 
 def _bucket_card_html(label: str, names: list[str]) -> str:
     return (
-        '<article class="bucket-card">'
-        f'<div class="bucket-label">{_html_escape(label)}</div>'
+        '<article class="data-card bucket-card">'
+        f'<div class="data-label">{_html_escape(label)}</div>'
         f'<div class="bucket-body">{_html_escape(_render_names(names))}</div>'
         "</article>"
     )
@@ -2863,19 +2855,19 @@ def _recommendation_card_html(title: str, recommendation: dict[str, Any] | None,
     queue = recommendation.get("queue") if recommendation else "-"
     reason = recommendation.get("reason") if recommendation else "暂无建议"
     return (
-        f'<article class="rec-card" style="border-color:{tone}; box-shadow: inset 0 0 0 1px {tone}22;">'
-        f'<div class="rec-label">{_html_escape(title)}</div>'
+        f'<article class="data-card rec-card" style="border-color:{tone}; box-shadow: inset 0 0 0 1px {tone}22;">'
+        f'<div class="data-label">{_html_escape(title)}</div>'
         f'<div class="rec-queue">{_html_escape(queue or "-")}</div>'
-        f'<div class="rec-copy">{_html_escape(_humanize_reason(reason))}</div>'
+        f'<div class="data-caption">{_html_escape(_humanize_reason(reason))}</div>'
         "</article>"
     )
 
 
 def _submission_item_html(label: str, value: str) -> str:
     return (
-        '<article class="submission-item">'
-        f'<div class="metric-label">{_html_escape(label)}</div>'
-        f'<div class="submission-value">{_html_escape(value)}</div>'
+        '<article class="data-card submission-item">'
+        f'<div class="data-label">{_html_escape(label)}</div>'
+        f'<div class="bucket-body" style="margin-top:8px;">{_html_escape(value)}</div>'
         "</article>"
     )
 
@@ -2886,7 +2878,7 @@ def _queue_type_label(queue: dict[str, Any]) -> str:
     if queue.get("supports_gpu"):
         return "GPU"
     if queue.get("cpu_only_nodes", 0) > 0:
-        return "纯 CPU"
+        return "CPU"
     if queue.get("supports_cpu"):
         return "CPU"
     return "未知"
@@ -2898,6 +2890,15 @@ def _render_names(names: list[str]) -> str:
     if len(names) <= 10:
         return ", ".join(names)
     return f"{', '.join(names[:10])}，...（另有 {len(names) - 10} 个）"
+
+
+def _resource_bucket_specs(resources: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    nodes = resources["nodes"]
+    return [
+        ("CPU", [node["name"] for node in nodes if node["cpus_total"] > 0 and node["gpus_total"] == 0]),
+        ("GPU", [node["name"] for node in nodes if node["gpus_total"] > 0]),
+        ("Mixed", [node["name"] for node in nodes if node["mixed"]]),
+    ]
 
 
 def _humanize_reason(reason: str | None) -> str:
