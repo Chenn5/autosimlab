@@ -150,15 +150,6 @@
       &END EACH
     &END FORCES
 
-    &STRESS ON
-      FILENAME ={{PROJECT}}-stress.dat
-      ADD_LAST NUMERIC
-      LOG_PRINT_KEY T
-      &EACH
-        MD 1
-      &END EACH
-    &END STRESS
-
     &RESTART ON
       FILENAME ={{PROJECT}}.restart
       BACKUP_COPIES 1

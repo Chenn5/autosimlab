@@ -10,10 +10,11 @@
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path, but `geo_opt`/`cell_opt`/`band`/`pdos`/`vibrational` specs now also surface structured progress and health diagnostics
   - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
-  - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
+  - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, including dashboard-side queue/ppn/walltime edits, retry mode changes, restart/WFN selection, and manually confirmed `input.inp` overrides, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
+  - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
 
 ## Primary Entry Points
 
@@ -59,6 +60,7 @@ Useful commands:
 - `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-exit`
 - `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-idle --keep-running-on-idle`
 - `python3 scripts/autosimlab prepare-submit <target> --open`
+- `python3 scripts/autosimlab prepare-submit <target> --json`
 - `python3 scripts/autosimlab prepare-submit <target> --open --timeout <seconds>`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --task-profile <task_profile> --recipe <recipe> --report-mode markdown --account <account>`
@@ -67,6 +69,7 @@ Useful commands:
 - `python3 scripts/autosimlab run list`
 - `python3 scripts/autosimlab run list --status queued,running --software cp2k`
 - `python3 scripts/autosimlab run show <run_id>`
+- `python3 scripts/autosimlab run show <run_id> --json`
 - `python3 scripts/autosimlab run approve <run_id> --action submit`
 - `python3 scripts/autosimlab run approve <run_id> --action retry --note <note>`
 - `python3 scripts/autosimlab run cancel <run_id>`
@@ -157,8 +160,8 @@ Useful commands:
   - review `automation.py`, dashboard run views, and worker loop behavior together
   - protect structured signals such as progress, health state, reasons, ETA, and recommendation
 - If you change CP2K retry / restart behavior:
-  - review `automation.py`, `cp2k/restart.py`, `cp2k/context.py`, and dashboard restart provenance views together
-  - preserve `manifest.submission_history` plus CP2K restart metadata such as `restart_generation`, `resume_mode`, and retry source remote dir
+  - review `automation.py`, `cp2k/restart.py`, `cp2k/context.py`, `dashboard.py`, and `dashboard_ui.py` together
+  - preserve `manifest.submission_history` plus CP2K restart metadata such as `restart_generation`, `resume_mode`, retry source remote dir, selected restart/WFN files, and `manual_input_override`
 - If you change dashboard behavior:
   - backend contract lives in `dashboard.py`
   - frontend is a single embedded string in `dashboard_ui.py`

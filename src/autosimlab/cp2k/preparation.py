@@ -752,8 +752,7 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
         params.update(
             {
                 "MAX_GEO_ITER": max_iter,
-                "RESTART_HISTORY_EVERY_GEO": 5,
-                "WFN_HISTORY_EVERY_GEO": 20,
+                "RESTART_EVERY_GEO": 5,
                 "WFN_RESTART_EVERY_GEO": 5,
             }
         )
@@ -761,8 +760,7 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
         params.update(
             {
                 "MAX_CELL_ITER": max_iter,
-                "RESTART_HISTORY_EVERY_CELL": 5,
-                "WFN_HISTORY_EVERY_CELL": 20,
+                "RESTART_EVERY_CELL": 5,
                 "WFN_RESTART_EVERY_CELL": 5,
             }
         )
@@ -782,10 +780,9 @@ def _aimd_defaults() -> dict[str, Any]:
         "ENERGY_EVERY": 1,
         "TRAJ_EVERY": 1,
         "CELL_EVERY": 1,
-        "RESTART_EVERY": 1,
+        "RESTART_EVERY": 20,
         "RESTART_HISTORY_EVERY": 500,
-        "WFN_RESTART_EVERY_MD": 50,
-        "WFN_HISTORY_EVERY_MD": 500,
+        "WFN_RESTART_EVERY_MD": 20,
     }
 
 

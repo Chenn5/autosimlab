@@ -40,13 +40,16 @@ class FakeRunner:
         self.job_state = "Q"
         self.fetch_output = True
         self.fetch_payloads: dict[str, str] = {}
+        self.fetch_calls = 0
         self.monitor_files: dict[str, dict[str, int]] = {}
+        self.final_sync_probe_manifests: list[dict[str, dict[str, int]]] = []
         self.cancelled_job_ids: list[str] = []
         self.scheduler_missing_responses = 0
 
     def run(self, args, *, check=False, input_text=None, timeout=None):
         command = list(args)
         if command[:1] == ["fetch"]:
+            self.fetch_calls += 1
             local_root = Path(command[2].rstrip("/"))
             local_root.mkdir(parents=True, exist_ok=True)
             if self.fetch_payloads:
@@ -72,6 +75,19 @@ class FakeRunner:
             self.cancelled_job_ids.append("12345.node200")
             self.job_state = "X"
             return CommandResult(returncode=0, stdout="", stderr="")
+        if command[:1] == ["ssh"] and "python3 -c" in command[-1] and "os.walk" in command[-1]:
+            if self.final_sync_probe_manifests:
+                manifest = self.final_sync_probe_manifests.pop(0)
+            else:
+                manifest = {
+                    name: {"size": len(content.encode("utf-8")), "mtime": 1}
+                    for name, content in sorted(self.fetch_payloads.items())
+                }
+            lines = [
+                f"{name}|{meta['size']}|{meta['mtime']}"
+                for name, meta in sorted(manifest.items())
+            ]
+            return CommandResult(returncode=0, stdout="\n".join(lines) + ("\n" if lines else ""), stderr="")
         if command[:1] == ["ssh"] and "python3 -c" in command[-1]:
             lines = [
                 f"{name}|{meta['size']}|{meta['mtime']}"
@@ -1425,6 +1441,32 @@ def test_cp2k_spec_aimd_monitor_uses_advanced_health_reasoning(tmp_path: Path) -
     assert run.live_monitor["health_decision"]["why_items"]
 
 
+def test_parse_cp2k_live_snapshot_ignores_pressure_for_nvt(tmp_path: Path) -> None:
+    (tmp_path / "test212.out").write_text("MD| Step number 2\nPROGRAM ENDED AT\n", encoding="utf-8")
+    (tmp_path / "test212.ener").write_text(
+        "# header\n1 0.5 0.1 300.0 -10.0 0.0 60.0\n2 1.0 0.1 301.0 -10.1 0.0 61.0\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "test212-stress.dat").write_text(
+        "1 1.5 1.5 1.5 0 0 0\n2 1.2 1.2 1.2 0 0 0\n",
+        encoding="utf-8",
+    )
+
+    snapshot = automation_module._parse_cp2k_live_snapshot(
+        tmp_path,
+        ensemble="nvt",
+        temperature_target_k=300.0,
+        timestep_fs=0.5,
+        scf_warn_window_steps=10,
+        scf_severe_window_steps=20,
+        fatal_patterns=[],
+    )
+
+    assert snapshot["stress_file_path"] is None
+    assert snapshot["latest_stress_norm_or_pressure"] is None
+    assert snapshot["diagnostics"]["pressure"] == {}
+
+
 def test_get_run_detail_backfills_completed_cp2k_aimd_monitor_from_local_outputs(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -1649,6 +1691,45 @@ def test_cancel_remote_cp2k_run_cancels_scheduler_job(tmp_path: Path) -> None:
     assert run.status == "cancelled"
     assert run.live_monitor["scheduler_state"] == "cancelled"
     assert broker.runner.cancelled_job_ids == ["12345.node200"]
+
+
+def test_cancel_shows_cancelling_until_scheduler_confirms_stop(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+
+    original_run = broker.runner.run
+
+    def delayed_cancel(args, *, check=False, input_text=None, timeout=None):
+        command = list(args)
+        if command[:1] == ["ssh"] and "qdel" in command[-1]:
+            broker.runner.cancelled_job_ids.append("12345.node200")
+            return CommandResult(returncode=0, stdout="", stderr="")
+        return original_run(args, check=check, input_text=input_text, timeout=timeout)
+
+    broker.runner.run = delayed_cancel
+
+    run = service.cancel(run.run_id)
+
+    assert run.status == "cancelling"
+    assert run.live_monitor["health_message"] == "Cancel requested; scheduler still shows the job running."
+
+    broker.runner.job_state = "X"
+    [run] = service.poll_runs(run.run_id)
+    assert run.status == "cancelled"
 
 
 def test_import_remote_cp2k_run_registers_existing_job(tmp_path: Path) -> None:
@@ -2586,6 +2667,9 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
         f"{project}.wfn": {"size": 64, "mtime": 21},
     }
     broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.ener": "# step time temp energy\n1 0.5 300.0 -10.0\n",
+        f"{project}-pos.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
         f"{project}.restart": "restart\n",
         f"{project}.wfn": "wfn\n",
         "job.pbs": "#!/bin/bash\n",
@@ -2608,7 +2692,8 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert Path(run.inputs_dir, "aimd_nvt_gamma.wfn").read_text(encoding="utf-8") == "wfn\n"
     assert run.manifest["cp2k"]["restart_generation"] == 1
     assert run.manifest["cp2k"]["resume_mode"] == "exact_resume"
-    assert run.manifest["cp2k"]["staged_resume_files"] == ["aimd_nvt_gamma.restart", "aimd_nvt_gamma.wfn"]
+    assert "aimd_nvt_gamma.restart" in run.manifest["cp2k"]["staged_resume_files"]
+    assert "aimd_nvt_gamma.wfn" in run.manifest["cp2k"]["staged_resume_files"]
     assert run.manifest["current_attempt_index"] == 1
     assert Path(run.inputs_dir).parent.name == "0001"
     assert old_inputs_dir.exists()
@@ -2667,6 +2752,66 @@ def test_geo_opt_retry_uses_manually_confirmed_input_override(tmp_path: Path) ->
     assert any("manually confirmed retry input overrides" in note for note in current_attempt["resume_notes"])
 
 
+def test_retry_freezes_source_attempt_and_reseeds_new_attempt_monitor_from_new_input(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+
+    custom_input_dir = tmp_path / "geo-opt-custom-input"
+    shutil.copytree(layout.inputs_dir, custom_input_dir)
+    custom_input = custom_input_dir / "llztobulkgeo.inp"
+    custom_input.write_text((custom_input_dir / "input.inp").read_text(encoding="utf-8"), encoding="utf-8")
+    (custom_input_dir / "input.inp").unlink()
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(custom_input_dir),
+            input_file="llztobulkgeo.inp",
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 48
+    run.live_monitor["target_steps"] = 50
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    manual_input = Path(run.inputs_dir, "llztobulkgeo.inp").read_text(encoding="utf-8").replace("MAX_ITER 50", "MAX_ITER 120")
+
+    run = service.request_retry(run.run_id, note="need more geo steps", edited_input_text=manual_input)
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    assert run.manifest["current_attempt_index"] == 1
+    assert run.input_file == "input.inp"
+    assert Path(run.inputs_dir, "input.inp").exists()
+    assert run.live_monitor["target_steps"] == 120
+
+    source_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert source_attempt["status"] == "completed"
+    assert source_attempt["restore_status"] == "completed"
+    assert source_attempt["input_file"] == "llztobulkgeo.inp"
+    assert source_attempt["live_monitor"]["target_steps"] == 50
+    assert source_attempt["live_monitor"]["current_step"] == 48
+
+    run.live_monitor["current_step"] = 3
+    repo.update_run(run)
+
+    current_detail = service.get_run_detail(run.run_id)
+    previous_detail = service.get_run_detail(run.run_id, attempt_index=0)
+
+    assert current_detail["run"]["input_file"] == "input.inp"
+    assert current_detail["live_monitor"]["target_steps"] == 120
+    assert previous_detail["current_attempt_index"] == 0
+    assert previous_detail["run"]["status"] == "completed"
+    assert previous_detail["run"]["input_file"] == "llztobulkgeo.inp"
+    assert previous_detail["live_monitor"]["target_steps"] == 50
+    assert previous_detail["live_monitor"]["current_step"] == 48
+
+
 def test_manual_rebuild_retry_request_is_allowed_for_manual_input_adjustment(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
@@ -2690,6 +2835,58 @@ def test_manual_rebuild_retry_request_is_allowed_for_manual_input_adjustment(tmp
     assert run.status == "awaiting_retry_approval"
     assert run.manifest["current_retry_reason"] == "electronic_divergence_or_trajectory_unstable"
     assert run.manifest["current_retry_action_type"] == "rerun_fresh"
+
+
+def test_retry_can_resume_from_selected_backup_step(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    raw_dir = Path(run.raw_results_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    (raw_dir / f"{project}.restart").write_text("restart-main\n", encoding="utf-8")
+    (raw_dir / f"{project}.wfn").write_text("wfn-latest\n", encoding="utf-8")
+    (raw_dir / f"{project}-restart-history-1.restart").write_text("history-1\n", encoding="utf-8")
+    (raw_dir / f"{project}-restart-history-2.restart").write_text("history-2\n", encoding="utf-8")
+    run.status = "stalled"
+    repo.update_run(run)
+
+    preview = service.preview_retry_request(
+        run.run_id,
+        retry_action_type="resume_exact",
+        selected_resume_step=1000,
+    )
+    assert preview["selected_restart_file"] == f"{project}-restart-history-2.restart"
+    assert preview["selected_resume_step"] == 1000
+    assert preview["selected_wfn_file"] is None
+
+    run = service.request_retry(
+        run.run_id,
+        note="resume from backup step",
+        retry_action_type="resume_exact",
+        selected_resume_step=1000,
+    )
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    context_payload = json.loads(Path(run.inputs_dir, "context.json").read_text(encoding="utf-8"))
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 1)
+    assert current_attempt["selected_resume_step"] == 1000
+    assert current_attempt["selected_restart_file"] == f"{project}-restart-history-2.restart"
+    assert current_attempt["selected_wfn_file"] is None
+    assert "RESTART_FILE_NAME aimd_nvt_gamma-restart-history-2.restart" in context_payload["EXT_RESTART_BLOCK_OPTIONAL"]
+    assert context_payload["WFN_RESTART_LINE_OPTIONAL"] == ""
+    assert Path(run.inputs_dir, f"{project}-restart-history-2.restart").read_text(encoding="utf-8") == "history-2\n"
 
 
 def test_delete_run_attempt_only_moves_selected_attempt_to_trash_and_can_restore(tmp_path: Path) -> None:
@@ -2716,6 +2913,9 @@ def test_delete_run_attempt_only_moves_selected_attempt_to_trash_and_can_restore
         f"{project}.wfn": {"size": 64, "mtime": 21},
     }
     broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.ener": "# step time temp energy\n1 0.5 300.0 -10.0\n",
+        f"{project}-pos.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
         f"{project}.restart": "restart\n",
         f"{project}.wfn": "wfn\n",
         "job.pbs": "#!/bin/bash\n",
@@ -2748,6 +2948,462 @@ def test_delete_run_attempt_only_moves_selected_attempt_to_trash_and_can_restore
     detail_after_restore = service.get_run_detail(run.run_id)
     assert [item["attempt_index"] for item in detail_after_restore["attempts"]] == [0, 1]
     assert detail_after_restore["deleted_attempts"] == []
+
+
+def test_delete_current_attempt_switches_back_to_previous_attempt_snapshot(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 48
+    run.live_monitor["target_steps"] = 50
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    manual_input = Path(run.inputs_dir, "input.inp").read_text(encoding="utf-8").replace("MAX_ITER 50", "MAX_ITER 120")
+    run = service.request_retry(run.run_id, note="need more geo steps", edited_input_text=manual_input)
+    run = service.approve(run.run_id, action="retry", note="approved")
+    run.status = "completed"
+    run.live_monitor["current_step"] = 7
+    run.live_monitor["target_steps"] = 120
+    repo.update_run(run)
+
+    deleted = service.delete_run_attempt(run.run_id, attempt_index=1)
+
+    assert deleted["deleted_attempt_index"] == 1
+    assert deleted["current_attempt_index"] == 0
+    reloaded = repo.get_run(run.run_id)
+    assert reloaded.manifest["current_attempt_index"] == 0
+    assert reloaded.live_monitor["target_steps"] == 50
+    assert reloaded.live_monitor["current_step"] == 48
+
+    detail = service.get_run_detail(run.run_id)
+    assert detail["current_attempt_index"] == 0
+    assert detail["run"]["status"] == "completed"
+    assert detail["live_monitor"]["target_steps"] == 50
+    assert detail["live_monitor"]["current_step"] == 48
+
+
+def test_request_retry_can_start_from_previous_attempt_snapshot(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+
+    custom_input_dir = tmp_path / "geo-opt-retry-any-attempt"
+    shutil.copytree(layout.inputs_dir, custom_input_dir)
+    custom_input = custom_input_dir / "llztobulkgeo.inp"
+    custom_input.write_text((custom_input_dir / "input.inp").read_text(encoding="utf-8"), encoding="utf-8")
+    (custom_input_dir / "input.inp").unlink()
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(custom_input_dir),
+            input_file="llztobulkgeo.inp",
+            task_profile="cp2k",
+        )
+    )
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 48
+    run.live_monitor["target_steps"] = 50
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    manual_input_a1 = Path(run.inputs_dir, "llztobulkgeo.inp").read_text(encoding="utf-8").replace("MAX_ITER 50", "MAX_ITER 120")
+    run = service.request_retry(run.run_id, note="retry from A0", edited_input_text=manual_input_a1)
+    run = service.approve(run.run_id, action="retry", note="approved")
+    run.status = "completed"
+    run.live_monitor["current_step"] = 9
+    run.live_monitor["target_steps"] = 120
+    repo.update_run(run)
+
+    reretry_input = Path(run.run_dir, "attempts", "0000", "inputs", "llztobulkgeo.inp").read_text(encoding="utf-8").replace("MAX_ITER 50", "MAX_ITER 80")
+    run = service.request_retry(run.run_id, attempt_index=0, note="retry from old A0 again", edited_input_text=reretry_input)
+
+    assert run.manifest["current_attempt_index"] == 0
+    assert run.status == "awaiting_retry_approval"
+    approval = repo.get_latest_approval(run.run_id, "retry")
+    assert approval is not None
+    assert approval.payload["source_attempt_index"] == 0
+
+    run = service.approve(run.run_id, action="retry", note="approved again")
+
+    assert run.manifest["current_attempt_index"] == 2
+    third_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 2)
+    assert third_attempt["source_attempt_index"] == 0
+    assert run.input_file == "input.inp"
+    assert run.live_monitor["target_steps"] == 80
+
+
+def test_poll_completed_attempt_freezes_final_raw_results(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.fetch_payloads = {
+        "SiC.out": CP2K_OUTPUT,
+        "SiC.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    broker.runner.job_state = "F"
+
+    [run] = service.poll_runs(run.run_id)
+
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "succeeded"
+    freeze_path = Path(run.raw_results_dir, ".autosimlab-freeze.json")
+    assert freeze_path.exists()
+    freeze_payload = json.loads(freeze_path.read_text(encoding="utf-8"))
+    assert freeze_payload["attempt_index"] == 0
+    assert Path(run.raw_results_dir, "SiC.out").exists()
+
+
+def test_stalled_attempt_final_sync_retries_until_remote_snapshot_is_stable(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    run.status = "stalled"
+    repo.update_run(run)
+
+    broker.runner.fetch_payloads = {
+        "SiC.out": CP2K_OUTPUT,
+        "SiC.restart": "restart\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+    latest_manifest = {
+        name: {"size": len(content.encode("utf-8")), "mtime": 20}
+        for name, content in broker.runner.fetch_payloads.items()
+    }
+    broker.runner.final_sync_probe_manifests = [
+        {
+            "SiC.out": {"size": 12, "mtime": 10},
+            "job.pbs": {"size": len("#!/bin/bash\n".encode("utf-8")), "mtime": 10},
+        },
+        latest_manifest,
+        latest_manifest,
+        latest_manifest,
+    ]
+
+    run = service.ensure_frozen_raw_results(run.run_id)
+
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "succeeded"
+    assert broker.runner.fetch_calls == 2
+    assert Path(run.raw_results_dir, "SiC.restart").read_text(encoding="utf-8") == "restart\n"
+
+
+def test_cancelled_attempt_can_retry_after_final_sync(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.job_state = "R"
+    [run] = service.poll_runs(run.run_id)
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.ener": "# step time temp energy\n1 0.5 300.0 -10.0\n",
+        f"{project}-pos.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
+        f"{project}.restart": "restart\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+
+    run = service.cancel(run.run_id)
+
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "succeeded"
+
+    run = service.request_retry(run.run_id, note="resume after cancel")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_action_type"] == "resume_exact"
+
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    assert run.manifest["current_attempt_index"] == 1
+    next_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 1)
+    assert next_attempt["source_attempt_index"] == 0
+
+
+def test_cancelled_queued_attempt_can_retry_fresh_without_runtime_outputs(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    broker.runner.fetch_output = False
+    broker.runner.fetch_payloads = {
+        "job.pbs": "#!/bin/bash\n",
+        "input.inp": "&GLOBAL\n  PROJECT aimd_nvt_gamma\n&END GLOBAL\n",
+    }
+
+    run = service.cancel(run.run_id)
+
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "succeeded"
+
+    run = service.request_retry(run.run_id, note="retry queued cancel")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_action_type"] == "rerun_fresh"
+
+    run = service.approve(run.run_id, action="retry", note="approved")
+    assert run.manifest["current_attempt_index"] == 1
+
+
+def test_cancelled_queued_attempt_with_failed_final_sync_can_still_retry_fresh(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    run.status = "cancelled"
+    run.live_monitor["health_state"] = "cancelled"
+    run.live_monitor["health_message"] = "Run was cancelled."
+    run.live_monitor["recommendation"] = None
+    run.live_monitor["reasons"] = []
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    current_attempt["final_sync_state"] = "failed"
+    current_attempt["final_sync_error"] = "missing outputs"
+    run.manifest["attempts"] = [current_attempt]
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, note="retry cancelled queued geoopt")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_action_type"] == "rerun_fresh"
+
+
+def test_cancelled_partial_run_with_failed_final_sync_can_still_retry_fresh(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, _ = _prepare_cp2k_inputs(tmp_path, "aimd_nvt_gamma")
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    Path(run.raw_results_dir).mkdir(parents=True, exist_ok=True)
+    Path(run.raw_results_dir, "aimd_nvt_gamma.out").write_text("PROGRAM STARTED\n", encoding="utf-8")
+    run.status = "cancelled"
+    run.live_monitor["health_state"] = "cancelled"
+    run.live_monitor["health_message"] = "Run was cancelled."
+    run.live_monitor["recommendation"] = None
+    run.live_monitor["reasons"] = []
+    run.live_monitor["current_step"] = 1
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    current_attempt["final_sync_state"] = "failed"
+    current_attempt["final_sync_error"] = "missing restart/wfn"
+    run.manifest["attempts"] = [current_attempt]
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, note="retry cancelled partial aimd")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_action_type"] == "rerun_fresh"
+
+
+def test_cancelled_run_detail_preserves_cancelled_health_banner(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run.status = "cancelled"
+    run.live_monitor["health_state"] = "cancelled"
+    run.live_monitor["health_message"] = "Run was cancelled."
+    run.live_monitor["recommendation"] = None
+    run.live_monitor["reasons"] = []
+    repo.update_run(run)
+
+    detail = service.get_run_detail(run.run_id)
+
+    assert detail["run"]["status"] == "cancelled"
+    assert detail["live_monitor"]["health_state"] == "cancelled"
+    assert detail["live_monitor"]["health_message"] == "Run was cancelled."
+
+
+def test_analyze_run_fetches_and_freezes_remote_results_before_analysis(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    run.status = "completed"
+    repo.update_run(run)
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.bs": "# LABEL GAMMA 0.0\n0.0 1 -1.0\n1.0 1 -0.1\n0.0 2 0.2\n1.0 2 0.8\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+
+    run = service.analyze_run(run.run_id)
+
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "succeeded"
+    assert Path(run.raw_results_dir, ".autosimlab-freeze.json").exists()
+    assert Path(run.analysis["summary_path"]).exists()
+
+
+def test_completed_frozen_cp2k_task_can_retry_even_without_task_specific_completion_reason(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    run.status = "completed"
+    repo.update_run(run)
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.bs": "# LABEL GAMMA 0.0\n0.0 1 -1.0\n1.0 1 -0.1\n0.0 2 0.2\n1.0 2 0.8\n",
+        f"{project}.wfn": "wfn\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+
+    run = service.ensure_frozen_raw_results(run.run_id)
+    run = service.request_retry(run.run_id, note="retry completed band task")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_reason"] == "operator_requested_retry"
+
+
+def test_final_sync_fails_when_required_outputs_are_missing(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "band_structure_kpath")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    run = service.approve(run.run_id, action="submit")
+    run.status = "completed"
+    repo.update_run(run)
+    broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        "job.pbs": "#!/bin/bash\n",
+    }
+
+    with pytest.raises(RuntimeError, match="Final raw results are incomplete"):
+        service.ensure_frozen_raw_results(run.run_id)
+
+    refreshed = repo.get_run(run.run_id)
+    current_attempt = next(item for item in refreshed.manifest["attempts"] if item["attempt_index"] == 0)
+    assert current_attempt["final_sync_state"] == "failed"
+    assert not Path(refreshed.raw_results_dir, ".autosimlab-freeze.json").exists()
 
 
 def test_completed_geometry_optimization_with_unconverged_steps_is_retryable(tmp_path: Path) -> None:
@@ -2875,6 +3531,9 @@ def test_get_run_detail_can_switch_to_previous_attempt(tmp_path: Path) -> None:
         f"{project}.wfn": {"size": 64, "mtime": 21},
     }
     broker.runner.fetch_payloads = {
+        f"{project}.out": "PROGRAM ENDED AT\n",
+        f"{project}.ener": "# step time temp energy\n1 0.5 300.0 -10.0\n",
+        f"{project}-pos.extxyz": "1\nstep 1\nH 0.0 0.0 0.0\n",
         f"{project}.restart": "restart\n",
         f"{project}.wfn": "wfn\n",
         "job.pbs": "#!/bin/bash\n",

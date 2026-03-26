@@ -88,7 +88,7 @@
       &PRINT
         &RESTART ON
           FILENAME =geo_opt_periodic_gamma_ot.wfn
-          BACKUP_COPIES 2
+          BACKUP_COPIES 1
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
           &EACH
@@ -139,21 +139,12 @@
 
     &RESTART ON
       FILENAME =geo_opt_periodic_gamma_ot.restart
-      BACKUP_COPIES 3
-      ADD_LAST NUMERIC
-      LOG_PRINT_KEY T
-      &EACH
-        GEO_OPT 1
-      &END EACH
-    &END RESTART
-
-    &RESTART_HISTORY ON
-      FILENAME geo_opt_periodic_gamma_ot-restart-history
+      BACKUP_COPIES 1
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH
         GEO_OPT 5
       &END EACH
-    &END RESTART_HISTORY
+    &END RESTART
   &END PRINT
 &END MOTION

@@ -3033,6 +3033,7 @@ DASHBOARD_HTML = """<!doctype html>
         stalled: "Stalled",
         queued: "Queued",
         submitting: "Submitting",
+        cancelling: "Cancelling",
         running: "Running",
         completed: "Completed",
         cancelled: "Cancelled",
@@ -3049,6 +3050,8 @@ DASHBOARD_HTML = """<!doctype html>
         benign_no_progress_stall: "No Meaningful Progress",
         electronic_divergence_or_trajectory_unstable: "Electronic Divergence / Unstable Trajectory",
         task_requires_rerun: "Task Requires Rerun",
+        operator_requested_retry: "Operator Requested Retry",
+        operator_cancelled: "Operator Cancelled",
         unknown: "Unknown",
       };
       return labels[value] || value || "-";
@@ -3059,6 +3062,17 @@ DASHBOARD_HTML = """<!doctype html>
         resume_warm: "Warm Restart",
         rerun_fresh: "Fresh Rerun",
         stop_and_debug: "Stop & Debug",
+      };
+      return labels[value] || value || "-";
+    }
+    function finalSyncStateLabel(value) {
+      const labels = {
+        not_started: "Not Started",
+        pending: "Finalizing Outputs",
+        running: "Finalizing Outputs",
+        succeeded: "Frozen Final Results",
+        failed: "Final Sync Failed",
+        legacy_unverified: "Legacy Unverified",
       };
       return labels[value] || value || "-";
     }
@@ -3081,6 +3095,7 @@ DASHBOARD_HTML = """<!doctype html>
     const runPriority = (status) => {
       if (status === "running") return 0;
       if (status === "queued") return 1;
+      if (status === "cancelling") return 2;
       if (status === "submitting") return 2;
       if (status === "awaiting_submit_approval" || status === "awaiting_retry_approval") return 3;
       if (status === "stalled") return 4;
@@ -3092,6 +3107,7 @@ DASHBOARD_HTML = """<!doctype html>
     const statusPillClass = (status) => {
       if (status === "running" || status === "completed") return "ok";
       if (status === "queued" || status === "submitting" || status === "awaiting_submit_approval" || status === "awaiting_retry_approval") return "warn";
+      if (status === "cancelling") return "warn";
       if (status === "stalled" || status === "submit_failed" || status === "cancelled") return "danger";
       return "";
     };
@@ -5169,6 +5185,7 @@ DASHBOARD_HTML = """<!doctype html>
     function renderAimdDiagnostics(diag) {
       if (!diag || typeof diag !== "object" || !Object.keys(diag).length) return "";
       const sections = [];
+      const ensemble = String(diag.ensemble || "").trim().toLowerCase();
       const addSection = (id, title, entries) => {
         const visible = entries.filter(([, value]) => hasDisplayValue(value));
         if (!visible.length) return;
@@ -5224,16 +5241,18 @@ DASHBOARD_HTML = """<!doctype html>
         ["Trend (s/step)", formatNumeric(diag.walltime?.trend_s_per_step, 4)],
         ["Points", diag.walltime?.points],
       ]);
-      addSection("pressure", "Pressure", [
-        ["Current", formatNumeric(diag.pressure?.pressure_current, 6)],
-        ["Block Size", diag.pressure?.block_size],
-        ["Block Mean", formatNumeric(diag.pressure?.block_mean, 6)],
-        ["Block Sigma", formatNumeric(diag.pressure?.block_std, 6)],
-        ["Target Delta", formatNumeric(diag.pressure?.target_delta, 6)],
-        ["Blocks", diag.pressure?.block_count],
-        ["Unit Hint", diag.pressure?.unit_hint],
-        ["Target Compare", diag.pressure?.comparison_ready === false ? "unavailable (unknown stress unit)" : (diag.pressure?.comparison_ready === true ? "ready" : null)],
-      ]);
+      if (ensemble === "npt") {
+        addSection("pressure", "Pressure", [
+          ["Current", formatNumeric(diag.pressure?.pressure_current, 6)],
+          ["Block Size", diag.pressure?.block_size],
+          ["Block Mean", formatNumeric(diag.pressure?.block_mean, 6)],
+          ["Block Sigma", formatNumeric(diag.pressure?.block_std, 6)],
+          ["Target Delta", formatNumeric(diag.pressure?.target_delta, 6)],
+          ["Blocks", diag.pressure?.block_count],
+          ["Unit Hint", diag.pressure?.unit_hint],
+          ["Target Compare", diag.pressure?.comparison_ready === false ? "unavailable (unknown stress unit)" : (diag.pressure?.comparison_ready === true ? "ready" : null)],
+        ]);
+      }
       addSection("cell", "Cell", [
         ["Volume Drift (%/ps)", formatNumeric(diag.cell?.volume_drift_percent_per_ps, 6)],
         ["Volume Sigma", formatNumeric(diag.cell?.volume_sigma, 6)],
@@ -5421,8 +5440,15 @@ DASHBOARD_HTML = """<!doctype html>
     function renderRetryEditor(runId) {
       const editor = activeRetryEditor(runId);
       if (!editor) return "";
+      const restartPointOptions = Array.isArray(editor.candidate_restart_points) && editor.candidate_restart_points.length
+        ? editor.candidate_restart_points
+        : (editor.candidate_restart_files || []).map((item) => ({name: item, label: item}));
       const restartOptions = [`<option value="">Auto</option>`]
-        .concat((editor.candidate_restart_files || []).map((item) => `<option value="${escapeHtml(item)}"${String(editor.selected_restart_file || "") === String(item) ? " selected" : ""}>${escapeHtml(item)}</option>`))
+        .concat(restartPointOptions.map((item) => {
+          const name = String(item?.name || "");
+          const label = String(item?.label || name || "");
+          return `<option value="${escapeHtml(name)}"${String(editor.selected_restart_file || "") === name ? " selected" : ""}>${escapeHtml(label)}</option>`;
+        }))
         .join("");
       const wfnOptions = [`<option value="">Auto</option>`]
         .concat((editor.candidate_wfn_files || []).map((item) => `<option value="${escapeHtml(item)}"${String(editor.selected_wfn_file || "") === String(item) ? " selected" : ""}>${escapeHtml(item)}</option>`))
@@ -5462,12 +5488,16 @@ DASHBOARD_HTML = """<!doctype html>
             <select class="input-control" data-retry-editor-field="selected_restart_file">${restartOptions}</select>
           </div>
           <div class="form-group">
+            <span class="form-label">Resume Step</span>
+            <input class="input-control" type="number" min="1" step="1" data-retry-editor-field="selected_resume_step" value="${escapeHtml(String(editor.selected_resume_step ?? ""))}">
+          </div>
+          <div class="form-group">
             <span class="form-label">WFN File</span>
             <select class="input-control" data-retry-editor-field="selected_wfn_file">${wfnOptions}</select>
           </div>
         </div>
         ${editor.user_message ? `<div class="run-reason-item" style="margin-top: 12px;">${escapeHtml(String(editor.user_message))}</div>` : ""}
-        <div class="run-detail-meta-line" style="margin: 12px 0;">除 input.inp 外，其余 run 目录内容按现有 retry/restart 流复用；如果改了恢复方式或 restart 文件，请先点“重新生成重试输入”。</div>
+        <div class="run-detail-meta-line" style="margin: 12px 0;">除 input.inp 外，其余 run 目录内容按现有 retry/restart 流复用；如果改了恢复方式、backup step 或 restart 文件，请先点“重新生成重试输入”。</div>
         <div class="form-group">
           <span class="form-label">Retry input.inp</span>
           <textarea class="input-control" rows="24" data-retry-editor-field="input_text" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(String(editor.input_text || ""))}</textarea>
@@ -5583,21 +5613,23 @@ DASHBOARD_HTML = """<!doctype html>
       const encodedRunId = escapeHtml(encodeDataValue(run.run_id));
       const encodedAttemptIndex = escapeHtml(encodeDataValue(String(currentAttemptIndex)));
       const deletedAttempts = Array.isArray(detail.deleted_attempts || run.deleted_attempts) ? (detail.deleted_attempts || run.deleted_attempts) : [];
-      if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="submit">批准提交</button>`);
-      if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-approval-action="retry">批准重试</button>`);
+      const finalSyncState = currentAttempt.final_sync_state || run.final_sync_state || "not_started";
+      const finalSyncLabel = finalSyncStateLabel(String(finalSyncState || ""));
+      if (pending?.action === "submit") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}" data-approval-action="submit">批准提交</button>`);
+      if (pending?.action === "retry") actionButtons.push(`<button class="button primary" data-run-detail-action="approve" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}" data-approval-action="retry">批准重试</button>`);
       if (pending?.action === "retry") actionButtons.push(
-        `<button class="button" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-run-queue="${escapeHtml(encodeDataValue(String(pendingRetryPayload.queue ?? run.queue ?? "")))}" data-run-ppn="${escapeHtml(encodeDataValue(String(pendingRetryPayload.ppn ?? (run.ppn == null ? "" : run.ppn))))}" data-run-walltime="${escapeHtml(encodeDataValue(String(pendingRetryPayload.walltime ?? run.walltime ?? "")))}">编辑重试申请</button>`
+        `<button class="button" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}" data-run-queue="${escapeHtml(encodeDataValue(String(pendingRetryPayload.queue ?? run.queue ?? "")))}" data-run-ppn="${escapeHtml(encodeDataValue(String(pendingRetryPayload.ppn ?? (run.ppn == null ? "" : run.ppn))))}" data-run-walltime="${escapeHtml(encodeDataValue(String(pendingRetryPayload.walltime ?? run.walltime ?? "")))}">编辑重试申请</button>`
       );
-      if (pending?.action === "retry") actionButtons.push(`<button class="button danger" data-run-detail-action="withdraw-retry" data-run-id="${encodedRunId}">撤销重试申请</button>`);
+      if (pending?.action === "retry") actionButtons.push(`<button class="button danger" data-run-detail-action="withdraw-retry" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}">撤销重试申请</button>`);
       if (!pending && retryAssessment?.retry_policy && ["direct_retry", "cancel_then_retry"].includes(String(retryAssessment.retry_policy))) {
         actionButtons.push(
-          `<button class="button primary" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-run-queue="${escapeHtml(encodeDataValue(run.queue || ""))}" data-run-ppn="${escapeHtml(encodeDataValue(run.ppn == null ? "" : String(run.ppn)))}" data-run-walltime="${escapeHtml(encodeDataValue(run.walltime || ""))}">申请重试</button>`
+          `<button class="button primary" data-run-detail-action="request-retry" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}" data-run-queue="${escapeHtml(encodeDataValue(run.queue || ""))}" data-run-ppn="${escapeHtml(encodeDataValue(run.ppn == null ? "" : String(run.ppn)))}" data-run-walltime="${escapeHtml(encodeDataValue(run.walltime || ""))}">申请重试</button>`
         );
       }
       if (String(run.software || "").toLowerCase() === "cp2k" && (run.status === "completed" || Object.keys(analysis || {}).length)) {
-        actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}">${analysis?.summary_path ? "刷新分析" : "运行分析"}</button>`);
+        actionButtons.push(`<button class="button" data-run-detail-action="analyze" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}">${analysis?.summary_path ? "刷新分析" : "运行分析"}</button>`);
       }
-      if (!["completed", "cancelled"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
+      if (!["completed", "cancelled", "cancelling"].includes(run.status)) actionButtons.push(`<button class="button" data-run-detail-action="cancel" data-run-id="${encodedRunId}">取消任务</button>`);
       actionButtons.push(`<button class="button danger" data-run-detail-action="delete-attempt" data-run-id="${encodedRunId}" data-attempt-index="${encodedAttemptIndex}">删除本次尝试</button>`);
       const healthDecision = live.health_decision && typeof live.health_decision === "object" ? live.health_decision : {};
       const electronicProgress = live.electronic_progress && typeof live.electronic_progress === "object" ? live.electronic_progress : {};
@@ -5828,6 +5860,8 @@ DASHBOARD_HTML = """<!doctype html>
           ${renderRunKeyItem("更新时间", updatedAt)}
           ${renderRunKeyItem("账户", run.account || "-")}
           ${renderRunKeyItem("输入文件", run.input_file || "-")}
+          ${renderRunKeyItem("结果封版", finalSyncLabel)}
+          ${renderRunKeyItem("封版时间", formatTimestamp(currentAttempt.raw_results_frozen_at || run.raw_results_frozen_at))}
           ${renderRunKeyItem("远端目录", run.remote_dir || "-")}
           ${renderRunKeyItem("目标集群", run.target || "-")}
         </div>
@@ -5838,6 +5872,7 @@ DASHBOARD_HTML = """<!doctype html>
           ${renderRunKeyItem("恢复级别", String(cp2kMeta.resume_level || "-"))}
           ${renderRunKeyItem("恢复模式", String(cp2kMeta.resume_mode || "-"))}
           ${renderRunKeyItem("重启代次", String(cp2kMeta.restart_generation ?? "-"))}
+          ${renderRunKeyItem("最终结果状态", finalSyncLabel)}
           ${renderRunKeyItem("恢复方式", retryActionLabel(String(retryAssessment.retry_action_type || currentAttempt.retry_action_type || currentAttempt.startup_capability || cp2kMeta.startup_capability || "-")))}
           ${renderRunKeyItem("轨迹拼接能力", stitchCapabilityLabel(String(retryAssessment.stitch_capability || currentAttempt.stitch_capability || cp2kMeta.stitch_capability || "-")))}
           ${renderRunKeyItem("分析完整度", completenessCapabilityLabel(String(currentAttempt.analysis_capability || cp2kMeta.analysis_capability || "-")))}
@@ -5851,8 +5886,8 @@ DASHBOARD_HTML = """<!doctype html>
       const attemptCardsHtml = attempts.length
         ? `<div class="run-key-grid">${attempts.map((item) => renderWhyItem({
             title: `第 ${Number(item?.attempt_index ?? 0)} 代`,
-            measured: `${displayRunStatus(Number(item?.attempt_index) === currentAttemptIndex ? run.status : (item?.status || ""))} · ${retryActionLabel(String(item?.retry_action_type || item?.startup_capability || (Number(item?.attempt_index) === 0 ? "rerun_fresh" : "")))}`,
-            detail: `Remote Dir: ${item?.remote_dir || "-"}\nJob ID: ${item?.job_id || "-"}\nRetry Reason: ${retryReasonLabel(String(item?.retry_reason || ""))}\nStitch: ${stitchCapabilityLabel(String(item?.stitch_capability || ""))}`,
+            measured: `${displayRunStatus(Number(item?.attempt_index) === currentAttemptIndex ? run.status : (item?.status || ""))} · ${retryActionLabel(String(item?.retry_action_type || item?.startup_capability || (Number(item?.attempt_index) === 0 ? "rerun_fresh" : "")))} · ${finalSyncStateLabel(String(item?.final_sync_state || ""))}`,
+            detail: `Remote Dir: ${item?.remote_dir || "-"}\nJob ID: ${item?.job_id || "-"}\nRetry Reason: ${retryReasonLabel(String(item?.retry_reason || ""))}\nStitch: ${stitchCapabilityLabel(String(item?.stitch_capability || ""))}\nFinal Sync: ${finalSyncStateLabel(String(item?.final_sync_state || ""))}`,
             status: Number(item?.attempt_index) === currentAttemptIndex ? "primary" : "watch",
           })).join("")}</div>`
         : "<div class='muted'>暂无尝试历史。</div>";
@@ -6447,10 +6482,12 @@ DASHBOARD_HTML = """<!doctype html>
         const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/approve`, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({action})
+          body: JSON.stringify({action, attempt_index: state.selectedRunAttemptIndex == null ? null : Number(state.selectedRunAttemptIndex)})
         });
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || `Failed to approve ${action}`);
+        if (action === "retry") state.selectedRunAttemptIndex = null;
+        state.retryEditor = null;
         await loadSnapshot({preferredRunId: runId});
       } catch (err) {
         setClientError(String(err));
@@ -6467,6 +6504,7 @@ DASHBOARD_HTML = """<!doctype html>
       if (!res.ok) throw new Error(data.error || "加载重试预览失败");
       state.retryEditor = {
         runId,
+        attempt_index: data.source_attempt_index ?? payload.attempt_index ?? state.selectedRunAttemptIndex ?? 0,
         queue: data.queue ?? "",
         ppn: data.ppn ?? "",
         walltime: data.walltime ?? "",
@@ -6474,8 +6512,10 @@ DASHBOARD_HTML = """<!doctype html>
         retry_policy: data.retry_policy || "",
         retry_action_type: data.retry_action_type || "rerun_fresh",
         candidate_restart_files: Array.isArray(data.candidate_restart_files) ? data.candidate_restart_files : [],
+        candidate_restart_points: Array.isArray(data.candidate_restart_points) ? data.candidate_restart_points : [],
         candidate_wfn_files: Array.isArray(data.candidate_wfn_files) ? data.candidate_wfn_files : [],
         selected_restart_file: data.selected_restart_file || "",
+        selected_resume_step: data.selected_resume_step ?? "",
         selected_wfn_file: data.selected_wfn_file || "",
         resume_files: Array.isArray(data.resume_files) ? data.resume_files : [],
         resume_notes: Array.isArray(data.resume_notes) ? data.resume_notes : [],
@@ -6496,6 +6536,7 @@ DASHBOARD_HTML = """<!doctype html>
     async function requestRetry(runId, defaults = {}) {
       try {
         await loadRetryEditorPreview(runId, {
+          attempt_index: defaults.attemptIndex == null || defaults.attemptIndex === "" ? null : Number(defaults.attemptIndex),
           queue: defaults.queue || null,
           ppn: defaults.ppn == null || defaults.ppn === "" ? null : Number(defaults.ppn),
           walltime: defaults.walltime || null,
@@ -6510,11 +6551,13 @@ DASHBOARD_HTML = """<!doctype html>
       if (!editor) return;
       try {
         await loadRetryEditorPreview(runId, {
+          attempt_index: editor.attempt_index == null || editor.attempt_index === "" ? null : Number(editor.attempt_index),
           queue: String(editor.queue || "").trim() || null,
           ppn: String(editor.ppn || "").trim() ? Number(String(editor.ppn).trim()) : null,
           walltime: String(editor.walltime || "").trim() || null,
           retry_action_type: String(editor.retry_action_type || "").trim() || null,
           selected_restart_file: String(editor.selected_restart_file || "").trim() || null,
+          selected_resume_step: String(editor.selected_resume_step || "").trim() ? Number(String(editor.selected_resume_step).trim()) : null,
           selected_wfn_file: String(editor.selected_wfn_file || "").trim() || null,
           rebuild_input: true,
         });
@@ -6531,11 +6574,13 @@ DASHBOARD_HTML = """<!doctype html>
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
+            attempt_index: editor.attempt_index == null || editor.attempt_index === "" ? null : Number(editor.attempt_index),
             queue: String(editor.queue || "").trim() || null,
             ppn: String(editor.ppn || "").trim() ? Number(String(editor.ppn).trim()) : null,
             walltime: String(editor.walltime || "").trim() || null,
             retry_action_type: String(editor.retry_action_type || "").trim() || null,
             selected_restart_file: String(editor.selected_restart_file || "").trim() || null,
+            selected_resume_step: String(editor.selected_resume_step || "").trim() ? Number(String(editor.selected_resume_step).trim()) : null,
             selected_wfn_file: String(editor.selected_wfn_file || "").trim() || null,
             edited_input_text: String(editor.input_text || ""),
           }),
@@ -6554,7 +6599,7 @@ DASHBOARD_HTML = """<!doctype html>
         const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/retry-withdraw`, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({}),
+          body: JSON.stringify({attempt_index: state.selectedRunAttemptIndex == null ? null : Number(state.selectedRunAttemptIndex)}),
         });
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || "撤销重试申请失败");
@@ -6584,7 +6629,7 @@ DASHBOARD_HTML = """<!doctype html>
         const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/analyze`, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
-          body: "{}"
+          body: JSON.stringify({attempt_index: state.selectedRunAttemptIndex == null ? null : Number(state.selectedRunAttemptIndex)})
         });
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || "Failed to analyze run");
@@ -7472,6 +7517,7 @@ DASHBOARD_HTML = """<!doctype html>
       }
       if (action === "request-retry") {
         requestRetry(runId, {
+          attemptIndex: decodeDataValue(target.dataset.attemptIndex || String(state.selectedRunAttemptIndex ?? "")),
           queue: decodeDataValue(target.dataset.runQueue || ""),
           ppn: decodeDataValue(target.dataset.runPpn || ""),
           walltime: decodeDataValue(target.dataset.runWalltime || ""),

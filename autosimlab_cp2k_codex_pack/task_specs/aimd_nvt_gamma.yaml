@@ -174,6 +174,9 @@ restart:
     set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
     set_scf_guess: RESTART
     notes: MD 模板已开启 FORCE_LAST + ADD_LAST；遇到 walltime 或 EXIT 时更容易拿到最后一帧输出。
+  notes:
+  - AIMD 默认保留 restart history，便于按历史步数恢复。
+  - 使用 restart history 恢复时不注入 wfn。
 post_analysis:
   files_used:
   - '{{PROJECT}}.ener'

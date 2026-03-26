@@ -307,9 +307,11 @@ class ResumePlan:
     missing_required_files: dict[str, list[str]] = field(default_factory=dict)
     missing_preferred_files: dict[str, list[str]] = field(default_factory=dict)
     candidate_restart_files: list[str] = field(default_factory=list)
+    candidate_restart_points: list[dict[str, Any]] = field(default_factory=list)
     candidate_wfn_files: list[str] = field(default_factory=list)
     candidate_trajectory_files: list[str] = field(default_factory=list)
     selected_restart_file: str | None = None
+    selected_resume_step: int | None = None
     selected_wfn_file: str | None = None
     selected_trajectory_file: str | None = None
     notes: list[str] = field(default_factory=list)

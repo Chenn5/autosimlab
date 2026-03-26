@@ -778,3 +778,37 @@ opt_monitor.py         → GEO_OPT / CELL_OPT 检测逻辑
 electronic_analyzer.py → Band / DOS 检测逻辑
 convergence_tester.py  → CUTOFF / 基组收敛测试分析
 ```
+
+
+
+  
+
+&SCF
+
+  &PRINT
+
+  &RESTART ON
+
+   &EACH
+
+​    MD 20
+
+   &END EACH
+
+  &END RESTART
+
+
+
+&MOTION
+
+   &PRINT
+
+​    &RESTART ON
+
+​     &EACH
+
+​      MD 20
+
+​     &END EACH
+
+​    &END RESTART

@@ -92,7 +92,7 @@
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
           &EACH
-            MD 50
+            MD 20
           &END EACH
         &END RESTART
 
@@ -147,22 +147,13 @@
       &END EACH
     &END FORCES
 
-    &STRESS ON
-      FILENAME =aimd_nve_gamma-stress.dat
-      ADD_LAST NUMERIC
-      LOG_PRINT_KEY T
-      &EACH
-        MD 1
-      &END EACH
-    &END STRESS
-
     &RESTART ON
       FILENAME =aimd_nve_gamma.restart
       BACKUP_COPIES 1
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH
-        MD 10
+        MD 20
       &END EACH
     &END RESTART
 
@@ -171,7 +162,7 @@
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH
-        MD 10
+        MD 500
       &END EACH
     &END RESTART_HISTORY
   &END PRINT

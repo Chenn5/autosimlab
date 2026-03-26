@@ -53,7 +53,7 @@ class DummyAutomation:
     def worker_once(self):
         return {"submitted": ["run-1"], "polled": [], "monitored": []}
 
-    def get_run_detail(self, run_id: str):
+    def get_run_detail(self, run_id: str, attempt_index: int | None = None):
         return {
             "run": {
                 "run_id": run_id,
@@ -97,6 +97,9 @@ class DummyAutomation:
                 "key_metrics": [{"key": "ensemble", "label": "Ensemble", "value": "NVT"}],
             },
         }
+
+    def analyze_run(self, run_id: str, *, attempt_index: int | None = None):
+        return _run_record(run_id)
 
     def import_remote_run(self, spec):
         run = _run_record("run-imported")
@@ -144,6 +147,24 @@ def test_parser_accepts_run_import_remote_command() -> None:
     assert args.command == "run"
     assert args.run_command == "import-remote"
     assert args.job_id == "4050228"
+
+
+def test_parser_accepts_run_retry_resume_step() -> None:
+    parser = build_parser()
+    args = parser.parse_args(
+        [
+            "run",
+            "retry",
+            "run-1",
+            "--retry-action-type",
+            "resume_exact",
+            "--resume-step",
+            "500",
+        ]
+    )
+    assert args.command == "run"
+    assert args.run_command == "retry"
+    assert args.resume_step == 500
 
 
 def test_main_run_list_json_uses_automation(monkeypatch, capsys) -> None:

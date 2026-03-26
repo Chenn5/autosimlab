@@ -111,12 +111,14 @@ def build_parser() -> argparse.ArgumentParser:
     run_show = run_subparsers.add_parser("show")
     run_show.add_argument("--json", action="store_true")
     run_show.add_argument("run_id")
+    run_show.add_argument("--attempt-index", type=int, default=None)
 
     run_approve = run_subparsers.add_parser("approve")
     run_approve.add_argument("--json", action="store_true")
     run_approve.add_argument("run_id")
     run_approve.add_argument("--action", required=True, choices=["submit", "retry"])
     run_approve.add_argument("--note", default=None)
+    run_approve.add_argument("--attempt-index", type=int, default=None)
 
     run_cancel = run_subparsers.add_parser("cancel")
     run_cancel.add_argument("--json", action="store_true")
@@ -127,17 +129,25 @@ def build_parser() -> argparse.ArgumentParser:
     run_retry.add_argument("--json", action="store_true")
     run_retry.add_argument("run_id")
     run_retry.add_argument("--note", default=None)
+    run_retry.add_argument("--attempt-index", type=int, default=None)
     run_retry.add_argument("--queue", default=None)
     run_retry.add_argument("--ppn", type=int, default=None)
     run_retry.add_argument("--walltime", default=None)
     run_retry.add_argument("--retry-action-type", default=None, choices=["resume_exact", "resume_warm", "rerun_fresh"])
     run_retry.add_argument("--restart-file", default=None)
+    run_retry.add_argument("--resume-step", type=int, default=None)
     run_retry.add_argument("--wfn-file", default=None)
 
     run_retry_withdraw = run_subparsers.add_parser("retry-withdraw")
     run_retry_withdraw.add_argument("--json", action="store_true")
     run_retry_withdraw.add_argument("run_id")
     run_retry_withdraw.add_argument("--note", default=None)
+    run_retry_withdraw.add_argument("--attempt-index", type=int, default=None)
+
+    run_analyze = run_subparsers.add_parser("analyze")
+    run_analyze.add_argument("--json", action="store_true")
+    run_analyze.add_argument("run_id")
+    run_analyze.add_argument("--attempt-index", type=int, default=None)
 
     run_poll = run_subparsers.add_parser("poll")
     run_poll.add_argument("--json", action="store_true")
@@ -270,14 +280,14 @@ def main(argv: list[str] | None = None) -> int:
                 _print_run_list(runs)
             return 0
         if args.run_command == "show":
-            detail = automation.get_run_detail(args.run_id)
+            detail = automation.get_run_detail(args.run_id, attempt_index=getattr(args, "attempt_index", None))
             if run_json:
                 print(dumps_pretty(detail))
             else:
                 _print_run_detail(detail)
             return 0
         if args.run_command == "approve":
-            run = automation.approve(args.run_id, action=args.action, note=args.note)
+            run = automation.approve(args.run_id, action=args.action, note=args.note, attempt_index=args.attempt_index)
             if run_json:
                 print(dumps_pretty({"run": run}))
             else:
@@ -293,12 +303,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.run_command == "retry":
             run = automation.request_retry(
                 args.run_id,
+                attempt_index=args.attempt_index,
                 note=args.note,
                 queue=args.queue,
                 ppn=args.ppn,
                 walltime=args.walltime,
                 retry_action_type=args.retry_action_type,
                 selected_restart_file=args.restart_file,
+                selected_resume_step=args.resume_step,
                 selected_wfn_file=args.wfn_file,
             )
             if run_json:
@@ -307,11 +319,18 @@ def main(argv: list[str] | None = None) -> int:
                 _print_run_status(run, prefix="Retry Requested")
             return 0
         if args.run_command == "retry-withdraw":
-            run = automation.withdraw_retry_request(args.run_id, note=args.note)
+            run = automation.withdraw_retry_request(args.run_id, note=args.note, attempt_index=args.attempt_index)
             if run_json:
                 print(dumps_pretty({"run": run}))
             else:
                 _print_run_status(run, prefix="Retry Withdrawn")
+            return 0
+        if args.run_command == "analyze":
+            run = automation.analyze_run(args.run_id, attempt_index=args.attempt_index)
+            if run_json:
+                print(dumps_pretty({"run": run}))
+            else:
+                _print_run_status(run, prefix="Analyzed")
             return 0
         if args.run_command == "poll":
             runs = automation.poll_runs(args.run_id)
@@ -334,8 +353,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(dumps_pretty(result))
             else:
                 print("Worker completed one automation pass.")
-                for key in ("submitted", "polled", "monitored"):
-                    print(f"  {key:10}: {', '.join(result[key]) or '-'}")
+                for key in ("submitted", "polled", "monitored", "finalized"):
+                    print(f"  {key:10}: {', '.join(result.get(key, [])) or '-'}")
             return 0
         if json_output:
             parser.error("worker loop does not support --json without --once")

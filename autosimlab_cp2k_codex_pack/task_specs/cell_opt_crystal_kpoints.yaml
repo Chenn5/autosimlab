@@ -72,11 +72,6 @@ outputs:
     produced_by: MOTION/PRINT/RESTART
     parser: cp2k_restart_text
     purpose: 精确续跑
-  - path: '{{PROJECT}}-restart-history*'
-    required: false
-    glob: true
-    produced_by: MOTION/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
   - path: '{{PROJECT}}.wfn'
     required: true
     glob: false
@@ -159,12 +154,11 @@ monitoring:
     - 若晶胞体积在长窗口内大幅振荡而不收敛，应停下检查初始相、压力设定和 smearing。
 restart:
   resume_level: exact_resume
-  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；对 MD/NPT 将同时恢复坐标、速度、热浴/压浴等可重启状态。
+  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；若主 restart 缺失，则降级为仅复用 {{PROJECT}}.wfn 的暖启动重投。
   primary_files:
   - '{{PROJECT}}.restart'
   - '{{PROJECT}}.wfn'
-  fallback_files:
-  - '{{PROJECT}}-restart-history*'
+  fallback_files: []
   how_to_render:
     set_top_level_ext_restart: true
     top_level_restart_file_name: '{{PROJECT}}.restart'
@@ -172,6 +166,7 @@ restart:
     set_scf_guess: RESTART
   notes:
   - 优先恢复 {{PROJECT}}.restart；对于 BFGS 型 cell_opt，必要时也可额外接入优化器 Hessian restart，但本包默认先不强绑。
+  - 非 AIMD 模板默认不启用 restart history。
 post_analysis:
   files_used:
   - '{{PROJECT}}.out'
@@ -231,7 +226,6 @@ input_file_settings_that_enable_outputs:
 - MOTION/PRINT/CELL
 - MOTION/PRINT/STRESS
 - MOTION/PRINT/RESTART
-- MOTION/PRINT/RESTART_HISTORY
 - MOTION/PRINT/MEMORY_INFO
 - DFT/SCF/PRINT/RESTART
 - GLOBAL/FLUSH_SHOULD_FLUSH

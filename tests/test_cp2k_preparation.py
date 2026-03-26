@@ -112,12 +112,62 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert "GTH-PBE-q4" in preview.rendered_input
     assert "POISSON_SOLVER PERIODIC" in preview.rendered_input
     assert "LINESEARCH 2PNT" in preview.rendered_input
+    assert "RESTART_EVERY_GEO: 5" in preview.context_text
+    assert "WFN_RESTART_EVERY_GEO: 5" in preview.context_text
+    assert "&RESTART_HISTORY ON" not in preview.rendered_input
+    assert preview.rendered_input.count("BACKUP_COPIES 1") == 2
     assert "mpirun -np $MPI_RANKS" in preview.script_content
     assert "structure:" in preview.context_text
     assert "parameters:" in preview.context_text
     assert preview.structure_summary["formula"]
     assert preview.periodicity_recommendation["recommended_periodicity"] == "XYZ"
     assert preview.periodicity_recommendation["matches_applied"] is True
+
+
+def test_preview_from_cif_keeps_cell_output_enabled_for_aimd_npt(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "sic-npt.cif")
+
+    preview = service.preview_from_cif(
+        "aimd_npt_i_gamma",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert "CELL_EVERY: 1" in preview.context_text
+    assert "RESTART_EVERY: 20" in preview.context_text
+    assert "RESTART_HISTORY_EVERY: 500" in preview.context_text
+    assert "WFN_RESTART_EVERY_MD: 20" in preview.context_text
+    assert "&CELL ON" in preview.rendered_input
+    assert "FILENAME =sic-npt-cell.dat" in preview.rendered_input
+    assert "MD 1" in preview.rendered_input
+
+
+def test_preview_from_cif_keeps_cell_output_enabled_for_cell_opt(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "sic-cellopt.cif")
+
+    preview = service.preview_from_cif(
+        "cell_opt_crystal_kpoints",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert "&CELL ON" in preview.rendered_input
+    assert "FILENAME =sic-cellopt-cell.dat" in preview.rendered_input
+    assert "RESTART_EVERY_CELL: 5" in preview.context_text
+    assert "WFN_RESTART_EVERY_CELL: 5" in preview.context_text
+    assert "&RESTART_HISTORY ON" not in preview.rendered_input
+    assert preview.rendered_input.count("BACKUP_COPIES 1") == 2
+    assert "CELL_OPT 1" in preview.rendered_input
 
 
 def test_structure_blocks_use_aligned_fixed_precision_formatting() -> None:

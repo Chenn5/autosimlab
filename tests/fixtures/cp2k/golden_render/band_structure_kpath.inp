@@ -95,7 +95,7 @@
       &PRINT
         &RESTART ON
           FILENAME =band_structure_kpath.wfn
-          BACKUP_COPIES 2
+          BACKUP_COPIES 1
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
         &END RESTART

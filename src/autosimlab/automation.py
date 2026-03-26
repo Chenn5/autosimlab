@@ -24,6 +24,7 @@ from .cp2k import (
     Cp2kRestartService,
     Cp2kTaskRepository,
 )
+from .cp2k.launcher import render_pack_string
 from .cp2k.parsers import (
     parse_cp2k_cell_table,
     parse_cp2k_ener_table,
@@ -58,6 +59,7 @@ RUN_STATUS_VALUES = frozenset(
         "submitting",
         "queued",
         "running",
+        "cancelling",
         "completed",
         "submit_failed",
         "stalled",
@@ -71,6 +73,7 @@ REMOTE_STATUS_MARKER = "__AUTOSIMLAB_JOB_STATE__:"
 SCHEDULER_UNKNOWN_GRACE_POLLS = 1
 SCHEDULER_MISSING_RETRY_ATTEMPTS = 1
 SCHEDULER_MISSING_RETRY_DELAY_SECONDS = 1.0
+FINAL_SYNC_REMOTE_STABILITY_ATTEMPTS = 3
 
 
 @dataclass
@@ -165,6 +168,7 @@ class RunEvent:
 class ApprovalRequest:
     approval_id: int
     run_id: str
+    attempt_index: int
     action: str
     status: str
     note: str
@@ -265,6 +269,7 @@ class RunRepository:
                 CREATE TABLE IF NOT EXISTS approval_requests (
                   approval_id INTEGER PRIMARY KEY AUTOINCREMENT,
                   run_id TEXT NOT NULL,
+                  attempt_index INTEGER NOT NULL DEFAULT 0,
                   action TEXT NOT NULL,
                   status TEXT NOT NULL,
                   note TEXT NOT NULL,
@@ -295,6 +300,7 @@ class RunRepository:
             )
             self._ensure_runs_column(conn, "live_monitor_json", "TEXT NOT NULL DEFAULT '{}'")
             self._ensure_approval_requests_column(conn, "payload_json", "TEXT NOT NULL DEFAULT '{}'")
+            self._ensure_approval_requests_column(conn, "attempt_index", "INTEGER NOT NULL DEFAULT 0")
             self._migrate_run_step_metrics_table(conn)
 
     def _ensure_runs_column(self, conn: sqlite3.Connection, name: str, declaration: str) -> None:
@@ -567,6 +573,7 @@ class RunRepository:
         self,
         run_id: str,
         *,
+        attempt_index: int = 0,
         action: str,
         note: str,
         payload: dict[str, Any] | None = None,
@@ -577,15 +584,16 @@ class RunRepository:
         with self._connect() as conn:
             cursor = conn.execute(
                 """
-                INSERT INTO approval_requests (run_id, action, status, note, payload_json, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO approval_requests (run_id, attempt_index, action, status, note, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, action, "pending", note, _dump_json(payload or {}), created_at),
+                (run_id, attempt_index, action, "pending", note, _dump_json(payload or {}), created_at),
             )
             approval_id = int(cursor.lastrowid)
         return ApprovalRequest(
             approval_id=approval_id,
             run_id=run_id,
+            attempt_index=attempt_index,
             action=action,
             status="pending",
             note=note,
@@ -595,12 +603,36 @@ class RunRepository:
             resolved_at=None,
         )
 
-    def get_latest_approval(self, run_id: str, action: str) -> ApprovalRequest | None:
+    def get_latest_approval(self, run_id: str, action: str, *, attempt_index: int | None = None) -> ApprovalRequest | None:
+        with self._connect() as conn:
+            if attempt_index is None:
+                row = conn.execute(
+                    """
+                    SELECT * FROM approval_requests
+                    WHERE run_id = ? AND action = ?
+                    ORDER BY approval_id DESC
+                    LIMIT 1
+                    """,
+                    (run_id, action),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    """
+                    SELECT * FROM approval_requests
+                    WHERE run_id = ? AND action = ? AND attempt_index = ?
+                    ORDER BY approval_id DESC
+                    LIMIT 1
+                    """,
+                    (run_id, action, attempt_index),
+                ).fetchone()
+        return _approval_from_row(row) if row else None
+
+    def get_latest_pending_approval(self, run_id: str, action: str) -> ApprovalRequest | None:
         with self._connect() as conn:
             row = conn.execute(
                 """
                 SELECT * FROM approval_requests
-                WHERE run_id = ? AND action = ?
+                WHERE run_id = ? AND action = ? AND status = 'pending'
                 ORDER BY approval_id DESC
                 LIMIT 1
                 """,
@@ -647,12 +679,18 @@ class RunRepository:
             raise RuntimeError(f"Unknown approval request: {approval_id}")
         return _approval_from_row(row)
 
-    def list_approvals(self, run_id: str) -> list[ApprovalRequest]:
+    def list_approvals(self, run_id: str, *, attempt_index: int | None = None) -> list[ApprovalRequest]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM approval_requests WHERE run_id = ? ORDER BY approval_id DESC",
-                (run_id,),
-            ).fetchall()
+            if attempt_index is None:
+                rows = conn.execute(
+                    "SELECT * FROM approval_requests WHERE run_id = ? ORDER BY approval_id DESC",
+                    (run_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM approval_requests WHERE run_id = ? AND attempt_index = ? ORDER BY approval_id DESC",
+                    (run_id, attempt_index),
+                ).fetchall()
         return [_approval_from_row(row) for row in rows]
 
     def upsert_step_metric(
@@ -971,7 +1009,12 @@ class CP2KWorkflowAdapter:
                 "ppn": run.ppn,
             },
         )
-        repo.create_approval_request(run.run_id, action="submit", note="Run is ready to submit.")
+        repo.create_approval_request(
+            run.run_id,
+            attempt_index=_current_attempt_index(run),
+            action="submit",
+            note="Run is ready to submit.",
+        )
         repo.add_event(
             run.run_id,
             event_type="approval.requested",
@@ -1153,13 +1196,34 @@ class CP2KWorkflowAdapter:
         source_attempt_index = _current_attempt_index(run)
         source_raw_results_dir = Path(run.raw_results_dir)
         manifest = dict(run.manifest or {})
-        latest_retry = repo.get_latest_approval(run.run_id, "retry")
+        latest_retry = repo.get_latest_approval(run.run_id, "retry", attempt_index=source_attempt_index)
         retry_payload = dict(latest_retry.payload) if latest_retry else {}
         retry_reason = str(retry_payload.get("retry_reason") or "").strip() or None
         edited_input_text = _normalize_cp2k_retry_input_text(retry_payload.get("edited_input_text"))
+        source_entry = _attempt_entry(manifest, source_attempt_index) or {}
+        source_restore_status = str(
+            retry_payload.get("restore_status")
+            or source_entry.get("restore_status")
+            or retry_payload.get("requested_from_status")
+            or ""
+        ).strip()
+        _upsert_attempt_entry(
+            manifest,
+            run.run_dir,
+            source_attempt_index,
+            updates={
+                "status": source_restore_status or source_entry.get("status"),
+                "restore_status": source_restore_status or source_entry.get("restore_status"),
+                "input_file": run.input_file,
+                "last_error": run.last_error,
+                "live_monitor": copy.deepcopy(run.live_monitor or {}),
+            },
+        )
+        run.manifest = manifest
         restart_selection = {
             "retry_action_type": retry_payload.get("retry_action_type"),
             "selected_restart_file": retry_payload.get("selected_restart_file"),
+            "selected_resume_step": retry_payload.get("selected_resume_step"),
             "selected_wfn_file": retry_payload.get("selected_wfn_file"),
             "selected_trajectory_file": retry_payload.get("selected_trajectory_file"),
         }
@@ -1184,6 +1248,11 @@ class CP2KWorkflowAdapter:
             rendered_input_text=edited_input_text,
         )
         _set_current_attempt(run, next_attempt_index)
+        run.job_id = None
+        run.input_file = "input.inp"
+        run.remote_dir = None
+        run.submit_command = None
+        run.last_error = None
         run.live_monitor = _reset_live_monitor_for_current_attempt(
             run,
             scheduler_state="not_submitted",
@@ -1221,6 +1290,9 @@ class CP2KWorkflowAdapter:
                 "missing_preferred_files": dict(plan.missing_preferred_files),
                 "staged_resume_files": list(staged_resume_files),
                 "manual_input_override": bool(edited_input_text),
+                "selected_restart_file": plan.selected_restart_file,
+                "selected_resume_step": plan.selected_resume_step,
+                "selected_wfn_file": plan.selected_wfn_file,
             }
         )
         manifest["cp2k"] = cp2k_manifest
@@ -1250,7 +1322,11 @@ class CP2KWorkflowAdapter:
                 "queue": run.queue,
                 "ppn": run.ppn,
                 "walltime": run.walltime,
+                "input_file": run.input_file,
+                "source_remote_dir": source_entry.get("remote_dir"),
+                "previous_remote_dir": source_entry.get("remote_dir"),
                 "selected_restart_file": plan.selected_restart_file,
+                "selected_resume_step": plan.selected_resume_step,
                 "selected_wfn_file": plan.selected_wfn_file,
             },
         )
@@ -1259,7 +1335,6 @@ class CP2KWorkflowAdapter:
         manifest["current_retry_reason"] = retry_reason
         manifest["current_retry_action_type"] = retry_action_type
         run.manifest = manifest
-        run.input_file = "input.inp"
         run.updated_at = _utcnow()
         repo.update_run(run)
         if latest_retry is not None:
@@ -1273,6 +1348,8 @@ class CP2KWorkflowAdapter:
                 "startup_capability": plan.startup_capability,
                 "stitch_capability": plan.stitch_capability,
                 "selected_restart_file": plan.selected_restart_file,
+                "selected_resume_step": plan.selected_resume_step,
+                "candidate_restart_points": list(plan.candidate_restart_points),
                 "selected_wfn_file": plan.selected_wfn_file,
                 "candidate_restart_files": list(plan.candidate_restart_files),
                 "candidate_wfn_files": list(plan.candidate_wfn_files),
@@ -2635,11 +2712,27 @@ class AutomationService:
     def serialize_run(self, run: RunRecord) -> dict[str, Any]:
         return self._serialize_run(run)
 
+    def _ensure_terminal_attempt_frozen(self, run: RunRecord) -> RunRecord:
+        entry = _current_attempt_entry(run)
+        if entry is None:
+            return run
+        if str(run.status or "").lower() == "submit_failed":
+            return run
+        if not _attempt_is_terminal_status(run.status):
+            return run
+        effective_state = _attempt_effective_final_sync_state(entry, status=run.status)
+        if effective_state in {"succeeded", "legacy_unverified"}:
+            return run
+        if not str(entry.get("remote_dir") or run.remote_dir or "").strip():
+            return run
+        return self.ensure_frozen_raw_results(run.run_id, attempt_index=_current_attempt_index(run))
+
     def get_run_detail(self, run_id: str, *, attempt_index: int | None = None) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
         requested_attempt_index = _current_attempt_index(run) if attempt_index is None else attempt_index
         if requested_attempt_index != _current_attempt_index(run):
             run = _run_for_attempt(run, requested_attempt_index)
+        run = self._ensure_terminal_attempt_frozen(run)
         if _needs_cp2k_detail_backfill(run):
             workflow = self._workflow_for(run.software)
             backfill = getattr(workflow, "backfill_local_detail_monitor", None)
@@ -2651,9 +2744,11 @@ class AutomationService:
             live_curves = _load_cp2k_live_curves(run)
             _write_live_curves_cache(run, live_curves)
         current_attempt_index = _current_attempt_index(run)
+        run_payload = self.serialize_run(run)
+        run_payload["retry_assessment"] = self._retry_assessment_for_detail(run)
         return {
-            "run": self.serialize_run(run),
-            "approvals": [asdict(item) for item in self.repo.list_approvals(run_id)],
+            "run": run_payload,
+            "approvals": [asdict(item) for item in self.repo.list_approvals(run_id, attempt_index=current_attempt_index)],
             "live_monitor": run.live_monitor,
             "step_metrics": [
                 asdict(item)
@@ -2665,13 +2760,16 @@ class AutomationService:
                 )
             ],
             "live_curves": live_curves,
-            "attempts": _active_attempt_entries(run.manifest or {}),
-            "deleted_attempts": _deleted_attempt_entries(run.manifest or {}),
+            "attempts": [_attempt_api_entry(item) for item in _active_attempt_entries(run.manifest or {})],
+            "deleted_attempts": [_attempt_api_entry(item) for item in _deleted_attempt_entries(run.manifest or {})],
             "current_attempt_index": current_attempt_index,
         }
 
-    def analyze_run(self, run_id: str) -> RunRecord:
+    def analyze_run(self, run_id: str, *, attempt_index: int | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
+        if attempt_index is not None and attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, attempt_index)
+        run = self.ensure_frozen_raw_results(run.run_id, attempt_index=_current_attempt_index(run))
         workflow = self._workflow_for(run.software)
         analyze = getattr(workflow, "analyze_run", None)
         if not callable(analyze):
@@ -2685,7 +2783,7 @@ class AutomationService:
             if not self._should_auto_analyze(run):
                 continue
             try:
-                analyzed.append(self.analyze_run(run.run_id))
+                analyzed.append(self.analyze_run(run.run_id, attempt_index=_current_attempt_index(run)))
             except Exception as exc:
                 run = self.repo.get_run(run.run_id)
                 run.analysis = {
@@ -2703,9 +2801,10 @@ class AutomationService:
                 )
         return analyzed
 
-    def approve(self, run_id: str, *, action: str, note: str | None = None) -> RunRecord:
+    def approve(self, run_id: str, *, action: str, note: str | None = None, attempt_index: int | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
-        approval = self.repo.get_latest_approval(run_id, action)
+        selected_attempt_index = _current_attempt_index(run) if attempt_index is None else attempt_index
+        approval = self.repo.get_latest_approval(run_id, action, attempt_index=selected_attempt_index if action == "retry" else selected_attempt_index)
         if approval is None or approval.status != "pending":
             raise RuntimeError(f"No pending {action!r} approval exists for run {run_id}")
         if action == "submit":
@@ -2726,6 +2825,10 @@ class AutomationService:
             payload = dict(approval.payload or {})
             try:
                 run = self.repo.get_run(run_id)
+                source_attempt_index = _safe_int(payload.get("source_attempt_index"))
+                if source_attempt_index != _current_attempt_index(run):
+                    run = _run_for_attempt(run, source_attempt_index)
+                run = self._ensure_terminal_attempt_frozen(run)
                 run = _apply_retry_overrides(run, payload)
                 workflow = self._workflow_for(run.software)
                 prepare_retry = getattr(workflow, "prepare_retry", None)
@@ -2764,10 +2867,29 @@ class AutomationService:
 
     def cancel(self, run_id: str, *, note: str | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
-        if run.status in {"completed", "cancelled"}:
+        if run.status in {"completed", "cancelled", "cancelling"}:
             return run
         if run.job_id:
             self._cancel_remote_job(run)
+            run.status = "cancelling"
+            live = _normalize_live_monitor(run.live_monitor)
+            live["scheduler_state"] = "cancelling"
+            live["health_state"] = "watch"
+            live["health_message"] = "Cancel requested; waiting for scheduler confirmation."
+            live["recommendation"] = None
+            live["reasons"] = []
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            run.updated_at = _utcnow()
+            self.repo.update_run(run)
+            self.repo.add_event(
+                run_id,
+                event_type="run.cancel_requested",
+                status=run.status,
+                message="Cancel requested; waiting for scheduler confirmation",
+                payload={"note": note or "", "job_id": run.job_id or ""},
+            )
+            refreshed = self.poll_runs(run.run_id)
+            return refreshed[0] if refreshed else self.repo.get_run(run.run_id)
         run.status = "cancelled"
         live = _normalize_live_monitor(run.live_monitor)
         live["scheduler_state"] = "cancelled"
@@ -2776,6 +2898,7 @@ class AutomationService:
         live["recommendation"] = None
         live["reasons"] = []
         run.live_monitor = _refresh_monitor_contract(run, live)
+        _maybe_mark_current_attempt_pending_final_sync(run, reason="Attempt was cancelled; syncing final outputs before any retry or analysis.")
         run.updated_at = _utcnow()
         self.repo.update_run(run)
         self.repo.add_event(
@@ -2803,7 +2926,7 @@ class AutomationService:
         is_current_attempt = attempt_index == _current_attempt_index(manifest)
         if is_current_attempt:
             attempt_status = str(run.status or "").strip().lower()
-            if attempt_status in {"queued", "running", "submitting", "awaiting_submit_approval", "awaiting_retry_approval"}:
+            if attempt_status in {"queued", "running", "submitting", "cancelling", "awaiting_submit_approval", "awaiting_retry_approval"}:
                 raise RuntimeError(f"Attempt {attempt_index} is still active and cannot be deleted locally yet.")
 
         deleted_at = _utcnow()
@@ -2826,7 +2949,6 @@ class AutomationService:
             manifest["current_attempt_index"] = replacement_index
             run.manifest = manifest
             _load_attempt_into_run(run, replacement_index)
-            run.live_monitor = _minimal_live_monitor_for_attempt_switch(run)
         else:
             run.manifest = manifest
         run.updated_at = deleted_at
@@ -2900,29 +3022,238 @@ class AutomationService:
     def refresh_runs(self, run_id: str | None = None) -> dict[str, list[str]]:
         polled = [run.run_id for run in self.poll_runs(run_id)]
         monitored = [run.run_id for run in self.monitor_live_runs(run_id)]
-        return {"polled": polled, "monitored": monitored}
+        finalized = [run.run_id for run in self.finalize_terminal_attempts(run_id)]
+        return {"polled": polled, "monitored": monitored, "finalized": finalized}
+
+    def finalize_terminal_attempts(self, run_id: str | None = None) -> list[RunRecord]:
+        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs()
+        finalized: list[RunRecord] = []
+        for run in runs:
+            entry = _current_attempt_entry(run)
+            if entry is None:
+                continue
+            status = _attempt_status_value(entry, current=True, current_status=run.status)
+            state = _attempt_effective_final_sync_state(entry, status=status)
+            if not _attempt_is_terminal_status(status):
+                continue
+            if state in {"succeeded", "legacy_unverified"}:
+                continue
+            try:
+                finalized.append(self.ensure_frozen_raw_results(run.run_id, attempt_index=_current_attempt_index(run)))
+            except Exception:
+                continue
+        return finalized
+
+    def ensure_frozen_raw_results(self, run_id: str, *, attempt_index: int | None = None) -> RunRecord:
+        run = self.repo.get_run(run_id)
+        if attempt_index is not None and attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, attempt_index)
+        entry = _current_attempt_entry(run)
+        if entry is None:
+            raise RuntimeError(f"Unknown current attempt for run {run_id}")
+        effective_status = _attempt_status_value(entry, current=True, current_status=run.status)
+        if not _attempt_is_terminal_status(effective_status):
+            return run
+        effective_state = _attempt_effective_final_sync_state(entry, status=effective_status)
+        if effective_state in {"succeeded", "legacy_unverified"}:
+            return run
+
+        manifest = dict(run.manifest or {})
+        current_attempt_index = _current_attempt_index(run)
+        started_at = _utcnow()
+        _mark_attempt_final_sync_state(
+            manifest,
+            run.run_dir,
+            current_attempt_index,
+            state="running",
+            reason="Syncing final remote outputs into the attempt raw_results directory.",
+            started_at=started_at,
+            finished_at=None,
+            error=None,
+        )
+        run.manifest = manifest
+        run.updated_at = started_at
+        self.repo.update_run(run)
+
+        stage_dir = _attempt_final_sync_stage_dir(run)
+        final_dir = Path(run.raw_results_dir).expanduser().resolve()
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir)
+
+        try:
+            freeze_manifest: dict[str, Any] | None = None
+            for sync_attempt in range(FINAL_SYNC_REMOTE_STABILITY_ATTEMPTS if run.remote_dir else 1):
+                if stage_dir.exists():
+                    shutil.rmtree(stage_dir)
+                stage_dir.mkdir(parents=True, exist_ok=True)
+
+                remote_manifest_before = _probe_remote_final_sync_files(self.broker, run) if run.remote_dir else {}
+                if run.remote_dir:
+                    command = self.broker.build_fetch_command(
+                        run.target,
+                        remote_path=f"{str(run.remote_dir).rstrip('/')}/",
+                        local_path=f"{stage_dir}/",
+                        account=run.account,
+                    )
+                    result = self.broker.runner.run(command, timeout=120)
+                    if result.returncode != 0:
+                        detail = (result.stderr or result.stdout).strip() or f"exit {result.returncode}"
+                        raise RuntimeError(f"Could not fetch final remote outputs: {detail}")
+                elif final_dir.exists():
+                    _copy_tree_contents(final_dir, stage_dir)
+
+                staged_run = copy.deepcopy(run)
+                staged_run.raw_results_dir = str(stage_dir)
+                allow_incomplete_terminal_snapshot = str(run.status or "").lower() in {"cancelled", "stalled"}
+                cancelled_without_execution_outputs = (
+                    str(run.status or "").lower() == "cancelled"
+                    and not _raw_results_has_execution_outputs(Path(staged_run.raw_results_dir))
+                )
+                missing_outputs = [] if cancelled_without_execution_outputs else _validate_attempt_raw_results_complete(staged_run)
+                if missing_outputs and not allow_incomplete_terminal_snapshot:
+                    raise RuntimeError("Final raw results are incomplete: missing " + ", ".join(missing_outputs))
+
+                remote_manifest_after = _probe_remote_final_sync_files(self.broker, run) if run.remote_dir else {}
+                if run.remote_dir and _remote_file_stats_changed(remote_manifest_before, remote_manifest_after):
+                    if sync_attempt + 1 >= FINAL_SYNC_REMOTE_STABILITY_ATTEMPTS:
+                        raise RuntimeError(
+                            "Remote outputs kept changing during final sync; retried until the stability limit was reached."
+                        )
+                    continue
+                reference_manifest = remote_manifest_after or remote_manifest_before
+                if run.remote_dir and reference_manifest and not _local_tree_matches_remote_manifest(stage_dir, reference_manifest):
+                    if sync_attempt + 1 >= FINAL_SYNC_REMOTE_STABILITY_ATTEMPTS:
+                        raise RuntimeError(
+                            "Fetched final outputs do not match the latest remote snapshot after repeated retries."
+                        )
+                    continue
+
+                freeze_manifest = _build_raw_results_freeze_manifest(staged_run, synced_at=_utcnow())
+                freeze_path = stage_dir / ".autosimlab-freeze.json"
+                freeze_path.write_text(_dump_json(freeze_manifest, pretty=True), encoding="utf-8")
+                break
+
+            if freeze_manifest is None:
+                raise RuntimeError("Could not assemble a stable final raw_results snapshot.")
+
+            _replace_directory_from_stage(final_dir, stage_dir)
+            finished_at = _utcnow()
+            final_run = copy.deepcopy(run)
+            final_run.raw_results_dir = str(final_dir)
+            freeze_manifest = _build_raw_results_freeze_manifest(final_run, synced_at=finished_at)
+            _attempt_freeze_manifest_path(final_run).write_text(_dump_json(freeze_manifest, pretty=True), encoding="utf-8")
+
+            manifest = dict(run.manifest or {})
+            _mark_attempt_final_sync_state(
+                manifest,
+                run.run_dir,
+                current_attempt_index,
+                state="succeeded",
+                reason="Final remote outputs synced successfully.",
+                started_at=started_at,
+                finished_at=finished_at,
+                error=None,
+                frozen_at=finished_at,
+                freeze_manifest=freeze_manifest,
+            )
+            run.manifest = manifest
+            live = _normalize_live_monitor(run.live_monitor)
+            live["raw_results_frozen_at"] = finished_at
+            live["final_sync_state"] = "succeeded"
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            run.updated_at = finished_at
+            self.repo.update_run(run)
+            self.repo.add_event(
+                run.run_id,
+                event_type="run.final_sync_succeeded",
+                status=run.status,
+                message="Final raw results synced and frozen for this attempt",
+                payload={
+                    "attempt_index": current_attempt_index,
+                    "raw_results_dir": run.raw_results_dir,
+                    "file_count": freeze_manifest.get("file_count"),
+                    "total_bytes": freeze_manifest.get("total_bytes"),
+                },
+            )
+            _write_live_curves_cache(run, _load_cp2k_live_curves(run))
+            return run
+        except Exception as exc:
+            finished_at = _utcnow()
+            if stage_dir.exists():
+                shutil.rmtree(stage_dir)
+            manifest = dict(run.manifest or {})
+            _mark_attempt_final_sync_state(
+                manifest,
+                run.run_dir,
+                current_attempt_index,
+                state="failed",
+                reason="Final outputs sync failed.",
+                started_at=started_at,
+                finished_at=finished_at,
+                error=str(exc),
+            )
+            run.manifest = manifest
+            live = _normalize_live_monitor(run.live_monitor)
+            live["final_sync_state"] = "failed"
+            live["final_sync_error"] = str(exc)
+            run.live_monitor = _refresh_monitor_contract(run, live)
+            run.updated_at = finished_at
+            self.repo.update_run(run)
+            self.repo.add_event(
+                run.run_id,
+                event_type="run.final_sync_failed",
+                status=run.status,
+                message=str(exc),
+                payload={"attempt_index": current_attempt_index, "error": str(exc)},
+            )
+            raise
+
+    def _retry_assessment_for_detail(self, run: RunRecord) -> dict[str, Any]:
+        assessment = dict(_retry_assessment_for_run(run))
+        latest_pending = self.repo.get_latest_pending_approval(run.run_id, "retry")
+        current_attempt_index = _current_attempt_index(run)
+        if latest_pending is not None and latest_pending.attempt_index != current_attempt_index:
+            assessment.update(
+                {
+                    "retry_policy": "blocked",
+                    "user_message": f"Attempt A{latest_pending.attempt_index} already has a pending retry approval.",
+                    "blocked_by_attempt_index": latest_pending.attempt_index,
+                }
+            )
+        return assessment
 
     def preview_retry_request(
         self,
         run_id: str,
         *,
+        attempt_index: int | None = None,
         queue: str | None = None,
         ppn: int | None = None,
         walltime: str | None = None,
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
+        selected_resume_step: int | None = None,
         selected_wfn_file: str | None = None,
         rebuild_input: bool = False,
     ) -> dict[str, Any]:
         run = self.repo.get_run(run_id)
-        latest = self.repo.get_latest_approval(run_id, "retry")
+        if attempt_index is not None and attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, attempt_index)
+        run = self._ensure_terminal_attempt_frozen(run)
+        selected_attempt_index = _current_attempt_index(run)
+        latest = self.repo.get_latest_approval(run_id, "retry", attempt_index=selected_attempt_index)
+        latest_payload = dict(latest.payload or {}) if latest is not None else {}
+        latest_pending = self.repo.get_latest_pending_approval(run_id, "retry")
+        if latest_pending is not None and latest_pending.attempt_index != selected_attempt_index:
+            raise RuntimeError(f"Attempt A{latest_pending.attempt_index} already has a pending retry approval.")
         approval_payload = (
-            dict(latest.payload or {})
+            latest_payload
             if latest is not None and latest.status == "pending"
             else dict(_retry_assessment_for_run(run))
         )
         if approval_payload.get("retry_policy") == "blocked":
             raise RuntimeError(str(approval_payload.get("user_message") or f"Run {run_id} is not in a retryable state"))
+        approval_payload["source_attempt_index"] = selected_attempt_index
         if queue is not None:
             approval_payload["queue"] = queue
         if ppn is not None:
@@ -2936,6 +3267,8 @@ class AutomationService:
             approval_payload["retry_action_type"] = "rerun_fresh"
         if selected_restart_file is not None:
             approval_payload["selected_restart_file"] = selected_restart_file
+        if selected_resume_step is not None:
+            approval_payload["selected_resume_step"] = selected_resume_step
         if selected_wfn_file is not None:
             approval_payload["selected_wfn_file"] = selected_wfn_file
         _validate_retry_override_payload(approval_payload)
@@ -2943,6 +3276,7 @@ class AutomationService:
         preview = dict(approval_payload.get("resume_preview") or {})
         result = {
             "run_id": run_id,
+            "source_attempt_index": selected_attempt_index,
             "software": run.software,
             "queue": approval_payload.get("queue") or run.queue,
             "ppn": approval_payload.get("ppn") or run.ppn,
@@ -2953,8 +3287,10 @@ class AutomationService:
             "recommended_retry_action_type": preview.get("startup_capability") or approval_payload.get("retry_action_type"),
             "user_message": approval_payload.get("user_message"),
             "candidate_restart_files": list(preview.get("candidate_restart_files") or []),
+            "candidate_restart_points": list(preview.get("candidate_restart_points") or []),
             "candidate_wfn_files": list(preview.get("candidate_wfn_files") or []),
             "selected_restart_file": approval_payload.get("selected_restart_file") or preview.get("selected_restart_file"),
+            "selected_resume_step": approval_payload.get("selected_resume_step") or preview.get("selected_resume_step"),
             "selected_wfn_file": approval_payload.get("selected_wfn_file") or preview.get("selected_wfn_file"),
             "resume_files": list(preview.get("resume_files") or []),
             "resume_notes": list(preview.get("resume_notes") or []),
@@ -2966,6 +3302,7 @@ class AutomationService:
             selection = {
                 "retry_action_type": approval_payload.get("retry_action_type"),
                 "selected_restart_file": approval_payload.get("selected_restart_file"),
+                "selected_resume_step": approval_payload.get("selected_resume_step"),
                 "selected_wfn_file": approval_payload.get("selected_wfn_file"),
             }
             plan = _cp2k_restart_service().plan_resume(
@@ -2987,8 +3324,10 @@ class AutomationService:
                     "task_id": task_id,
                     "retry_action_type": approval_payload.get("retry_action_type"),
                     "candidate_restart_files": list(plan.candidate_restart_files),
+                    "candidate_restart_points": list(plan.candidate_restart_points),
                     "candidate_wfn_files": list(plan.candidate_wfn_files),
                     "selected_restart_file": plan.selected_restart_file,
+                    "selected_resume_step": plan.selected_resume_step,
                     "selected_wfn_file": plan.selected_wfn_file,
                     "resume_files": list(plan.files_used),
                     "resume_notes": list(plan.notes),
@@ -3001,20 +3340,30 @@ class AutomationService:
         self,
         run_id: str,
         *,
+        attempt_index: int | None = None,
         note: str | None = None,
         queue: str | None = None,
         ppn: int | None = None,
         walltime: str | None = None,
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
+        selected_resume_step: int | None = None,
         selected_wfn_file: str | None = None,
         edited_input_text: str | None = None,
     ) -> RunRecord:
         run = self.repo.get_run(run_id)
-        latest = self.repo.get_latest_approval(run_id, "retry")
-        editing_pending = bool(run.status == "awaiting_retry_approval" and latest is not None and latest.status == "pending")
+        if attempt_index is not None and attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, attempt_index)
+        run = self._ensure_terminal_attempt_frozen(run)
+        selected_attempt_index = _current_attempt_index(run)
+        latest = self.repo.get_latest_approval(run_id, "retry", attempt_index=selected_attempt_index)
+        latest_payload = dict(latest.payload or {}) if latest is not None else {}
+        latest_pending = self.repo.get_latest_pending_approval(run_id, "retry")
+        if latest_pending is not None and latest_pending.attempt_index != selected_attempt_index:
+            raise RuntimeError(f"Attempt A{latest_pending.attempt_index} already has a pending retry approval.")
+        editing_pending = bool(latest is not None and latest.status == "pending")
         if editing_pending:
-            approval_payload = dict(latest.payload or {})
+            approval_payload = latest_payload
         else:
             assessment = _retry_assessment_for_run(run)
             if assessment["retry_policy"] == "blocked":
@@ -3051,14 +3400,18 @@ class AutomationService:
             approval_payload["retry_action_type"] = "rerun_fresh"
         if selected_restart_file is not None:
             approval_payload["selected_restart_file"] = selected_restart_file
+        if selected_resume_step is not None:
+            approval_payload["selected_resume_step"] = selected_resume_step
         if selected_wfn_file is not None:
             approval_payload["selected_wfn_file"] = selected_wfn_file
         if edited_input_text is not None:
             approval_payload["edited_input_text"] = _normalize_cp2k_retry_input_text(edited_input_text)
+        approval_payload["source_attempt_index"] = selected_attempt_index
         _validate_retry_override_payload(approval_payload)
         if latest is None or latest.status != "pending":
             latest = self.repo.create_approval_request(
                 run_id,
+                attempt_index=selected_attempt_index,
                 action="retry",
                 note=note or "Retry requested.",
                 payload=approval_payload,
@@ -3076,6 +3429,7 @@ class AutomationService:
             run.run_dir,
             _current_attempt_index(manifest),
             updates={
+                "restore_status": approval_payload.get("restore_status"),
                 "retry_reason": approval_payload.get("retry_reason"),
                 "retry_action_type": approval_payload.get("retry_action_type"),
                 "queue": run.queue,
@@ -3087,6 +3441,7 @@ class AutomationService:
                 "analysis_capability": approval_payload.get("analysis_capability"),
                 "diagnostic_capability": approval_payload.get("diagnostic_capability"),
                 "selected_restart_file": approval_payload.get("selected_restart_file"),
+                "selected_resume_step": approval_payload.get("selected_resume_step"),
                 "selected_wfn_file": approval_payload.get("selected_wfn_file"),
                 "manual_input_override": bool(_normalize_cp2k_retry_input_text(approval_payload.get("edited_input_text"))),
             },
@@ -3103,12 +3458,16 @@ class AutomationService:
         )
         return run
 
-    def withdraw_retry_request(self, run_id: str, *, note: str | None = None) -> RunRecord:
+    def withdraw_retry_request(self, run_id: str, *, note: str | None = None, attempt_index: int | None = None) -> RunRecord:
         run = self.repo.get_run(run_id)
-        approval = self.repo.get_latest_approval(run_id, "retry")
+        selected_attempt_index = _current_attempt_index(run) if attempt_index is None else attempt_index
+        approval = self.repo.get_latest_approval(run_id, "retry", attempt_index=selected_attempt_index)
         if approval is None or approval.status != "pending":
             raise RuntimeError(f"No pending 'retry' approval exists for run {run_id}")
         payload = dict(approval.payload or {})
+        source_attempt_index = _safe_int(payload.get("source_attempt_index"))
+        if source_attempt_index != _current_attempt_index(run):
+            run = _run_for_attempt(run, source_attempt_index)
         restore_status = str(payload.get("restore_status") or payload.get("requested_from_status") or "").strip() or "stalled"
         run.status = restore_status
         if "previous_queue" in payload:
@@ -3128,6 +3487,7 @@ class AutomationService:
                 "retry_reason": None,
                 "retry_action_type": None,
                 "selected_restart_file": None,
+                "selected_resume_step": None,
                 "selected_wfn_file": None,
                 "queue": run.queue,
                 "ppn": run.ppn,
@@ -3207,7 +3567,7 @@ class AutomationService:
         return run
 
     def poll_runs(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["queued", "running", "submitting"])
+        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["queued", "running", "submitting", "cancelling"])
         updated: list[RunRecord] = []
         for run in runs:
             if not run.job_id:
@@ -3221,44 +3581,107 @@ class AutomationService:
             live["scheduler_state"] = status.state
             scheduler_unknown_count = _safe_int(live.get("scheduler_unknown_count"))
             if status.state == "queued":
-                next_status = "queued"
+                next_status = "cancelling" if previous_status == "cancelling" else "queued"
                 run.last_error = None
                 live["scheduler_unknown_count"] = 0
                 live["running_started_at"] = None
-                live["health_state"] = "queued"
-                live["health_message"] = "Job is queued in the scheduler."
+                live["health_state"] = "watch" if previous_status == "cancelling" else "queued"
+                live["health_message"] = (
+                    "Cancel requested; scheduler still shows the job queued."
+                    if previous_status == "cancelling"
+                    else "Job is queued in the scheduler."
+                )
                 live["recommendation"] = None
                 live["reasons"] = []
             elif status.state == "running":
-                next_status = "running"
+                next_status = "cancelling" if previous_status == "cancelling" else "running"
                 run.last_error = None
                 live["scheduler_unknown_count"] = 0
                 # Track the scheduler start time so no-output grace can be evaluated reliably.
                 live["running_started_at"] = live.get("running_started_at") or _utcnow()
-                if live.get("health_state") in {"queued", "running", "", None}:
+                if previous_status == "cancelling":
+                    live["health_state"] = "watch"
+                    live["health_message"] = "Cancel requested; scheduler still shows the job running."
+                    live["recommendation"] = None
+                    live["reasons"] = []
+                elif live.get("health_state") in {"queued", "running", "", None}:
                     live["health_state"] = "running"
                     live["health_message"] = "Job is running; waiting for parseable AIMD progress."
                     live["recommendation"] = None
                     live["reasons"] = []
             elif status.state == "completed":
-                next_status = "completed"
+                next_status = "cancelled" if previous_status == "cancelling" else "completed"
                 run.last_error = None
                 live["scheduler_unknown_count"] = 0
-                live["health_message"] = "Scheduler marked the job completed."
-                live["recommendation"] = "continue"
-                live["reasons"] = ["Scheduler marked the job completed."]
+                if previous_status == "cancelling":
+                    live["scheduler_state"] = "cancelled"
+                    live["health_state"] = "cancelled"
+                    live["health_message"] = "Scheduler confirmed the cancellation."
+                    live["recommendation"] = None
+                    live["reasons"] = []
+                else:
+                    live["health_message"] = "Scheduler marked the job completed."
+                    live["recommendation"] = "continue"
+                    live["reasons"] = ["Scheduler marked the job completed."]
             elif status.state == "failed":
-                next_status = "stalled"
-                run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
+                next_status = "cancelled" if previous_status == "cancelling" else "stalled"
+                run.last_error = None if previous_status == "cancelling" else (status.detail or f"Scheduler reported {status.raw_state or status.state}")
                 live["scheduler_unknown_count"] = 0
-                live["health_state"] = "failed"
-                live["recommendation"] = "stop_and_debug"
-                live["reasons"] = [run.last_error]
-                live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
+                if previous_status == "cancelling":
+                    live["scheduler_state"] = "cancelled"
+                    live["health_state"] = "cancelled"
+                    live["recommendation"] = None
+                    live["reasons"] = []
+                    live["health_message"] = "Scheduler confirmed the cancellation."
+                else:
+                    live["health_state"] = "failed"
+                    live["recommendation"] = "stop_and_debug"
+                    live["reasons"] = [run.last_error]
+                    live["health_message"] = _derive_health_message(live.get("recommendation"), live["reasons"])
             elif status.state == "unknown":
                 scheduler_unknown_count += 1
                 live["scheduler_unknown_count"] = scheduler_unknown_count
                 run.last_error = status.detail or f"Scheduler reported {status.raw_state or status.state}"
+                if previous_status == "cancelling":
+                    if scheduler_unknown_count <= SCHEDULER_UNKNOWN_GRACE_POLLS:
+                        next_status = "cancelling"
+                        live["health_state"] = "watch"
+                        live["recommendation"] = None
+                        live["reasons"] = []
+                        live["health_message"] = "Cancel requested; waiting for scheduler confirmation."
+                    else:
+                        next_status = "cancelled"
+                        run.last_error = None
+                        live["scheduler_state"] = "cancelled"
+                        live["health_state"] = "cancelled"
+                        live["recommendation"] = None
+                        live["reasons"] = []
+                        live["health_message"] = "Scheduler visibility disappeared after the cancel request; treating the job as cancelled."
+                    if next_status != run.status:
+                        run.status = next_status
+                    run.live_monitor = _refresh_monitor_contract(run, live)
+                    if _attempt_is_terminal_status(run.status):
+                        _maybe_mark_current_attempt_pending_final_sync(run)
+                    if next_status != previous_status:
+                        run.updated_at = _utcnow()
+                        self.repo.update_run(run)
+                        self.repo.add_event(
+                            run.run_id,
+                            event_type="run.polled",
+                            status=run.status,
+                            message=f"Scheduler state is {status.state}",
+                            payload={"raw_state": status.raw_state, "detail": status.detail or ""},
+                        )
+                    elif previous_last_error != run.last_error or previous_live != _dump_json(run.live_monitor):
+                        run.updated_at = _utcnow()
+                        self.repo.update_run(run)
+                    if next_status != previous_status and _attempt_is_terminal_status(run.status):
+                        try:
+                            run = self.ensure_frozen_raw_results(run.run_id, attempt_index=_current_attempt_index(run))
+                        except Exception:
+                            pass
+                    updated.append(run)
+                    continue
                 if previous_status in {"queued", "running", "submitting"} and scheduler_unknown_count <= SCHEDULER_UNKNOWN_GRACE_POLLS:
                     next_status = previous_status
                     live["health_state"] = "watch"
@@ -3274,6 +3697,8 @@ class AutomationService:
             if next_status != run.status:
                 run.status = next_status
             run.live_monitor = _refresh_monitor_contract(run, live)
+            if _attempt_is_terminal_status(run.status):
+                _maybe_mark_current_attempt_pending_final_sync(run)
             if next_status != previous_status:
                 run.updated_at = _utcnow()
                 self.repo.update_run(run)
@@ -3287,6 +3712,11 @@ class AutomationService:
             elif previous_last_error != run.last_error or previous_live != _dump_json(run.live_monitor):
                 run.updated_at = _utcnow()
                 self.repo.update_run(run)
+            if next_status != previous_status and _attempt_is_terminal_status(run.status):
+                try:
+                    run = self.ensure_frozen_raw_results(run.run_id, attempt_index=_current_attempt_index(run))
+                except Exception:
+                    pass
             updated.append(run)
         return updated
 
@@ -3349,6 +3779,7 @@ class AutomationService:
                     continue
             polled = [run.run_id for run in self.poll_runs()]
             monitored = [run.run_id for run in self.monitor_live_runs()]
+            _ = self.finalize_terminal_attempts()
             _ = self.auto_analyze_completed_runs()
             self.repo.heartbeat_worker_lease(lease_name=lease_name, owner_id=self._worker_owner)
             return {
@@ -3368,7 +3799,9 @@ class AutomationService:
             time.sleep(interval)
 
     def _apply_submission_result(self, run: RunRecord, result: SubmissionResult, *, action: str = "submit") -> RunRecord:
-        previous_remote_dir = run.remote_dir
+        manifest = dict(run.manifest or {})
+        current_attempt = _attempt_entry(manifest, _current_attempt_index(manifest)) or {}
+        previous_remote_dir = str(current_attempt.get("source_remote_dir") or current_attempt.get("previous_remote_dir") or run.remote_dir or "").strip() or None
         run.job_id = result.job_id
         run.remote_dir = result.remote_dir
         run.submit_command = result.submit_command
@@ -3377,7 +3810,6 @@ class AutomationService:
         run.status = "queued"
         run.updated_at = _utcnow()
         run.last_error = None
-        manifest = dict(run.manifest or {})
         _upsert_attempt_entry(
             manifest,
             run.run_dir,
@@ -3414,6 +3846,9 @@ class AutomationService:
 
     def _should_auto_analyze(self, run: RunRecord) -> bool:
         if run.status != "completed":
+            return False
+        entry = _current_attempt_entry(run)
+        if entry is None or _attempt_effective_final_sync_state(entry, status=run.status) not in {"succeeded", "legacy_unverified"}:
             return False
         if run.software != "cp2k":
             return False
@@ -3498,13 +3933,14 @@ class AutomationService:
         current_attempt_index = _current_attempt_index(manifest)
         attempts = []
         for item in _active_attempt_entries(manifest):
-            entry = dict(item)
-            if _safe_int(entry.get("attempt_index")) == current_attempt_index:
-                entry["status"] = run.status
-            else:
-                entry["status"] = entry.get("status") or "completed"
+            entry = _attempt_api_entry(item)
+            entry["status"] = _attempt_status_value(
+                item,
+                current=_safe_int(item.get("attempt_index")) == current_attempt_index,
+                current_status=run.status,
+            )
             attempts.append(entry)
-        deleted_attempts = [dict(item) for item in _deleted_attempt_entries(manifest)]
+        deleted_attempts = [_attempt_api_entry(item) for item in _deleted_attempt_entries(manifest)]
         current_attempt = next(
             (dict(item) for item in attempts if _safe_int(item.get("attempt_index")) == current_attempt_index),
             {},
@@ -3515,6 +3951,13 @@ class AutomationService:
                 "attempts": attempts,
                 "deleted_attempts": deleted_attempts,
                 "current_attempt": current_attempt,
+                "final_sync_state": current_attempt.get("final_sync_state"),
+                "final_sync_reason": current_attempt.get("final_sync_reason"),
+                "final_sync_started_at": current_attempt.get("final_sync_started_at"),
+                "final_sync_finished_at": current_attempt.get("final_sync_finished_at"),
+                "final_sync_error": current_attempt.get("final_sync_error"),
+                "raw_results_frozen_at": current_attempt.get("raw_results_frozen_at"),
+                "raw_results_freeze_manifest": current_attempt.get("raw_results_freeze_manifest") or {},
                 "current_retry_reason": manifest.get("current_retry_reason"),
                 "current_retry_action_type": manifest.get("current_retry_action_type"),
                 "retry_assessment": _retry_assessment_for_run(run),
@@ -3677,6 +4120,7 @@ def _approval_from_row(row: sqlite3.Row) -> ApprovalRequest:
     return ApprovalRequest(
         approval_id=int(row["approval_id"]),
         run_id=str(row["run_id"]),
+        attempt_index=int(row["attempt_index"]) if row["attempt_index"] is not None else 0,
         action=str(row["action"]),
         status=str(row["status"]),
         note=str(row["note"]),
@@ -3911,6 +4355,179 @@ def _attempt_entry(manifest: dict[str, Any], attempt_index: int) -> dict[str, An
     return None
 
 
+def _attempt_status_value(entry: dict[str, Any], *, current: bool, current_status: str) -> str:
+    if current:
+        return current_status
+    status = str(entry.get("status") or "").strip()
+    if status == "awaiting_retry_approval":
+        restored = str(entry.get("restore_status") or "").strip()
+        if restored:
+            status = restored
+        else:
+            status = "stalled" if str(entry.get("last_error") or "").strip() else "completed"
+    return status or "completed"
+
+
+def _attempt_is_terminal_status(status: str | None) -> bool:
+    normalized = str(status or "").strip().lower()
+    return normalized in {"completed", "cancelled", "stalled", "submit_failed"}
+
+
+def _attempt_has_local_results(entry: dict[str, Any]) -> bool:
+    raw_results_dir = str(entry.get("raw_results_dir") or "").strip()
+    if not raw_results_dir:
+        return False
+    root = Path(raw_results_dir).expanduser()
+    if not root.exists():
+        return False
+    try:
+        return any(path.is_file() for path in root.rglob("*"))
+    except OSError:
+        return False
+
+
+def _attempt_has_frozen_raw_results(entry: dict[str, Any]) -> bool:
+    raw_results_dir = str(entry.get("raw_results_dir") or "").strip()
+    if not raw_results_dir:
+        return False
+    try:
+        return (Path(raw_results_dir).expanduser() / ".autosimlab-freeze.json").is_file()
+    except OSError:
+        return False
+
+
+def _raw_results_has_execution_outputs(root: Path) -> bool:
+    ignored_names = {
+        ".autosimlab-freeze.json",
+        "context.json",
+        "task_spec_snapshot.json",
+        "job.pbs",
+        "job.slurm",
+        "run.sh",
+        "input.inp",
+    }
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        if path.name in ignored_names:
+            continue
+        if path.suffix == ".inp":
+            continue
+        return True
+    return False
+
+
+def _cancelled_before_runtime_outputs(run: RunRecord) -> bool:
+    if str(run.status or "").strip().lower() != "cancelled":
+        return False
+    raw_root = Path(run.raw_results_dir).expanduser().resolve()
+    if raw_root.exists() and _raw_results_has_execution_outputs(raw_root):
+        return False
+    live = _normalize_live_monitor(run.live_monitor)
+    if _safe_int(live.get("current_step")) > 0:
+        return False
+    ionic = live.get("ionic_progress") if isinstance(live.get("ionic_progress"), dict) else {}
+    if _safe_int(ionic.get("current_step")) > 0:
+        return False
+    if str(live.get("main_output_path") or "").strip():
+        return False
+    if str(live.get("energy_file_path") or "").strip():
+        return False
+    if str(live.get("trajectory_path") or "").strip():
+        return False
+    return True
+
+
+def _cancelled_fresh_rerun_allowed(run: RunRecord) -> bool:
+    if str(run.status or "").strip().lower() != "cancelled":
+        return False
+    entry = _current_attempt_entry(run) or {}
+    final_sync_state = _attempt_effective_final_sync_state(entry, status=run.status)
+    if final_sync_state == "failed":
+        return True
+    return _cancelled_before_runtime_outputs(run)
+
+
+def _attempt_effective_final_sync_state(entry: dict[str, Any], *, status: str | None = None) -> str:
+    explicit = str(entry.get("final_sync_state") or "").strip()
+    if explicit:
+        return explicit
+    effective_status = str(status if status is not None else entry.get("status") or "").strip()
+    if not _attempt_is_terminal_status(effective_status):
+        return "not_started"
+    if effective_status == "submit_failed":
+        return "succeeded"
+    if _attempt_has_frozen_raw_results(entry):
+        return "succeeded"
+    if not str(entry.get("remote_dir") or "").strip() and _attempt_has_local_results(entry):
+        return "legacy_unverified"
+    return "pending"
+
+
+def _attempt_health_defaults(status: str) -> tuple[str, str, str | None, list[str]]:
+    normalized = str(status or "").strip().lower()
+    if normalized == "completed":
+        return "completed", "Showing a completed attempt snapshot.", "continue", ["This attempt completed before a newer retry attempt was created."]
+    if normalized == "cancelled":
+        return "cancelled", "Showing a cancelled attempt snapshot.", None, []
+    if normalized == "stalled":
+        return "stalled", "Showing a stalled attempt snapshot.", "inspect_or_stop", ["This attempt stalled before a newer retry attempt was created."]
+    if normalized == "submit_failed":
+        return "failed", "Showing an attempt that failed during submission.", "inspect_or_stop", ["This attempt failed during scheduler submission."]
+    if normalized in {"awaiting_submit_approval", "awaiting_retry_approval"}:
+        return "queued", "This attempt is waiting for approval.", None, []
+    if normalized == "draft":
+        return "queued", "This attempt is ready to submit.", None, []
+    if normalized == "submitting":
+        return "queued", "This attempt is being submitted.", None, []
+    if normalized == "queued":
+        return "queued", "This attempt is queued in the scheduler.", None, []
+    if normalized == "running":
+        return "running", "This attempt is running.", None, []
+    return "watch", "Showing a previous attempt snapshot.", "continue_watch", []
+
+
+def _attempt_live_monitor_fallback(run: RunRecord, *, status: str) -> dict[str, Any]:
+    health_state, health_message, recommendation, reasons = _attempt_health_defaults(status)
+    input_path = Path(run.inputs_dir) / str(run.input_file or "")
+    if str(run.software or "").lower() == "cp2k" and run.input_file and input_path.exists():
+        monitor_context = detect_cp2k_monitor_context(input_path.read_text(encoding="utf-8", errors="replace"))
+        live = _initial_live_monitor(
+            scheduler_state=status,
+            is_aimd=bool(monitor_context.get("is_aimd")),
+            target_steps=monitor_context.get("target_steps"),
+            health_state=health_state,
+            health_message=health_message,
+            monitor_profile="cp2k_aimd_default" if monitor_context.get("monitor_kind") == "cp2k_aimd" else None,
+            ensemble=str(monitor_context.get("ensemble") or "unknown"),
+            temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+            pressure_target_bar=_safe_float(monitor_context.get("pressure_target_bar")),
+            timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+            thermo_timecon_fs=_safe_float(monitor_context.get("thermo_timecon_fs")),
+            baro_timecon_fs=_safe_float(monitor_context.get("baro_timecon_fs")),
+            max_scf=_safe_int(monitor_context.get("max_scf")) or None,
+            atom_count=_safe_int(monitor_context.get("atom_count")) or None,
+            monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
+            task_family=str(monitor_context.get("task_family") or "generic"),
+            run_type=str(monitor_context.get("run_type") or ""),
+        )
+    else:
+        live = _normalize_live_monitor({})
+        live["scheduler_state"] = status
+        live["health_state"] = health_state
+        live["health_message"] = health_message
+    live["recommendation"] = recommendation
+    live["reasons"] = list(reasons)
+    return _refresh_monitor_contract(run, live)
+
+
+def _attempt_api_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    payload = dict(entry)
+    payload.pop("live_monitor", None)
+    payload["final_sync_state"] = _attempt_effective_final_sync_state(entry)
+    return payload
+
+
 def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, Any]:
     layout = _attempt_layout(run_dir, attempt_index)
     return {
@@ -3928,15 +4545,20 @@ def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, An
         "queue": None,
         "ppn": None,
         "walltime": None,
+        "input_file": None,
         "action": None,
         "status": None,
+        "restore_status": None,
         "last_error": None,
         "source_attempt_index": None,
+        "source_remote_dir": None,
+        "previous_remote_dir": None,
         "retry_reason": None,
         "retry_action_type": None,
         "resume_mode": None,
         "resume_files": [],
         "staged_resume_files": [],
+        "selected_resume_step": None,
         "manual_input_override": False,
         "resume_notes": [],
         "file_availability": {},
@@ -3946,6 +4568,14 @@ def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, An
         "diagnostic_capability": None,
         "deleted_at": None,
         "trashed_attempt_dir": None,
+        "final_sync_state": None,
+        "final_sync_reason": None,
+        "final_sync_started_at": None,
+        "final_sync_finished_at": None,
+        "final_sync_error": None,
+        "raw_results_frozen_at": None,
+        "raw_results_freeze_manifest": {},
+        "live_monitor": {},
     }
 
 
@@ -3974,6 +4604,144 @@ def _upsert_attempt_entry(
     normalized.sort(key=lambda item: _safe_int(item.get("attempt_index")))
     manifest["attempts"] = normalized
     return target
+
+
+def _current_attempt_entry(run_or_manifest: RunRecord | dict[str, Any] | None) -> dict[str, Any] | None:
+    manifest = run_or_manifest.manifest if isinstance(run_or_manifest, RunRecord) else (run_or_manifest or {})
+    return _attempt_entry(manifest, _current_attempt_index(manifest))
+
+
+def _mark_attempt_final_sync_state(
+    manifest: dict[str, Any],
+    run_dir: str | Path,
+    attempt_index: int,
+    *,
+    state: str,
+    reason: str | None = None,
+    started_at: str | None = None,
+    finished_at: str | None = None,
+    error: str | None = None,
+    frozen_at: str | None = None,
+    freeze_manifest: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    updates: dict[str, Any] = {
+        "final_sync_state": state,
+        "final_sync_reason": reason,
+    }
+    if started_at is not None:
+        updates["final_sync_started_at"] = started_at
+    if finished_at is not None:
+        updates["final_sync_finished_at"] = finished_at
+    if error is not None:
+        updates["final_sync_error"] = error
+    if frozen_at is not None:
+        updates["raw_results_frozen_at"] = frozen_at
+    if freeze_manifest is not None:
+        updates["raw_results_freeze_manifest"] = dict(freeze_manifest)
+    return _upsert_attempt_entry(manifest, run_dir, attempt_index, updates=updates)
+
+
+def _maybe_mark_current_attempt_pending_final_sync(run: RunRecord, *, reason: str | None = None) -> None:
+    manifest = dict(run.manifest or {})
+    attempt_index = _current_attempt_index(manifest)
+    entry = _attempt_entry(manifest, attempt_index) or {}
+    effective_status = _attempt_status_value(entry, current=True, current_status=run.status)
+    state = _attempt_effective_final_sync_state(entry, status=effective_status)
+    if not _attempt_is_terminal_status(effective_status):
+        return
+    if state in {"running", "succeeded", "legacy_unverified"}:
+        return
+    _mark_attempt_final_sync_state(
+        manifest,
+        run.run_dir,
+        attempt_index,
+        state="pending",
+        reason=reason or str(entry.get("final_sync_reason") or "Attempt reached a terminal state; final results sync is pending."),
+        error=None,
+    )
+    run.manifest = manifest
+
+
+def _attempt_final_sync_stage_dir(run: RunRecord) -> Path:
+    raw_dir = Path(run.raw_results_dir).expanduser().resolve()
+    return raw_dir.parent / f"{raw_dir.name}.__finalizing__"
+
+
+def _attempt_freeze_manifest_path(run: RunRecord) -> Path:
+    return Path(run.raw_results_dir).expanduser().resolve() / ".autosimlab-freeze.json"
+
+
+def _replace_directory_from_stage(target_dir: Path, stage_dir: Path) -> None:
+    backup_dir = target_dir.parent / f"{target_dir.name}.__previous__"
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+    if target_dir.exists():
+        target_dir.rename(backup_dir)
+    try:
+        stage_dir.rename(target_dir)
+    except Exception:
+        if target_dir.exists():
+            shutil.rmtree(target_dir)
+        if backup_dir.exists():
+            backup_dir.rename(target_dir)
+        raise
+    if backup_dir.exists():
+        shutil.rmtree(backup_dir)
+
+
+def _build_raw_results_freeze_manifest(run: RunRecord, *, synced_at: str) -> dict[str, Any]:
+    root = Path(run.raw_results_dir).expanduser().resolve()
+    files: list[dict[str, Any]] = []
+    total_bytes = 0
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        stat_result = path.stat()
+        total_bytes += int(stat_result.st_size)
+        files.append(
+            {
+                "path": str(path.relative_to(root)),
+                "size": int(stat_result.st_size),
+                "mtime": int(stat_result.st_mtime),
+            }
+        )
+    return {
+        "path": str(_attempt_freeze_manifest_path(run)),
+        "run_id": run.run_id,
+        "attempt_index": _current_attempt_index(run),
+        "job_id": run.job_id,
+        "remote_dir": run.remote_dir,
+        "synced_at": synced_at,
+        "file_count": len(files),
+        "total_bytes": total_bytes,
+        "files": files,
+    }
+
+
+def _validate_attempt_raw_results_complete(run: RunRecord) -> list[str]:
+    root = Path(run.raw_results_dir).expanduser().resolve()
+    if not root.exists():
+        return ["raw_results directory is missing"]
+    task_id = _cp2k_task_id_for_run(run)
+    context = _cp2k_context_for_run(run)
+    if task_id and context:
+        task_spec = _cp2k_task_repository().get_task_spec(task_id)
+        missing: list[str] = []
+        for item in task_spec.outputs.files:
+            if not item.required:
+                continue
+            rendered = render_pack_string(item.path, context)
+            if item.glob:
+                matches = [path for path in root.rglob(rendered) if path.is_file()]
+                if not matches:
+                    missing.append(rendered)
+            else:
+                if not (root / rendered).is_file():
+                    missing.append(rendered)
+        return missing
+    if not any(path.is_file() for path in root.rglob("*")):
+        return ["raw_results directory is empty"]
+    return []
 
 
 def _set_current_attempt(run: RunRecord, attempt_index: int) -> dict[str, Path]:
@@ -4006,10 +4774,10 @@ def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
     cloned.parsed_dir = str(entry.get("parsed_dir") or layout["parsed_dir"])
     cloned.figures_dir = str(entry.get("figures_dir") or layout["figures_dir"])
     cloned.report_dir = str(entry.get("report_dir") or layout["report_dir"])
-    if entry.get("job_id") is not None:
-        cloned.job_id = entry.get("job_id")
-    if entry.get("remote_dir") is not None:
-        cloned.remote_dir = entry.get("remote_dir")
+    cloned.job_id = entry.get("job_id")
+    cloned.remote_dir = entry.get("remote_dir")
+    if entry.get("input_file") is not None:
+        cloned.input_file = entry.get("input_file")
     if entry.get("queue") is not None:
         cloned.queue = entry.get("queue")
     if entry.get("ppn") is not None:
@@ -4022,12 +4790,22 @@ def _run_for_attempt(run: RunRecord, attempt_index: int) -> RunRecord:
     manifest["current_retry_reason"] = entry.get("retry_reason")
     manifest["current_retry_action_type"] = entry.get("retry_action_type")
     cloned.manifest = manifest
+    snapshot = entry.get("live_monitor")
+    selected_status = _attempt_status_value(
+        entry,
+        current=attempt_index == _current_attempt_index(run),
+        current_status=run.status,
+    )
+    if attempt_index != _current_attempt_index(run):
+        cloned.status = selected_status
+    if isinstance(snapshot, dict) and snapshot:
+        cloned.live_monitor = _refresh_monitor_contract(cloned, copy.deepcopy(snapshot))
+    elif attempt_index != _current_attempt_index(run):
+        cloned.live_monitor = _attempt_live_monitor_fallback(cloned, status=selected_status)
     analysis = dict(cloned.analysis or {})
     attempt_analysis = dict((analysis.get("attempts") or {}).get(str(attempt_index)) or {})
     if attempt_analysis:
         cloned.analysis = {**attempt_analysis, "attempts": dict(analysis.get("attempts") or {})}
-    if attempt_index != _current_attempt_index(run):
-        cloned.status = str(entry.get("status") or "completed")
     return cloned
 
 
@@ -4044,10 +4822,12 @@ def _load_attempt_into_run(run: RunRecord, attempt_index: int) -> RunRecord:
     run.queue = restored.queue
     run.ppn = restored.ppn
     run.walltime = restored.walltime
+    run.input_file = restored.input_file
     run.status = restored.status
     run.last_error = restored.last_error
     run.manifest = restored.manifest
     run.analysis = restored.analysis
+    run.live_monitor = restored.live_monitor
     return run
 
 
@@ -4082,6 +4862,8 @@ def _sync_current_attempt_entry(run: RunRecord) -> None:
             "queue": run.queue,
             "ppn": run.ppn,
             "walltime": run.walltime,
+            "input_file": run.input_file,
+            "live_monitor": copy.deepcopy(run.live_monitor or {}),
         },
     )
     run.manifest = manifest
@@ -4501,6 +5283,8 @@ def _monitor_phase_for_run(run: RunRecord, live: dict[str, Any], schema: Any) ->
         return "awaiting_approval", "Awaiting Approval"
     if status == "submitting":
         return "submitting", "Submitting"
+    if status == "cancelling":
+        return "cancelling", "Cancelling"
     if status == "queued":
         return "queued", "Queued"
     if status == "cancelled":
@@ -5602,6 +6386,38 @@ def _resolve_cp2k_aimd_monitoring_rules(config: Any, profile_name: str = "cp2k_a
     return rules
 
 
+def _probe_remote_final_sync_files(
+    broker: AutoSimLabBroker,
+    run: RunRecord,
+) -> dict[str, dict[str, Any]]:
+    if not run.remote_dir:
+        return {}
+    command = broker.build_login_command(
+        run.target,
+        account=run.account,
+        extra=[build_remote_tree_manifest_command(run.remote_dir)],
+    )
+    result = broker.runner.run(command, timeout=60)
+    if result.returncode != 0 and not (result.stdout or result.stderr).strip():
+        return {}
+    payload = result.stdout or result.stderr
+    stats: dict[str, dict[str, Any]] = {}
+    for line in payload.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        parts = stripped.split("|", 2)
+        if len(parts) != 3:
+            continue
+        rel_path, raw_size, raw_mtime = parts
+        stats[rel_path] = {
+            "size": _safe_int(raw_size),
+            "mtime": _safe_int(raw_mtime),
+            "remote_path": f"{run.remote_dir.rstrip('/')}/{rel_path}",
+        }
+    return stats
+
+
 def _probe_remote_monitor_files(
     broker: AutoSimLabBroker,
     run: RunRecord,
@@ -5633,6 +6449,25 @@ def _probe_remote_monitor_files(
             "remote_path": f"{run.remote_dir.rstrip('/')}/{rel_path}",
         }
     return stats
+
+
+def build_remote_tree_manifest_command(remote_dir: str) -> str:
+    script = "\n".join(
+        [
+            "import os",
+            "import sys",
+            "base = os.path.expanduser(sys.argv[1])",
+            "if not os.path.isdir(base):",
+            "    raise SystemExit(0)",
+            "for root, _, files in os.walk(base):",
+            "    for name in sorted(files):",
+            "        path = os.path.join(root, name)",
+            "        rel = os.path.relpath(path, base)",
+            "        stat_result = os.stat(path)",
+            "        print(f\"{rel}|{stat_result.st_size}|{int(stat_result.st_mtime)}\")",
+        ]
+    )
+    return "python3 -c " + shlex.quote(script) + " " + shlex.quote(remote_dir)
 
 
 def build_remote_monitor_probe_command(remote_dir: str, patterns: list[str]) -> str:
@@ -5674,6 +6509,33 @@ def _remote_file_stats_changed(previous: dict[str, dict[str, Any]], current: dic
     return False
 
 
+def _file_tree_stats(root: Path) -> dict[str, dict[str, Any]]:
+    if not root.exists():
+        return {}
+    stats: dict[str, dict[str, Any]] = {}
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel_path = str(path.relative_to(root))
+        stat_result = path.stat()
+        stats[rel_path] = {
+            "size": int(stat_result.st_size),
+            "mtime": int(stat_result.st_mtime),
+        }
+    return stats
+
+
+def _local_tree_matches_remote_manifest(local_root: Path, remote_manifest: dict[str, dict[str, Any]]) -> bool:
+    local_stats = _file_tree_stats(local_root)
+    for rel_path, remote_stat in remote_manifest.items():
+        local_stat = local_stats.get(rel_path)
+        if not local_stat:
+            return False
+        if int(local_stat.get("size") or 0) != int(remote_stat.get("size") or 0):
+            return False
+    return True
+
+
 def _remote_files_last_update(remote_files: dict[str, dict[str, Any]]) -> str | None:
     if not remote_files:
         return None
@@ -5711,7 +6573,11 @@ def _parse_cp2k_live_snapshot(
     energy_path: str | None = None
     primary_text = primary_output.read_text(encoding="utf-8", errors="replace") if primary_output is not None else ""
     cell_summary = _analyze_cp2k_cell_summary(cell_path, timestep_fs=timestep_fs)
-    pressure_summary = _analyze_cp2k_pressure_summary(stress_path, target_pressure_bar=pressure_target_bar)
+    pressure_summary = (
+        _analyze_cp2k_pressure_summary(stress_path, target_pressure_bar=pressure_target_bar)
+        if str(ensemble or "").strip().lower() == "npt"
+        else {}
+    )
     trajectory_summary = _analyze_cp2k_trajectory_summary(
         trajectory_path,
         cell_rows=cell_summary.get("rows"),
@@ -5779,9 +6645,9 @@ def _parse_cp2k_live_snapshot(
         "stdout_path": str(stdout_files[0]) if stdout_files else None,
         "trajectory_path": str(trajectory_path) if trajectory_path is not None else None,
         "cell_file_path": str(cell_path) if cell_path is not None else None,
-        "stress_file_path": str(stress_path) if stress_path is not None else None,
+        "stress_file_path": str(stress_path) if stress_path is not None and str(ensemble or "").strip().lower() == "npt" else None,
         "latest_volume": cell_summary.get("latest_volume"),
-        "latest_stress_norm_or_pressure": pressure_summary.get("pressure_current"),
+        "latest_stress_norm_or_pressure": pressure_summary.get("pressure_current") if pressure_summary else None,
         "fatal_reasons": _collect_fatal_messages(text_paths, fatal_patterns),
         "scf_warning_count_warn_window": _count_recent_scf_warnings(primary_text, warn_window),
         "scf_warning_count_severe_window": _count_recent_scf_warnings(primary_text, severe_window),
@@ -9134,6 +10000,7 @@ def _append_submission_history(
             "submitted_at": submitted_at,
             "resume_mode": resume_mode or None,
             "resume_files": list(current_attempt.get("resume_files") or cp2k.get("resume_files") or []),
+            "selected_resume_step": _safe_int(current_attempt.get("selected_resume_step")),
             "source_remote_dir": source_remote_dir,
             "retry_reason": current_attempt.get("retry_reason"),
             "retry_action_type": current_attempt.get("retry_action_type"),
@@ -9192,9 +10059,80 @@ def _retry_assessment_for_run(run: RunRecord) -> dict[str, Any]:
     live_health = str((run.live_monitor or {}).get("health_state") or "").lower()
     recommendation = str((run.live_monitor or {}).get("recommendation") or "").lower()
     completed_retry_reason = _completed_retry_reason(run)
+    entry = _current_attempt_entry(run) or {}
+    final_sync_state = _attempt_effective_final_sync_state(entry, status=run.status)
+    has_remote_final_sync_source = bool(str(entry.get("remote_dir") or run.remote_dir or "").strip())
+    cancelled_fresh_rerun = _cancelled_fresh_rerun_allowed(run)
+
+    if cancelled_fresh_rerun:
+        return {
+            "retry_reason": "operator_cancelled",
+            "retry_policy": "direct_retry",
+            "retry_action_type": "rerun_fresh",
+            "user_message": "该 attempt 取消时没有可用的完整最终结果，可直接按 fresh rerun 重新提交。",
+            "final_sync_state": final_sync_state,
+            "startup_capability": getattr(plan, "startup_capability", None),
+            "stitch_capability": getattr(plan, "stitch_capability", None),
+            "analysis_capability": getattr(plan, "analysis_capability", None),
+            "diagnostic_capability": getattr(plan, "diagnostic_capability", None),
+            "file_availability": dict(getattr(plan, "file_availability", {}) or {}),
+            "missing_required_files": dict(getattr(plan, "missing_required_files", {}) or {}),
+            "missing_preferred_files": dict(getattr(plan, "missing_preferred_files", {}) or {}),
+            "resume_preview": {},
+            "requires_cancel": False,
+        }
+
+    if (
+        has_remote_final_sync_source
+        and str(run.status or "").lower() in {"completed", "cancelled", "stalled"}
+        and final_sync_state in {"pending", "running"}
+    ):
+        return {
+            "retry_reason": "final_sync_pending",
+            "retry_policy": "blocked",
+            "retry_action_type": "rerun_fresh",
+            "user_message": "该 attempt 还在执行最终结果同步，请等 raw_results 封版完成后再重试。",
+            "startup_capability": getattr(plan, "startup_capability", None),
+            "stitch_capability": getattr(plan, "stitch_capability", None),
+            "analysis_capability": getattr(plan, "analysis_capability", None),
+            "diagnostic_capability": getattr(plan, "diagnostic_capability", None),
+            "file_availability": dict(getattr(plan, "file_availability", {}) or {}),
+            "missing_required_files": dict(getattr(plan, "missing_required_files", {}) or {}),
+            "missing_preferred_files": dict(getattr(plan, "missing_preferred_files", {}) or {}),
+            "resume_preview": {},
+            "requires_cancel": False,
+            "final_sync_state": final_sync_state,
+        }
+    if (
+        has_remote_final_sync_source
+        and str(run.status or "").lower() in {"completed", "cancelled", "stalled"}
+        and final_sync_state == "failed"
+    ):
+        return {
+            "retry_reason": "final_sync_failed",
+            "retry_policy": "blocked",
+            "retry_action_type": "rerun_fresh",
+            "user_message": "该 attempt 的最终结果同步失败，先修复 Final Sync Failed 再重试。",
+            "startup_capability": getattr(plan, "startup_capability", None),
+            "stitch_capability": getattr(plan, "stitch_capability", None),
+            "analysis_capability": getattr(plan, "analysis_capability", None),
+            "diagnostic_capability": getattr(plan, "diagnostic_capability", None),
+            "file_availability": dict(getattr(plan, "file_availability", {}) or {}),
+            "missing_required_files": dict(getattr(plan, "missing_required_files", {}) or {}),
+            "missing_preferred_files": dict(getattr(plan, "missing_preferred_files", {}) or {}),
+            "resume_preview": {},
+            "requires_cancel": False,
+            "final_sync_state": final_sync_state,
+        }
 
     if run.status == "submit_failed":
         retry_reason = "submit_failed"
+        retry_policy = "direct_retry"
+    elif run.status == "cancelled":
+        retry_reason = "operator_cancelled"
+        retry_policy = "direct_retry"
+    elif run.status == "completed" and str(run.software or "").lower() == "cp2k" and final_sync_state == "succeeded":
+        retry_reason = completed_retry_reason or "operator_requested_retry"
         retry_policy = "direct_retry"
     elif completed_retry_reason:
         retry_reason = completed_retry_reason
@@ -9208,6 +10146,9 @@ def _retry_assessment_for_run(run: RunRecord) -> dict[str, Any]:
     elif any(token in combined for token in ("diverg", "oscillat", "unstable", "nan", "not converg", "fatal")):
         retry_reason = "electronic_divergence_or_trajectory_unstable"
         retry_policy = "manual_rebuild"
+    elif run.status == "stalled" and plan is not None:
+        retry_reason = "benign_no_progress_stall"
+        retry_policy = "direct_retry"
     elif run.status in {"stalled", "running"} and live_health in {"stalled", "failed"}:
         retry_reason = "benign_no_progress_stall"
         retry_policy = "cancel_then_retry" if run.status == "running" else "direct_retry"
@@ -9239,6 +10180,7 @@ def _retry_assessment_for_run(run: RunRecord) -> dict[str, Any]:
         "retry_policy": retry_policy,
         "retry_action_type": retry_action_type,
         "user_message": user_message,
+        "final_sync_state": final_sync_state,
         "startup_capability": getattr(plan, "startup_capability", None),
         "stitch_capability": getattr(plan, "stitch_capability", None),
         "analysis_capability": getattr(plan, "analysis_capability", None),
@@ -9252,8 +10194,10 @@ def _retry_assessment_for_run(run: RunRecord) -> dict[str, Any]:
                 "resume_files": list(plan.files_used),
                 "resume_notes": list(plan.notes),
                 "selected_restart_file": plan.selected_restart_file,
+                "selected_resume_step": plan.selected_resume_step,
                 "selected_wfn_file": plan.selected_wfn_file,
                 "candidate_restart_files": list(getattr(plan, "candidate_restart_files", []) or []),
+                "candidate_restart_points": list(getattr(plan, "candidate_restart_points", []) or []),
                 "candidate_wfn_files": list(getattr(plan, "candidate_wfn_files", []) or []),
                 "candidate_trajectory_files": list(getattr(plan, "candidate_trajectory_files", []) or []),
             }
@@ -9327,6 +10271,7 @@ def _apply_retry_overrides(
             "retry_reason": payload.get("retry_reason"),
             "retry_action_type": payload.get("retry_action_type"),
             "selected_restart_file": payload.get("selected_restart_file"),
+            "selected_resume_step": payload.get("selected_resume_step"),
             "selected_wfn_file": payload.get("selected_wfn_file"),
         },
     )
@@ -9342,15 +10287,43 @@ def _validate_retry_override_payload(payload: dict[str, Any]) -> None:
         raise RuntimeError(f"Unsupported retry_action_type: {action_type}")
     preview = dict(payload.get("resume_preview") or {})
     candidate_restart_files = [str(item) for item in preview.get("candidate_restart_files") or []]
+    candidate_restart_points = [
+        dict(item)
+        for item in preview.get("candidate_restart_points") or []
+        if isinstance(item, dict)
+    ]
     candidate_wfn_files = [str(item) for item in preview.get("candidate_wfn_files") or []]
     selected_restart_file = str(payload.get("selected_restart_file") or "").strip()
+    raw_selected_resume_step = payload.get("selected_resume_step")
+    selected_resume_step = (
+        _safe_int(raw_selected_resume_step)
+        if str(raw_selected_resume_step or "").strip()
+        else None
+    )
     selected_wfn_file = str(payload.get("selected_wfn_file") or "").strip()
+    if payload.get("selected_resume_step") is not None and selected_resume_step is None:
+        raise RuntimeError("selected_resume_step must be a positive integer.")
+    if selected_resume_step is not None and selected_resume_step <= 0:
+        raise RuntimeError("selected_resume_step must be a positive integer.")
     if selected_restart_file and candidate_restart_files and selected_restart_file not in candidate_restart_files:
         raise RuntimeError(f"Selected restart file is not available: {selected_restart_file}")
+    if selected_resume_step is not None:
+        available_steps = sorted(
+            {
+                _safe_int(item.get("step"))
+                for item in candidate_restart_points
+                if _safe_int(item.get("step")) is not None
+            }
+        )
+        if not available_steps:
+            raise RuntimeError("This retry does not expose step-addressable restart backups.")
+        if selected_resume_step not in available_steps:
+            steps_text = ", ".join(str(item) for item in available_steps)
+            raise RuntimeError(f"Selected resume step is not available: {selected_resume_step}. Available steps: {steps_text}")
     if selected_wfn_file and candidate_wfn_files and selected_wfn_file not in candidate_wfn_files:
         raise RuntimeError(f"Selected wfn file is not available: {selected_wfn_file}")
     if action_type == "resume_exact" and not (
-        selected_restart_file or preview.get("selected_restart_file") or candidate_restart_files
+        selected_restart_file or selected_resume_step or preview.get("selected_restart_file") or candidate_restart_files
     ):
         raise RuntimeError("Exact resume requires an available .restart file.")
     if action_type == "resume_warm" and not (
@@ -9362,7 +10335,10 @@ def _validate_retry_override_payload(payload: dict[str, Any]) -> None:
 def _needs_cp2k_detail_backfill(run: RunRecord) -> bool:
     if str(run.software or "").lower() != "cp2k":
         return False
-    if str(run.status or "").lower() not in {"completed", "cancelled"}:
+    status = str(run.status or "").lower()
+    if status not in {"completed", "cancelled"}:
+        return False
+    if status == "cancelled":
         return False
     live = _normalize_live_monitor(run.live_monitor)
     health_decision = live.get("health_decision") if isinstance(live.get("health_decision"), dict) else {}

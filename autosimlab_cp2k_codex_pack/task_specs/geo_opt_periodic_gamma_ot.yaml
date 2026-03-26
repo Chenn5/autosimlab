@@ -53,12 +53,6 @@ outputs:
     produced_by: MOTION/PRINT/RESTART
     parser: cp2k_restart_text
     purpose: 精确续跑主状态
-  - path: '{{PROJECT}}-restart-history*'
-    required: false
-    glob: true
-    produced_by: MOTION/PRINT/RESTART_HISTORY
-    parser: file_glob_exists
-    purpose: 历史 restart
   - path: '{{PROJECT}}.wfn'
     required: true
     glob: false
@@ -147,22 +141,19 @@ monitoring:
     - 若 step_fraction > 0.95 且 max_force_ratio_to_target > 2，则建议停止并人工排查，而不是盲目继续。
 restart:
   resume_level: exact_resume
-  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；对 MD/NPT 将同时恢复坐标、速度、热浴/压浴等可重启状态。
+  description: 优先使用 {{PROJECT}}.restart 做状态级续跑；若主 restart 缺失，则降级为仅复用 {{PROJECT}}.wfn 的暖启动重投。
   primary_files:
   - '{{PROJECT}}.restart'
   - '{{PROJECT}}.wfn'
-  fallback_files:
-  - '{{PROJECT}}-restart-history*'
+  fallback_files: []
   how_to_render:
     set_top_level_ext_restart: true
     top_level_restart_file_name: '{{PROJECT}}.restart'
     set_dft_wfn_restart_file_name: '{{PROJECT}}.wfn'
     set_scf_guess: RESTART
-    fallback_if_latest_missing:
-    - 选择最新的 {{PROJECT}}-restart-history*
-    - 若无 restart，但轨迹已存在，则从最后一帧几何重新渲染输入，并用 wfn 暖启动
   notes:
   - 优化任务优先靠主 restart 精确续跑。
+  - 非 AIMD 模板默认不启用 restart history。
   - 若只剩 wfn，则只能做暖启动重投。
 post_analysis:
   files_used:
@@ -200,7 +191,6 @@ input_file_settings_that_enable_outputs:
 - MOTION/PRINT/TRAJECTORY
 - MOTION/PRINT/FORCES
 - MOTION/PRINT/RESTART
-- MOTION/PRINT/RESTART_HISTORY
 - MOTION/PRINT/MEMORY_INFO
 - DFT/SCF/PRINT/RESTART
 - GLOBAL/FLUSH_SHOULD_FLUSH

@@ -87,7 +87,7 @@
       &PRINT
         &RESTART ON
           FILENAME ={{PROJECT}}.wfn
-          BACKUP_COPIES 2
+          BACKUP_COPIES 1
           ADD_LAST NUMERIC
           LOG_PRINT_KEY T
           &EACH
@@ -138,21 +138,12 @@
 
     &RESTART ON
       FILENAME ={{PROJECT}}.restart
-      BACKUP_COPIES 3
+      BACKUP_COPIES 1
       ADD_LAST NUMERIC
       LOG_PRINT_KEY T
       &EACH
-        GEO_OPT 1
+        GEO_OPT {{RESTART_EVERY_GEO}}
       &END EACH
     &END RESTART
-
-    &RESTART_HISTORY ON
-      FILENAME {{PROJECT}}-restart-history
-      ADD_LAST NUMERIC
-      LOG_PRINT_KEY T
-      &EACH
-        GEO_OPT {{RESTART_HISTORY_EVERY_GEO}}
-      &END EACH
-    &END RESTART_HISTORY
   &END PRINT
 &END MOTION

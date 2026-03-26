@@ -44,7 +44,9 @@ cp2k.popt -i rendered.inp -o ${PROJECT}.out
   SCF_GUESS RESTART
   ```
 
-如果最新主 restart 丢失，则退回到最新 `restart-history*`。
+- 非 AIMD 默认只使用主 `{{PROJECT}}.restart` 做精确续跑，不启用 `restart-history*`
+- AIMD 默认保留 `restart-history*`，可按历史步数恢复
+- 使用 `restart-history*` 恢复时不注入 `WFN_RESTART_FILE_NAME`
 
 ## 5. 暖启动重投（warm_restart_only）
 
@@ -68,6 +70,6 @@ cp2k.popt -i rendered.inp -o ${PROJECT}.out
 ## 7. 续跑前检查顺序
 
 1. `{{PROJECT}}.restart` 是否存在且最近更新
-2. `{{PROJECT}}.wfn` 是否存在
-3. 若 1 缺失，检查 `restart-history*`
-4. 若 1/3 都缺失但轨迹文件存在，回退到“最后一帧几何 + wfn 暖启动”
+2. 若该任务是 AIMD，再检查 `restart-history*`
+3. `{{PROJECT}}.wfn` 是否存在
+4. 若 1/2 都缺失但轨迹文件存在，回退到“最后一帧几何 + wfn 暖启动”

@@ -72,12 +72,15 @@ def test_exact_resume_falls_back_to_warm_restart_when_restart_missing(tmp_path: 
     task_id = str(payload["task_id"])
     context = build_render_context(repo.get_task_spec(task_id), _build_structure(payload), payload["parameters"])
     (tmp_path / "geo_opt_periodic_gamma_ot.wfn").write_text("wfn\n", encoding="utf-8")
+    (tmp_path / "geo_opt_periodic_gamma_ot-restart-history-1.restart").write_text("history-1\n", encoding="utf-8")
 
     plan = restart.plan_resume(task_id, work_dir=tmp_path, context=context)
     resumed = restart.build_resume_context(task_id, base_context=context, work_dir=tmp_path)
 
     assert plan.can_resume is True
     assert plan.resume_mode == "warm_restart_fallback"
+    assert plan.selected_restart_file is None
+    assert plan.candidate_restart_points == []
     assert resumed["SCF_GUESS"] == "RESTART"
     assert resumed["EXT_RESTART_BLOCK_OPTIONAL"] == ""
     assert resumed["WFN_RESTART_LINE_OPTIONAL"] == "WFN_RESTART_FILE_NAME geo_opt_periodic_gamma_ot.wfn"
@@ -169,3 +172,37 @@ def test_manual_retry_selection_can_force_warm_restart(tmp_path: Path) -> None:
     assert plan.startup_capability == "resume_warm"
     assert plan.selected_restart_file is None
     assert plan.selected_wfn_file == "aimd_nvt_gamma.wfn"
+
+
+def test_exact_resume_can_select_aimd_history_backup_by_step_without_wfn(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    restart = Cp2kRestartService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    task_id = str(payload["task_id"])
+    context = build_render_context(repo.get_task_spec(task_id), _build_structure(payload), payload["parameters"])
+    (tmp_path / "aimd_nvt_gamma.restart").write_text("restart\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma-restart-history-1.restart").write_text("history-1\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma-restart-history-2.restart").write_text("history-2\n", encoding="utf-8")
+    (tmp_path / "aimd_nvt_gamma.wfn").write_text("wfn\n", encoding="utf-8")
+
+    plan = restart.plan_resume(
+        task_id,
+        work_dir=tmp_path,
+        context=context,
+        selection={"retry_action_type": "resume_exact", "selected_resume_step": 1000, "selected_wfn_file": "aimd_nvt_gamma.wfn"},
+    )
+    resumed = restart.build_resume_context(
+        task_id,
+        base_context=context,
+        work_dir=tmp_path,
+        selection={"retry_action_type": "resume_exact", "selected_resume_step": 1000, "selected_wfn_file": "aimd_nvt_gamma.wfn"},
+    )
+
+    assert plan.startup_capability == "resume_exact"
+    assert plan.selected_restart_file == "aimd_nvt_gamma-restart-history-2.restart"
+    assert plan.selected_resume_step == 1000
+    assert any(item["step"] == 1000 for item in plan.candidate_restart_points)
+    assert plan.selected_wfn_file is None
+    assert any("without WFN injection" in item for item in plan.notes)
+    assert "RESTART_FILE_NAME aimd_nvt_gamma-restart-history-2.restart" in resumed["EXT_RESTART_BLOCK_OPTIONAL"]
+    assert resumed["WFN_RESTART_LINE_OPTIONAL"] == ""

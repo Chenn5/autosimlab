@@ -2508,7 +2508,7 @@ class FakeAutomation:
             "step_metrics": [{"metric_id": 1, "step_index": 3, "duration_seconds": 60.0, "step_energy": -10.0, "step_temperature": 300.0, "observed_at": "2026-03-14T00:00:00+00:00"}],
         }
 
-    def approve(self, run_id: str, *, action: str, note: str | None = None):
+    def approve(self, run_id: str, *, action: str, note: str | None = None, attempt_index: int | None = None):
         from autosimlab.automation import RunRecord
 
         return RunRecord(
@@ -2545,12 +2545,14 @@ class FakeAutomation:
         self,
         run_id: str,
         *,
+        attempt_index: int | None = None,
         note: str | None = None,
         queue: str | None = None,
         ppn: int | None = None,
         walltime: str | None = None,
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
+        selected_resume_step: int | None = None,
         selected_wfn_file: str | None = None,
         edited_input_text: str | None = None,
     ):
@@ -2560,16 +2562,17 @@ class FakeAutomation:
         record.ppn = ppn or record.ppn
         record.walltime = walltime or "48:00:00"
         record.manifest = {
-            "current_attempt_index": 0,
+            "current_attempt_index": attempt_index or 0,
             "current_retry_reason": "walltime_exhausted",
             "current_retry_action_type": "resume_exact",
             "attempts": [
                 {
-                    "attempt_index": 0,
+                    "attempt_index": attempt_index or 0,
                     "retry_reason": "walltime_exhausted",
                     "retry_action_type": retry_action_type or "resume_exact",
                     "stitch_capability": "strict_stitch",
                     "selected_restart_file": selected_restart_file,
+                    "selected_resume_step": selected_resume_step,
                     "selected_wfn_file": selected_wfn_file,
                     "manual_input_override": bool(edited_input_text),
                 }
@@ -2581,16 +2584,19 @@ class FakeAutomation:
         self,
         run_id: str,
         *,
+        attempt_index: int | None = None,
         queue: str | None = None,
         ppn: int | None = None,
         walltime: str | None = None,
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
+        selected_resume_step: int | None = None,
         selected_wfn_file: str | None = None,
         rebuild_input: bool = False,
     ):
         return {
             "run_id": run_id,
+            "source_attempt_index": attempt_index or 0,
             "software": "cp2k",
             "queue": queue or "cpu",
             "ppn": ppn or 64,
@@ -2599,8 +2605,13 @@ class FakeAutomation:
             "retry_policy": "direct_retry",
             "retry_action_type": retry_action_type or "resume_exact",
             "candidate_restart_files": ["sic.restart"],
+            "candidate_restart_points": [
+                {"name": "sic.restart", "kind": "main_restart", "step": None, "sequence": None, "label": "sic.restart (latest main restart)"},
+                {"name": "sic-restart-history-1.restart", "kind": "history_backup", "step": 10, "sequence": 1, "label": "sic-restart-history-1.restart (backup step 10)"},
+            ],
             "candidate_wfn_files": ["sic.wfn"],
             "selected_restart_file": selected_restart_file or "sic.restart",
+            "selected_resume_step": selected_resume_step,
             "selected_wfn_file": selected_wfn_file or "sic.wfn",
             "resume_files": ["sic.restart", "sic.wfn"],
             "resume_notes": ["Using CP2K restart state for exact resume."],
@@ -2608,7 +2619,7 @@ class FakeAutomation:
             "user_message": "preview",
         }
 
-    def withdraw_retry_request(self, run_id: str, *, note: str | None = None):
+    def withdraw_retry_request(self, run_id: str, *, note: str | None = None, attempt_index: int | None = None):
         record = self.approve(run_id, action="retry", note=note)
         record.status = "completed"
         record.manifest = {
@@ -2619,7 +2630,7 @@ class FakeAutomation:
         }
         return record
 
-    def analyze_run(self, run_id: str):
+    def analyze_run(self, run_id: str, *, attempt_index: int | None = None):
         record = self.approve(run_id, action="submit")
         record.status = "completed"
         record.analysis = {
@@ -2705,7 +2716,7 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         conn.request(
             "POST",
             "/api/runs/run-1/retry",
-            body=json.dumps({"queue": "gpu", "ppn": 32, "walltime": "48:00:00"}).encode("utf-8"),
+            body=json.dumps({"attempt_index": 2, "queue": "gpu", "ppn": 32, "walltime": "48:00:00", "selected_resume_step": 10}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         response = conn.getresponse()
@@ -2713,19 +2724,23 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         assert response.status == 200
         assert payload["run"]["status"] == "awaiting_retry_approval"
         assert payload["run"]["queue"] == "gpu"
+        assert payload["run"]["current_attempt_index"] == 2
         assert payload["run"]["current_retry_reason"] == "walltime_exhausted"
+        assert payload["run"]["current_attempt"]["selected_resume_step"] == 10
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request(
             "POST",
             "/api/runs/run-1/retry-preview",
-            body=json.dumps({"retry_action_type": "resume_exact"}).encode("utf-8"),
+            body=json.dumps({"attempt_index": 2, "retry_action_type": "resume_exact", "selected_resume_step": 10}).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         response = conn.getresponse()
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
+        assert payload["source_attempt_index"] == 2
         assert payload["retry_action_type"] == "resume_exact"
+        assert payload["selected_resume_step"] == 10
         assert "input_text" in payload
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)

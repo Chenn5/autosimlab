@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -34,10 +35,20 @@ class Cp2kRestartService:
         root = Path(work_dir).expanduser().resolve()
         restart_spec = task_spec.restart
         selection_payload = dict(selection or {})
+        requested_restart_name = str(selection_payload.get("selected_restart_file") or "").strip()
+        requested_wfn_name = str(selection_payload.get("selected_wfn_file") or "").strip()
+        requested_resume_step = self._safe_int(selection_payload.get("selected_resume_step"))
 
         restart_primary_candidates = self._candidate_files(root, restart_spec.primary_files[:1], payload)
-        restart_fallback_candidates = self._candidate_files(root, restart_spec.fallback_files, payload)
-        restart_candidates = self._dedupe_candidates(restart_primary_candidates + restart_fallback_candidates)
+        restart_history_candidates = self._candidate_files(root, restart_spec.fallback_files, payload)
+        restart_candidates = self._dedupe_candidates(restart_primary_candidates + restart_history_candidates)
+        restart_candidate_paths = {item.name: item for item in restart_candidates}
+        restart_history_interval = self._restart_history_interval(payload)
+        restart_point_index = self._restart_point_index(
+            restart_primary_candidates=restart_primary_candidates,
+            restart_history_candidates=restart_history_candidates,
+            history_interval=restart_history_interval,
+        )
         wfn_patterns = [item for item in restart_spec.primary_files if item.endswith(".wfn")] or restart_spec.fallback_files
         wfn_candidates = self._candidate_files(root, wfn_patterns, payload)
         trajectory_candidates = self._candidate_files(
@@ -50,22 +61,27 @@ class Cp2kRestartService:
             payload,
         )
 
-        selected_restart = self._requested_or_latest(selection_payload.get("selected_restart_file"), restart_candidates)
-        selected_wfn = self._requested_or_latest(selection_payload.get("selected_wfn_file"), wfn_candidates)
+        selected_restart = None
+        if requested_restart_name:
+            selected_restart = self._requested_or_latest(requested_restart_name, restart_candidates)
+        elif requested_resume_step is not None:
+            selected_restart = self._restart_candidate_for_step(
+                requested_step=requested_resume_step,
+                restart_point_index=restart_point_index,
+                restart_candidate_paths=restart_candidate_paths,
+            )
+        else:
+            selected_restart = self._requested_or_latest(None, restart_primary_candidates) or self._requested_or_latest(
+                None,
+                restart_history_candidates,
+            )
+        selected_wfn = self._requested_or_latest(requested_wfn_name, wfn_candidates)
         selected_trajectory = self._requested_or_latest(selection_payload.get("selected_trajectory_file"), trajectory_candidates)
         requested_action_type = str(selection_payload.get("retry_action_type") or "").strip()
         force_fresh = requested_action_type == "rerun_fresh"
         force_warm = requested_action_type == "resume_warm"
 
         notes: list[str] = []
-        files_used: list[str] = []
-        if selected_restart:
-            files_used.append(selected_restart.name)
-        if selected_wfn and selected_wfn.name not in files_used:
-            files_used.append(selected_wfn.name)
-        if selected_trajectory and selected_trajectory.name not in files_used:
-            files_used.append(selected_trajectory.name)
-
         resume_level = restart_spec.resume_level
         resume_mode = resume_level
         can_resume = False
@@ -78,12 +94,28 @@ class Cp2kRestartService:
         elif resume_level == "exact_resume":
             if force_warm:
                 selected_restart = None
-            if selected_restart is None:
-                selected_restart = self._requested_or_latest(selection_payload.get("selected_restart_file"), restart_fallback_candidates)
+            if (
+                selected_restart is None
+                and not requested_restart_name
+                and requested_resume_step is None
+            ):
+                selected_restart = self._requested_or_latest(None, restart_history_candidates)
             if selected_restart is not None:
+                selected_restart_meta = restart_point_index.get(selected_restart.name) or {}
+                if str(selected_restart_meta.get("kind") or "") == "history_backup":
+                    selected_wfn = None
+                    if selected_restart_meta.get("step") is not None:
+                        notes.append(
+                            f"Using historical restart backup from step {selected_restart_meta['step']} without WFN injection."
+                        )
+                    else:
+                        notes.append("Using historical restart backup without WFN injection.")
                 can_resume = True
                 startup_capability = "resume_exact"
-                notes.append("Using CP2K restart state for exact resume.")
+                if requested_resume_step is not None:
+                    notes.append(f"Using CP2K restart state for exact resume from step {requested_resume_step}.")
+                else:
+                    notes.append("Using CP2K restart state for exact resume.")
             elif selected_wfn is not None:
                 can_resume = True
                 resume_mode = "warm_restart_fallback"
@@ -117,6 +149,14 @@ class Cp2kRestartService:
         else:
             notes.append(f"Unknown resume level {resume_level!r}.")
 
+        files_used: list[str] = []
+        if selected_restart:
+            files_used.append(selected_restart.name)
+        if selected_wfn and selected_wfn.name not in files_used:
+            files_used.append(selected_wfn.name)
+        if selected_trajectory and selected_trajectory.name not in files_used:
+            files_used.append(selected_trajectory.name)
+
         file_availability = self._evaluate_file_roles(task_id, root=root, context=payload)
         missing_required_files = {
             role: list(values.get("missing_required") or [])
@@ -149,9 +189,11 @@ class Cp2kRestartService:
             missing_required_files=missing_required_files,
             missing_preferred_files=missing_preferred_files,
             candidate_restart_files=[item.name for item in restart_candidates],
+            candidate_restart_points=list(restart_point_index.values()),
             candidate_wfn_files=[item.name for item in wfn_candidates],
             candidate_trajectory_files=[item.name for item in trajectory_candidates],
             selected_restart_file=selected_restart.name if selected_restart else None,
+            selected_resume_step=(restart_point_index.get(selected_restart.name) or {}).get("step") if selected_restart else None,
             selected_wfn_file=selected_wfn.name if selected_wfn else None,
             selected_trajectory_file=selected_trajectory.name if selected_trajectory else None,
             notes=notes,
@@ -223,6 +265,73 @@ class Cp2kRestartService:
         if not candidates:
             return None
         return candidates[-1]
+
+    def _restart_history_interval(self, context: Mapping[str, Any]) -> int | None:
+        for key in ("RESTART_HISTORY_EVERY", "RESTART_HISTORY_EVERY_GEO", "RESTART_HISTORY_EVERY_CELL"):
+            value = self._safe_int(context.get(key))
+            if value and value > 0:
+                return value
+        return None
+
+    def _restart_point_index(
+        self,
+        *,
+        restart_primary_candidates: list[Path],
+        restart_history_candidates: list[Path],
+        history_interval: int | None,
+    ) -> dict[str, dict[str, Any]]:
+        ordered = self._dedupe_candidates(restart_primary_candidates + restart_history_candidates)
+        index: dict[str, dict[str, Any]] = {}
+        primary_names = {item.name for item in restart_primary_candidates}
+        history_names = {item.name for item in restart_history_candidates}
+        for path in ordered:
+            kind = "main_restart" if path.name in primary_names else "history_backup" if path.name in history_names else "restart"
+            sequence = self._candidate_sequence_number(path.name)
+            step = sequence * history_interval if kind == "history_backup" and sequence is not None and history_interval else None
+            label = path.name
+            if step is not None:
+                label = f"{path.name} (backup step {step})"
+            elif kind == "main_restart":
+                label = f"{path.name} (latest main restart)"
+            elif sequence is not None:
+                label = f"{path.name} (backup #{sequence})"
+            index[path.name] = {
+                "name": path.name,
+                "kind": kind,
+                "step": step,
+                "sequence": sequence,
+                "label": label,
+            }
+        return index
+
+    def _restart_candidate_for_step(
+        self,
+        *,
+        requested_step: int,
+        restart_point_index: Mapping[str, Mapping[str, Any]],
+        restart_candidate_paths: Mapping[str, Path],
+    ) -> Path | None:
+        if requested_step <= 0:
+            return None
+        for name, payload in restart_point_index.items():
+            if str(payload.get("kind") or "") != "history_backup":
+                continue
+            if self._safe_int(payload.get("step")) == requested_step:
+                return restart_candidate_paths.get(name)
+        return None
+
+    def _candidate_sequence_number(self, file_name: str) -> int | None:
+        match = re.search(r"(\d+)(?:\.[^.]+)?$", file_name)
+        if match is None:
+            return None
+        return self._safe_int(match.group(1))
+
+    def _safe_int(self, value: Any) -> int | None:
+        try:
+            parsed = int(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+        return parsed
 
     def _evaluate_file_roles(
         self,
