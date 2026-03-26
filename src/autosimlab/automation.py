@@ -1155,6 +1155,8 @@ class CP2KWorkflowAdapter:
         manifest = dict(run.manifest or {})
         latest_retry = repo.get_latest_approval(run.run_id, "retry")
         retry_payload = dict(latest_retry.payload) if latest_retry else {}
+        retry_reason = str(retry_payload.get("retry_reason") or "").strip() or None
+        edited_input_text = _normalize_cp2k_retry_input_text(retry_payload.get("edited_input_text"))
         restart_selection = {
             "retry_action_type": retry_payload.get("retry_action_type"),
             "selected_restart_file": retry_payload.get("selected_restart_file"),
@@ -1175,8 +1177,19 @@ class CP2KWorkflowAdapter:
         )
         next_attempt_index = _next_attempt_index(manifest)
         attempt_root = _attempt_dir(run.run_dir, next_attempt_index)
-        _cp2k_launch_service().prepare_run_dir(task_id, resumed_context, run_dir=attempt_root)
+        _cp2k_launch_service().prepare_run_dir(
+            task_id,
+            resumed_context,
+            run_dir=attempt_root,
+            rendered_input_text=edited_input_text,
+        )
         _set_current_attempt(run, next_attempt_index)
+        run.live_monitor = _reset_live_monitor_for_current_attempt(
+            run,
+            scheduler_state="not_submitted",
+            health_state="queued",
+            health_message="Retry input prepared; waiting to submit.",
+        )
         staged_resume_files = _stage_cp2k_resume_files(
             source_raw_results_dir,
             Path(run.inputs_dir),
@@ -1195,7 +1208,10 @@ class CP2KWorkflowAdapter:
                 "resume_level": plan.resume_level,
                 "resume_mode": plan.resume_mode,
                 "resume_files": list(plan.files_used),
-                "resume_notes": list(plan.notes),
+                "resume_notes": [
+                    *list(plan.notes),
+                    *(["Using manually confirmed retry input overrides."] if edited_input_text else []),
+                ],
                 "startup_capability": plan.startup_capability,
                 "stitch_capability": plan.stitch_capability,
                 "analysis_capability": plan.analysis_capability,
@@ -1204,10 +1220,10 @@ class CP2KWorkflowAdapter:
                 "missing_required_files": dict(plan.missing_required_files),
                 "missing_preferred_files": dict(plan.missing_preferred_files),
                 "staged_resume_files": list(staged_resume_files),
+                "manual_input_override": bool(edited_input_text),
             }
         )
         manifest["cp2k"] = cp2k_manifest
-        retry_reason = str(retry_payload.get("retry_reason") or "").strip() or None
         retry_action_type = str(retry_payload.get("retry_action_type") or "").strip() or plan.startup_capability
         _upsert_attempt_entry(
             manifest,
@@ -1220,13 +1236,17 @@ class CP2KWorkflowAdapter:
                 "retry_action_type": retry_action_type,
                 "resume_mode": plan.resume_mode,
                 "resume_files": list(plan.files_used),
-                "resume_notes": list(plan.notes),
+                "resume_notes": [
+                    *list(plan.notes),
+                    *(["Using manually confirmed retry input overrides."] if edited_input_text else []),
+                ],
                 "file_availability": dict(plan.file_availability),
                 "startup_capability": plan.startup_capability,
                 "stitch_capability": plan.stitch_capability,
                 "analysis_capability": plan.analysis_capability,
                 "diagnostic_capability": plan.diagnostic_capability,
                 "staged_resume_files": list(staged_resume_files),
+                "manual_input_override": bool(edited_input_text),
                 "queue": run.queue,
                 "ppn": run.ppn,
                 "walltime": run.walltime,
@@ -1271,7 +1291,11 @@ class CP2KWorkflowAdapter:
                 "resume_mode": plan.resume_mode,
                 "resume_files": plan.files_used,
                 "staged_resume_files": staged_resume_files,
-                "resume_notes": plan.notes,
+                "resume_notes": [
+                    *list(plan.notes),
+                    *(["Using manually confirmed retry input overrides."] if edited_input_text else []),
+                ],
+                "manual_input_override": bool(edited_input_text),
                 "startup_capability": plan.startup_capability,
                 "stitch_capability": plan.stitch_capability,
             },
@@ -1695,12 +1719,16 @@ class CP2KWorkflowAdapter:
         live["task_family"] = str(monitor_context.get("task_family") or live.get("task_family") or "generic")
         if monitor_context.get("run_type"):
             live["run_type"] = str(monitor_context["run_type"])
+        if monitor_context.get("target_steps") is not None and live.get("target_steps") is None:
+            live["target_steps"] = monitor_context["target_steps"]
+        if monitor_context.get("max_scf") is not None and not live.get("max_scf"):
+            live["max_scf"] = monitor_context["max_scf"]
+        if monitor_context.get("atom_count") is not None and not live.get("atom_count"):
+            live["atom_count"] = monitor_context["atom_count"]
         if not monitor_context.get("is_aimd"):
             return
         live["is_aimd"] = True
         live["monitor_profile"] = "cp2k_aimd_default"
-        if live.get("target_steps") is None and monitor_context.get("target_steps") is not None:
-            live["target_steps"] = monitor_context["target_steps"]
         if monitor_context.get("temperature_target_k") is not None and live.get("temperature_target_k") is None:
             live["temperature_target_k"] = monitor_context["temperature_target_k"]
         if monitor_context.get("pressure_target_bar") is not None and live.get("pressure_target_bar") is None:
@@ -1711,10 +1739,6 @@ class CP2KWorkflowAdapter:
             live["thermo_timecon_fs"] = monitor_context["thermo_timecon_fs"]
         if monitor_context.get("baro_timecon_fs") is not None and live.get("baro_timecon_fs") is None:
             live["baro_timecon_fs"] = monitor_context["baro_timecon_fs"]
-        if monitor_context.get("max_scf") is not None and not live.get("max_scf"):
-            live["max_scf"] = monitor_context["max_scf"]
-        if monitor_context.get("atom_count") is not None and not live.get("atom_count"):
-            live["atom_count"] = monitor_context["atom_count"]
         if monitor_context.get("ensemble") and monitor_context["ensemble"] != "unknown":
             live["ensemble"] = monitor_context["ensemble"]
 
@@ -2878,6 +2902,101 @@ class AutomationService:
         monitored = [run.run_id for run in self.monitor_live_runs(run_id)]
         return {"polled": polled, "monitored": monitored}
 
+    def preview_retry_request(
+        self,
+        run_id: str,
+        *,
+        queue: str | None = None,
+        ppn: int | None = None,
+        walltime: str | None = None,
+        retry_action_type: str | None = None,
+        selected_restart_file: str | None = None,
+        selected_wfn_file: str | None = None,
+        rebuild_input: bool = False,
+    ) -> dict[str, Any]:
+        run = self.repo.get_run(run_id)
+        latest = self.repo.get_latest_approval(run_id, "retry")
+        approval_payload = (
+            dict(latest.payload or {})
+            if latest is not None and latest.status == "pending"
+            else dict(_retry_assessment_for_run(run))
+        )
+        if approval_payload.get("retry_policy") == "blocked":
+            raise RuntimeError(str(approval_payload.get("user_message") or f"Run {run_id} is not in a retryable state"))
+        if queue is not None:
+            approval_payload["queue"] = queue
+        if ppn is not None:
+            approval_payload["ppn"] = ppn
+        if walltime is not None:
+            approval_payload["walltime"] = walltime
+        if retry_action_type is not None:
+            approval_payload["retry_action_type"] = retry_action_type
+        normalized_action = str(approval_payload.get("retry_action_type") or "").strip()
+        if normalized_action not in {"resume_exact", "resume_warm", "rerun_fresh"}:
+            approval_payload["retry_action_type"] = "rerun_fresh"
+        if selected_restart_file is not None:
+            approval_payload["selected_restart_file"] = selected_restart_file
+        if selected_wfn_file is not None:
+            approval_payload["selected_wfn_file"] = selected_wfn_file
+        _validate_retry_override_payload(approval_payload)
+
+        preview = dict(approval_payload.get("resume_preview") or {})
+        result = {
+            "run_id": run_id,
+            "software": run.software,
+            "queue": approval_payload.get("queue") or run.queue,
+            "ppn": approval_payload.get("ppn") or run.ppn,
+            "walltime": approval_payload.get("walltime") or run.walltime,
+            "retry_reason": approval_payload.get("retry_reason"),
+            "retry_policy": approval_payload.get("retry_policy"),
+            "retry_action_type": approval_payload.get("retry_action_type"),
+            "recommended_retry_action_type": preview.get("startup_capability") or approval_payload.get("retry_action_type"),
+            "user_message": approval_payload.get("user_message"),
+            "candidate_restart_files": list(preview.get("candidate_restart_files") or []),
+            "candidate_wfn_files": list(preview.get("candidate_wfn_files") or []),
+            "selected_restart_file": approval_payload.get("selected_restart_file") or preview.get("selected_restart_file"),
+            "selected_wfn_file": approval_payload.get("selected_wfn_file") or preview.get("selected_wfn_file"),
+            "resume_files": list(preview.get("resume_files") or []),
+            "resume_notes": list(preview.get("resume_notes") or []),
+        }
+
+        task_id = _cp2k_task_id_for_run(run)
+        context = _cp2k_context_for_run(run)
+        if task_id and context:
+            selection = {
+                "retry_action_type": approval_payload.get("retry_action_type"),
+                "selected_restart_file": approval_payload.get("selected_restart_file"),
+                "selected_wfn_file": approval_payload.get("selected_wfn_file"),
+            }
+            plan = _cp2k_restart_service().plan_resume(
+                task_id,
+                work_dir=Path(run.raw_results_dir),
+                context=context,
+                selection=selection,
+            )
+            resumed_context = _cp2k_restart_service().build_resume_context(
+                task_id,
+                base_context=context,
+                work_dir=Path(run.raw_results_dir),
+                selection=selection,
+            )
+            rendered_input = _cp2k_launch_service().renderer.render(task_id, resumed_context)
+            saved_input = None if rebuild_input else _normalize_cp2k_retry_input_text(approval_payload.get("edited_input_text"))
+            result.update(
+                {
+                    "task_id": task_id,
+                    "retry_action_type": approval_payload.get("retry_action_type"),
+                    "candidate_restart_files": list(plan.candidate_restart_files),
+                    "candidate_wfn_files": list(plan.candidate_wfn_files),
+                    "selected_restart_file": plan.selected_restart_file,
+                    "selected_wfn_file": plan.selected_wfn_file,
+                    "resume_files": list(plan.files_used),
+                    "resume_notes": list(plan.notes),
+                    "input_text": saved_input or rendered_input,
+                }
+            )
+        return result
+
     def request_retry(
         self,
         run_id: str,
@@ -2889,6 +3008,7 @@ class AutomationService:
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
         selected_wfn_file: str | None = None,
+        edited_input_text: str | None = None,
     ) -> RunRecord:
         run = self.repo.get_run(run_id)
         latest = self.repo.get_latest_approval(run_id, "retry")
@@ -2897,7 +3017,7 @@ class AutomationService:
             approval_payload = dict(latest.payload or {})
         else:
             assessment = _retry_assessment_for_run(run)
-            if assessment["retry_policy"] in {"blocked", "manual_rebuild"}:
+            if assessment["retry_policy"] == "blocked":
                 raise RuntimeError(str(assessment["user_message"] or f"Run {run_id} is not in a retryable state"))
             approval_payload = dict(assessment)
             approval_payload.setdefault("requested_from_status", run.status)
@@ -2927,10 +3047,14 @@ class AutomationService:
             approval_payload["walltime"] = walltime
         if retry_action_type is not None:
             approval_payload["retry_action_type"] = retry_action_type
+        if str(approval_payload.get("retry_action_type") or "").strip() not in {"resume_exact", "resume_warm", "rerun_fresh"}:
+            approval_payload["retry_action_type"] = "rerun_fresh"
         if selected_restart_file is not None:
             approval_payload["selected_restart_file"] = selected_restart_file
         if selected_wfn_file is not None:
             approval_payload["selected_wfn_file"] = selected_wfn_file
+        if edited_input_text is not None:
+            approval_payload["edited_input_text"] = _normalize_cp2k_retry_input_text(edited_input_text)
         _validate_retry_override_payload(approval_payload)
         if latest is None or latest.status != "pending":
             latest = self.repo.create_approval_request(
@@ -2964,6 +3088,7 @@ class AutomationService:
                 "diagnostic_capability": approval_payload.get("diagnostic_capability"),
                 "selected_restart_file": approval_payload.get("selected_restart_file"),
                 "selected_wfn_file": approval_payload.get("selected_wfn_file"),
+                "manual_input_override": bool(_normalize_cp2k_retry_input_text(approval_payload.get("edited_input_text"))),
             },
         )
         run.manifest = manifest
@@ -3812,6 +3937,7 @@ def _base_attempt_entry(run_dir: str | Path, attempt_index: int) -> dict[str, An
         "resume_mode": None,
         "resume_files": [],
         "staged_resume_files": [],
+        "manual_input_override": False,
         "resume_notes": [],
         "file_availability": {},
         "startup_capability": None,
@@ -3991,6 +4117,53 @@ def _locate_resume_file(source_root: Path, file_name: str) -> Path | None:
         key=lambda item: (item.stat().st_mtime, str(item)),
     )
     return candidates[-1] if candidates else None
+
+
+def _normalize_cp2k_retry_input_text(value: Any) -> str | None:
+    text = str(value or "")
+    if not text.strip():
+        return None
+    return text if text.endswith("\n") else text + "\n"
+
+
+def _reset_live_monitor_for_current_attempt(
+    run: RunRecord,
+    *,
+    scheduler_state: str,
+    health_state: str,
+    health_message: str,
+) -> dict[str, Any]:
+    input_path = Path(run.inputs_dir) / str(run.input_file or "")
+    if str(run.software or "").lower() == "cp2k" and run.input_file and input_path.exists():
+        monitor_context = detect_cp2k_monitor_context(input_path.read_text(encoding="utf-8", errors="replace"))
+        live = _initial_live_monitor(
+            scheduler_state=scheduler_state,
+            is_aimd=bool(monitor_context.get("is_aimd")),
+            target_steps=monitor_context.get("target_steps"),
+            health_state=health_state,
+            health_message=health_message,
+            monitor_profile="cp2k_aimd_default" if monitor_context.get("monitor_kind") == "cp2k_aimd" else None,
+            ensemble=str(monitor_context.get("ensemble") or "unknown"),
+            temperature_target_k=_safe_float(monitor_context.get("temperature_target_k")),
+            pressure_target_bar=_safe_float(monitor_context.get("pressure_target_bar")),
+            timestep_fs=_safe_float(monitor_context.get("timestep_fs")),
+            thermo_timecon_fs=_safe_float(monitor_context.get("thermo_timecon_fs")),
+            baro_timecon_fs=_safe_float(monitor_context.get("baro_timecon_fs")),
+            max_scf=_safe_int(monitor_context.get("max_scf")) or None,
+            atom_count=_safe_int(monitor_context.get("atom_count")) or None,
+            monitor_kind=str(monitor_context.get("monitor_kind") or "generic"),
+            task_family=str(monitor_context.get("task_family") or "generic"),
+            run_type=str(monitor_context.get("run_type") or ""),
+        )
+        return _refresh_monitor_contract(run, live)
+    live = _normalize_live_monitor({})
+    live["scheduler_state"] = scheduler_state
+    live["health_state"] = health_state
+    live["health_message"] = health_message
+    live["recommendation"] = None
+    live["reasons"] = []
+    live["why_items"] = []
+    return _refresh_monitor_contract(run, live)
 
 
 def _trash_attempt_workspace(run_dir: str | Path, attempt_index: int, *, deleted_at: str) -> Path | None:

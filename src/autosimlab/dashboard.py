@@ -1399,6 +1399,7 @@ class DashboardService:
         retry_action_type: str | None,
         selected_restart_file: str | None,
         selected_wfn_file: str | None,
+        edited_input_text: str | None,
     ) -> dict[str, Any]:
         try:
             return {
@@ -1412,9 +1413,36 @@ class DashboardService:
                         retry_action_type=retry_action_type,
                         selected_restart_file=selected_restart_file,
                         selected_wfn_file=selected_wfn_file,
+                        edited_input_text=edited_input_text,
                     )
                 )
             }
+        except RuntimeError as exc:
+            raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
+
+    def preview_retry_run(
+        self,
+        run_id: str,
+        *,
+        queue: str | None,
+        ppn: int | None,
+        walltime: str | None,
+        retry_action_type: str | None,
+        selected_restart_file: str | None,
+        selected_wfn_file: str | None,
+        rebuild_input: bool,
+    ) -> dict[str, Any]:
+        try:
+            return self.automation.preview_retry_request(
+                run_id,
+                queue=queue,
+                ppn=ppn,
+                walltime=walltime,
+                retry_action_type=retry_action_type,
+                selected_restart_file=selected_restart_file,
+                selected_wfn_file=selected_wfn_file,
+                rebuild_input=rebuild_input,
+            )
         except RuntimeError as exc:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
@@ -2014,6 +2042,30 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             retry_action_type=payload.get("retry_action_type"),
                             selected_restart_file=payload.get("selected_restart_file"),
                             selected_wfn_file=payload.get("selected_wfn_file"),
+                            edited_input_text=payload.get("edited_input_text"),
+                        )
+                    )
+                except DashboardRequestError as exc:
+                    self._send_dashboard_request_error(exc, payload=exc.payload)
+                except Exception as exc:  # pragma: no cover - safety net
+                    self._send_internal_error(exc)
+                return
+
+            if path.startswith("/api/runs/") and path.endswith("/retry-preview"):
+                run_id = unquote(path[len("/api/runs/") : -len("/retry-preview")].strip("/"))
+                try:
+                    content_length = int(self.headers.get("Content-Length", "0") or "0")
+                    payload = json.loads((self.rfile.read(content_length) or b"{}").decode("utf-8"))
+                    self._send_json(
+                        service.preview_retry_run(
+                            run_id,
+                            queue=payload.get("queue"),
+                            ppn=payload.get("ppn"),
+                            walltime=payload.get("walltime"),
+                            retry_action_type=payload.get("retry_action_type"),
+                            selected_restart_file=payload.get("selected_restart_file"),
+                            selected_wfn_file=payload.get("selected_wfn_file"),
+                            rebuild_input=bool(payload.get("rebuild_input")),
                         )
                     )
                 except DashboardRequestError as exc:

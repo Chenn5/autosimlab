@@ -466,7 +466,7 @@ def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path)
     assert 'renderRunDetailSection("decision", "Decision"' in html
     assert 'renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false)' in html
     assert 'renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, false);' in html
-    assert 'renderRunDetailSection("electronic", "SCF", "", electronicContent, false)' in html
+    assert 'renderRunDetailSection("electronic", "SCF", "", electronicContent, true, "primary")' in html
     assert "平均迭代数 ± 波动" in html
     assert "run-key-item-primary" in html
     assert "run-key-item-warning" in html
@@ -2437,6 +2437,7 @@ class FakeAutomation:
         retry_action_type: str | None = None,
         selected_restart_file: str | None = None,
         selected_wfn_file: str | None = None,
+        edited_input_text: str | None = None,
     ):
         record = self.approve(run_id, action="retry", note=note)
         record.status = "awaiting_retry_approval"
@@ -2455,10 +2456,42 @@ class FakeAutomation:
                     "stitch_capability": "strict_stitch",
                     "selected_restart_file": selected_restart_file,
                     "selected_wfn_file": selected_wfn_file,
+                    "manual_input_override": bool(edited_input_text),
                 }
             ],
         }
         return record
+
+    def preview_retry_request(
+        self,
+        run_id: str,
+        *,
+        queue: str | None = None,
+        ppn: int | None = None,
+        walltime: str | None = None,
+        retry_action_type: str | None = None,
+        selected_restart_file: str | None = None,
+        selected_wfn_file: str | None = None,
+        rebuild_input: bool = False,
+    ):
+        return {
+            "run_id": run_id,
+            "software": "cp2k",
+            "queue": queue or "cpu",
+            "ppn": ppn or 64,
+            "walltime": walltime or "48:00:00",
+            "retry_reason": "walltime_exhausted",
+            "retry_policy": "direct_retry",
+            "retry_action_type": retry_action_type or "resume_exact",
+            "candidate_restart_files": ["sic.restart"],
+            "candidate_wfn_files": ["sic.wfn"],
+            "selected_restart_file": selected_restart_file or "sic.restart",
+            "selected_wfn_file": selected_wfn_file or "sic.wfn",
+            "resume_files": ["sic.restart", "sic.wfn"],
+            "resume_notes": ["Using CP2K restart state for exact resume."],
+            "input_text": "&GLOBAL\n  PROJECT sic\n&END GLOBAL\n",
+            "user_message": "preview",
+        }
 
     def withdraw_retry_request(self, run_id: str, *, note: str | None = None):
         record = self.approve(run_id, action="retry", note=note)
@@ -2566,6 +2599,19 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         assert payload["run"]["status"] == "awaiting_retry_approval"
         assert payload["run"]["queue"] == "gpu"
         assert payload["run"]["current_retry_reason"] == "walltime_exhausted"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request(
+            "POST",
+            "/api/runs/run-1/retry-preview",
+            body=json.dumps({"retry_action_type": "resume_exact"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["retry_action_type"] == "resume_exact"
+        assert "input_text" in payload
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request(

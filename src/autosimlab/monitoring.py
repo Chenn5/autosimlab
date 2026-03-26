@@ -674,6 +674,10 @@ def detect_cp2k_monitor_context(text: str) -> dict[str, Any]:
             match = re.search(r"\bMAX_SCF\s+([+-]?\d+)", upper)
             if match:
                 max_scf = int(match.group(1))
+        if upper.startswith("MAX_ITER") and any(section in section_stack for section in {"GEO_OPT", "CELL_OPT"}):
+            match = re.search(r"\bMAX_ITER\s+([+-]?\d+)", upper)
+            if match:
+                target_steps = int(match.group(1))
         in_md = "MOTION" in section_stack and "MD" in section_stack
         if not in_md:
             continue

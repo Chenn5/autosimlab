@@ -1334,7 +1334,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     .run-detail-shell {
-      gap: 14px;
+      gap: 16px;
     }
 
     .run-detail-empty {
@@ -1382,8 +1382,12 @@ DASHBOARD_HTML = """<!doctype html>
 
     .run-summary-grid {
       display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 10px;
+    }
+
+    .run-summary-card-hero {
+      grid-column: 1 / -1;
     }
 
     .run-summary-card {
@@ -1461,10 +1465,6 @@ DASHBOARD_HTML = """<!doctype html>
       line-height: 1.3;
     }
 
-    .run-detail-section[data-section-id="live-curves"] .run-detail-section-heading strong {
-      font-size: clamp(1.22rem, 1.8vw, 1.5rem);
-      line-height: 1.15;
-    }
 
     .run-detail-section-meta,
     .run-detail-section-indicator {
@@ -1481,6 +1481,47 @@ DASHBOARD_HTML = """<!doctype html>
       padding: 0 14px 14px;
       display: grid;
       gap: 12px;
+    }
+
+    .run-detail-section-primary {
+      border-left: 3px solid var(--accent);
+    }
+
+    .run-detail-section-primary .run-detail-section-heading strong {
+      font-size: 16px;
+    }
+
+    .run-detail-section-primary .run-detail-section-toggle {
+      padding: 14px 16px;
+    }
+
+    .run-detail-section-primary:not(.collapsed) {
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+    }
+
+    .run-detail-section-secondary {
+      border-color: var(--mac-divider);
+    }
+
+    .run-detail-section-secondary > .run-detail-section-toggle {
+      padding: 10px 14px;
+    }
+
+    .run-detail-section-secondary > .run-detail-section-toggle .run-detail-section-heading strong {
+      font-size: 13px;
+    }
+
+    .run-detail-section-body > .run-detail-section {
+      border-color: var(--mac-divider);
+      background: transparent;
+    }
+
+    .run-detail-section-secondary .run-detail-section-body {
+      gap: 10px;
+    }
+
+    .run-detail-section[data-section-id="live-curves"] .run-detail-section-body {
+      content-visibility: auto;
     }
 
     .run-detail-tabs {
@@ -2396,6 +2437,7 @@ DASHBOARD_HTML = """<!doctype html>
       selectedRunId: null,
       selectedRunAttemptIndex: null,
       selectedRunDetail: null,
+      retryEditor: null,
       mobileRunView: "list",
       themeMode: initialThemeMode,
       railState: "expanded",
@@ -5282,10 +5324,11 @@ DASHBOARD_HTML = """<!doctype html>
       return renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, false);
     }
 
-    function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false) {
+    function renderRunDetailSection(sectionId, title, summary, content, defaultOpen = false, tier = "") {
       const open = isRunDetailSectionOpen(sectionId, defaultOpen);
+      const tierClass = tier ? ` run-detail-section-${tier}` : "";
       return `
-        <section class="run-detail-section${open ? "" : " collapsed"}" data-section-id="${escapeHtml(sectionId)}">
+        <section class="run-detail-section${tierClass}${open ? "" : " collapsed"}" data-section-id="${escapeHtml(sectionId)}">
           <button class="run-detail-section-toggle" type="button" data-run-detail-action="toggle-section" data-section-id="${escapeHtml(sectionId)}" aria-expanded="${open ? "true" : "false"}">
             <span class="run-detail-section-heading">
               <strong>${escapeHtml(title)}</strong>
@@ -5296,6 +5339,73 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="run-detail-section-body">${content}</div>
         </section>
       `;
+    }
+
+    function activeRetryEditor(runId) {
+      return state.retryEditor && state.retryEditor.runId === runId ? state.retryEditor : null;
+    }
+
+    function renderRetryEditor(runId) {
+      const editor = activeRetryEditor(runId);
+      if (!editor) return "";
+      const restartOptions = [`<option value="">Auto</option>`]
+        .concat((editor.candidate_restart_files || []).map((item) => `<option value="${escapeHtml(item)}"${String(editor.selected_restart_file || "") === String(item) ? " selected" : ""}>${escapeHtml(item)}</option>`))
+        .join("");
+      const wfnOptions = [`<option value="">Auto</option>`]
+        .concat((editor.candidate_wfn_files || []).map((item) => `<option value="${escapeHtml(item)}"${String(editor.selected_wfn_file || "") === String(item) ? " selected" : ""}>${escapeHtml(item)}</option>`))
+        .join("");
+      const editorForm = `
+        <div class="run-import-grid">
+          <div class="form-group">
+            <span class="form-label">Retry Reason</span>
+            <div class="run-key-value">${escapeHtml(retryReasonLabel(String(editor.retry_reason || "")) || "-")}</div>
+          </div>
+          <div class="form-group">
+            <span class="form-label">Policy</span>
+            <div class="run-key-value">${escapeHtml(String(editor.retry_policy || "-"))}</div>
+          </div>
+          <div class="form-group">
+            <span class="form-label">Queue</span>
+            <input class="input-control" type="text" data-retry-editor-field="queue" value="${escapeHtml(String(editor.queue || ""))}">
+          </div>
+          <div class="form-group">
+            <span class="form-label">PPN</span>
+            <input class="input-control" type="number" step="1" data-retry-editor-field="ppn" value="${escapeHtml(String(editor.ppn ?? ""))}">
+          </div>
+          <div class="form-group">
+            <span class="form-label">Walltime</span>
+            <input class="input-control" type="text" data-retry-editor-field="walltime" value="${escapeHtml(String(editor.walltime || ""))}">
+          </div>
+          <div class="form-group">
+            <span class="form-label">Retry Action</span>
+            <select class="input-control" data-retry-editor-field="retry_action_type">
+              <option value="resume_exact"${String(editor.retry_action_type || "") === "resume_exact" ? " selected" : ""}>resume_exact</option>
+              <option value="resume_warm"${String(editor.retry_action_type || "") === "resume_warm" ? " selected" : ""}>resume_warm</option>
+              <option value="rerun_fresh"${String(editor.retry_action_type || "") === "rerun_fresh" ? " selected" : ""}>rerun_fresh</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <span class="form-label">Restart File</span>
+            <select class="input-control" data-retry-editor-field="selected_restart_file">${restartOptions}</select>
+          </div>
+          <div class="form-group">
+            <span class="form-label">WFN File</span>
+            <select class="input-control" data-retry-editor-field="selected_wfn_file">${wfnOptions}</select>
+          </div>
+        </div>
+        ${editor.user_message ? `<div class="run-reason-item" style="margin-top: 12px;">${escapeHtml(String(editor.user_message))}</div>` : ""}
+        <div class="run-detail-meta-line" style="margin: 12px 0;">除 input.inp 外，其余 run 目录内容按现有 retry/restart 流复用；如果改了恢复方式或 restart 文件，请先点“重新生成重试输入”。</div>
+        <div class="form-group">
+          <span class="form-label">Retry input.inp</span>
+          <textarea class="input-control" rows="24" data-retry-editor-field="input_text" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace;">${escapeHtml(String(editor.input_text || ""))}</textarea>
+        </div>
+        <div class="submit-actions">
+          <button class="button" type="button" data-run-detail-action="retry-editor-refresh" data-run-id="${escapeHtml(encodeDataValue(runId))}">重新生成重试输入</button>
+          <button class="button primary" type="button" data-run-detail-action="retry-editor-save" data-run-id="${escapeHtml(encodeDataValue(runId))}">保存重试申请</button>
+          <button class="button" type="button" data-run-detail-action="retry-editor-cancel" data-run-id="${escapeHtml(encodeDataValue(runId))}">取消</button>
+        </div>
+      `;
+      return renderRunDetailSection("retry-editor", "Retry Prepare", "手动确认并修改本次重试的 input.inp / 资源 / 恢复方式。", editorForm, true);
     }
 
     function renderRunDetailTabs(tabs, activeTabId) {
@@ -5597,7 +5707,7 @@ DASHBOARD_HTML = """<!doctype html>
 
       const summaryCards = [
         `
-          <div class="run-summary-card" style="background:${bannerStyle.bg}; border-color:${bannerStyle.border}; color:${bannerStyle.text}">
+          <div class="run-summary-card run-summary-card-hero" style="background:${bannerStyle.bg}; border-color:${bannerStyle.border}; color:${bannerStyle.text}">
             <div class="run-summary-kicker">Recommendation</div>
             <div class="run-summary-value">${escapeHtml(recommendationText)}</div>
             <div class="run-summary-meta">${escapeHtml(healthText)}</div>
@@ -5607,16 +5717,16 @@ DASHBOARD_HTML = """<!doctype html>
           <div class="run-summary-card">
             <div class="run-summary-kicker">Main Progress</div>
             <div class="run-summary-value">${escapeHtml(progressPrimary)}</div>
-            ${mainProgressMeta ? `<div class="run-summary-meta">${escapeHtml(mainProgressMeta)}</div>` : ""}
-            ${progressKind === "none" ? "" : renderProgressBar(progressLabel, stepFraction, progressPrimary, `${formatNumeric(progressPercent, 1)}%`, "var(--progress-main-color)")}
+            ${progressKind === "none" ? "" : `<div class="run-summary-meta">${escapeHtml(formatNumeric(progressPercent, 1))}%</div>`}
+            ${progressKind === "none" ? "" : `<div style="height:6px; border-radius:999px; background:var(--progress-track-bg); overflow:hidden"><div style="height:100%; width:${Math.max(0, Math.min(100, Number.isFinite(stepFraction) ? stepFraction * 100 : 0)).toFixed(2)}%; background:var(--progress-main-color); border-radius:999px"></div></div>`}
           </div>
         `,
         `
           <div class="run-summary-card">
             <div class="run-summary-kicker">${runtimeTotal > 0 ? "Runtime / ETA" : "Current Phase"}</div>
             <div class="run-summary-value">${escapeHtml(runtimePrimary)}</div>
-            <div class="run-summary-meta">${escapeHtml(runtimeSecondary)}</div>
-            ${runtimeTotal > 0 ? renderProgressBar("Runtime Progress", runtimeFraction, runtimePrimary, runtimeSecondary, "var(--progress-runtime-color)") : ""}
+            ${runtimeTotal > 0 ? `<div class="run-summary-meta">${escapeHtml("ETA " + formatSeconds(live.estimated_remaining_seconds))}</div>` : ""}
+            ${runtimeTotal > 0 ? `<div style="height:6px; border-radius:999px; background:var(--progress-track-bg); overflow:hidden"><div style="height:100%; width:${Math.max(0, Math.min(100, Number.isFinite(runtimeFraction) ? runtimeFraction * 100 : 0)).toFixed(2)}%; background:var(--progress-runtime-color); border-radius:999px"></div></div>` : ""}
           </div>
         `,
         `
@@ -5971,37 +6081,25 @@ DASHBOARD_HTML = """<!doctype html>
           </table>
         </div>
       ` : `<div class="muted">当前尝试还没有记录步数据。</div>`;
-      const decisionSection = renderRunDetailSection("decision", "Decision", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, false);
+      const decisionSection = renderRunDetailSection("decision", "Decision", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, false, "primary");
       const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false);
       const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
-        ? renderRunDetailSection("electronic", "SCF", "", electronicContent, false)
+        ? renderRunDetailSection("electronic", "SCF", "", electronicContent, true, "primary")
         : "";
       const ionicSection = ionicProgress.available
-        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", "", ionicContentFinal, false)
+        ? renderRunDetailSection("ionic", vibrationalTask ? "Displacements" : "Ionic", "", ionicContentFinal, true, "primary")
         : "";
       const artifactSection = (artifactReadiness.available || artifacts.length)
-        ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false)
+        ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false, "secondary")
         : "";
-      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", "", diagnosticsContent, false);
+      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", "", diagnosticsContent, false, "primary");
       const liveCurvesSection = supportsLiveCurves
-        ? renderRunDetailSection("live-curves", "Live Curves", "", curveChartsHtml, false)
+        ? renderRunDetailSection("live-curves", "Live Curves", "", curveChartsHtml, false, "primary")
         : "";
       const recentStepsSection = supportsStepMetrics
-        ? renderRunDetailSection("recent-steps", "Recent Steps", stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", stepTable, false)
+        ? renderRunDetailSection("recent-steps", "Recent Steps", stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", stepTable, false, "secondary")
         : "";
-      const detailTabs = [
-        (electronicProgress.available && hasMeaningfulElectronicDetail) ? {id: "electronic", label: "SCF", summary: "", content: electronicContent} : null,
-        ionicProgress.available ? {id: "ionic", label: vibrationalTask ? "Displacements" : "Ionic", summary: vibrationalTask ? "Finite-difference displacement progress and vibrational summary." : "Optimization convergence status, metrics, and trend charts.", content: ionicContentFinal} : null,
-        (artifactReadiness.available || artifacts.length) ? {id: "artifacts", label: "Artifacts", summary: artifactSummary, content: artifactContent} : null,
-        hasLive ? {id: "diagnostics", label: "Diagnostics", summary: "诊断证据、解释和阅读提示。", content: diagnosticsContent} : null,
-        supportsLiveCurves ? {id: "curves", label: "Live Curves", summary: "", content: curveChartsHtml} : null,
-        supportsStepMetrics ? {id: "steps", label: "Recent Steps", summary: stepRows ? `已记录 ${stepMetrics.length} 条最近步样本。` : "当前还没有步进样本。", content: stepTable} : null,
-      ].filter(Boolean);
-      const defaultDetailTab = hasLive && ["warning", "watch", "failed", "stalled"].includes(String(liveHealthState || "").toLowerCase())
-        ? (geometryOptimizationTask ? "ionic" : "diagnostics")
-        : (mainProgressKind === "electronic" ? "electronic" : (mainProgressKind === "artifacts" ? "artifacts" : "ionic"));
-      const activeDetailTab = getRunDetailTab(defaultDetailTab, detailTabs);
-      const detailTabsPanel = renderRunDetailTabs(detailTabs, activeDetailTab);
+      const retryEditorSection = renderRetryEditor(run.run_id || "");
       const attemptsRestartSummaryParts = [];
       if (attempts.length) attemptsRestartSummaryParts.push(`${attempts.length} attempts`);
       if (Object.keys(cp2kMeta || {}).length) attemptsRestartSummaryParts.push("restart trace");
@@ -6032,8 +6130,26 @@ DASHBOARD_HTML = """<!doctype html>
         "Attempts & Restart",
         attemptsRestartSummaryParts.join(" · ") || "No attempt history yet.",
         attemptsRestartContent,
-        false
+        false,
+        "secondary"
       );
+      const analysisSection = renderAnalysisSection(run.run_id || "", analysis);
+      const runMetaSection = renderRunDetailSection("run-meta", "Run Metadata", "任务标识、来源、时间戳与静态上下文。", metadataContent, false, "secondary");
+      const moreDetailsContent = `
+        ${artifactSection}
+        ${recentStepsSection}
+        ${attemptsRestartSection}
+        ${analysisSection}
+        ${runMetaSection}
+      `;
+      const moreDetailsSummaryParts = [
+        artifactSection ? "Artifacts" : "",
+        recentStepsSection ? "Steps" : "",
+        attempts.length ? "Attempts" : "",
+        analysis?.summary_path ? "Analysis" : "",
+        "Metadata",
+      ].filter(Boolean).join(" · ");
+      const moreDetailsSection = renderRunDetailSection("more-details", "More Details", moreDetailsSummaryParts, moreDetailsContent, false, "secondary");
       const html = `
         <div class="run-detail-header">
           <div class="run-detail-title">
@@ -6048,11 +6164,12 @@ DASHBOARD_HTML = """<!doctype html>
         </div>
         <div class="run-summary-grid">${summaryCards}</div>
         ${decisionSection}
-        <!-- ${mainProgressSection} Hidden to save vertical space -->
-        ${detailTabsPanel}
-        ${attemptsRestartSection}
-        ${renderAnalysisSection(run.run_id || "", analysis)}
-        ${renderRunDetailSection("run-meta", "Run Metadata", "任务标识、来源、时间戳与静态上下文。", metadataContent, false)}
+        ${retryEditorSection}
+        ${electronicSection}
+        ${ionicSection}
+        ${diagnosticsSection}
+        ${liveCurvesSection}
+        ${moreDetailsSection}
       `;
       updateElementHTML(els.runDetail, html);
     }
@@ -6267,83 +6384,92 @@ DASHBOARD_HTML = """<!doctype html>
       }
     }
 
+    async function loadRetryEditorPreview(runId, payload = {}, {render = true} = {}) {
+      const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/retry-preview`, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "加载重试预览失败");
+      state.retryEditor = {
+        runId,
+        queue: data.queue ?? "",
+        ppn: data.ppn ?? "",
+        walltime: data.walltime ?? "",
+        retry_reason: data.retry_reason || "",
+        retry_policy: data.retry_policy || "",
+        retry_action_type: data.retry_action_type || "rerun_fresh",
+        candidate_restart_files: Array.isArray(data.candidate_restart_files) ? data.candidate_restart_files : [],
+        candidate_wfn_files: Array.isArray(data.candidate_wfn_files) ? data.candidate_wfn_files : [],
+        selected_restart_file: data.selected_restart_file || "",
+        selected_wfn_file: data.selected_wfn_file || "",
+        resume_files: Array.isArray(data.resume_files) ? data.resume_files : [],
+        resume_notes: Array.isArray(data.resume_notes) ? data.resume_notes : [],
+        user_message: data.user_message || "",
+        input_text: data.input_text || "",
+      };
+      if (render && state.selectedRunDetail && state.selectedRunDetail.run?.run_id === runId) {
+        renderRunDetail(state.selectedRunDetail);
+      }
+      return state.retryEditor;
+    }
+
+    function updateRetryEditorField(field, value) {
+      if (!state.retryEditor) return;
+      state.retryEditor[field] = value;
+    }
+
     async function requestRetry(runId, defaults = {}) {
       try {
-        const detail = state.selectedRunDetail && state.selectedRunDetail.run?.run_id === runId ? state.selectedRunDetail : null;
-        const run = detail?.run || {};
-        const pending = Array.isArray(detail?.approvals) ? detail.approvals.find(item => item && item.status === "pending" && item.action === "retry") : null;
-        const assessment = pending?.payload && typeof pending.payload === "object"
-          ? pending.payload
-          : (run.retry_assessment && typeof run.retry_assessment === "object" ? run.retry_assessment : {});
-        const preview = assessment.resume_preview && typeof assessment.resume_preview === "object" ? assessment.resume_preview : {};
-        const summaryLines = [
-          `重试原因：${retryReasonLabel(String(assessment.retry_reason || ""))}`,
-          `推荐恢复方式：${retryActionLabel(String(assessment.retry_action_type || ""))}`,
-          `自动选择文件：${Array.isArray(preview.resume_files) && preview.resume_files.length ? preview.resume_files.join(", ") : "无"}`,
-          assessment.user_message ? `说明：${String(assessment.user_message)}` : "",
-          "",
-          pending ? "确定：按当前/推荐方案更新重试申请" : "确定：按推荐方案直接申请重试",
-          "取消：进入高级设置（资源 / 恢复方式 / 文件）",
-        ].filter(Boolean);
-        const useRecommended = window.confirm(summaryLines.join(String.fromCharCode(10)));
-        let queue = null;
-        let ppn = null;
-        let walltime = null;
-        let retryActionType = null;
-        let selectedRestartFile = null;
-        let selectedWfnFile = null;
-        if (!useRecommended) {
-          const defaultQueue = String(defaults.queue || "");
-          const defaultPpn = defaults.ppn == null ? "" : String(defaults.ppn);
-          const defaultWalltime = String(defaults.walltime || "");
-          const queuePrompt = window.prompt("重试使用的队列（留空保持当前设置）", defaultQueue);
-          if (queuePrompt === null) return;
-          const ppnText = window.prompt("重试使用的 PPN（留空保持当前设置）", defaultPpn);
-          if (ppnText === null) return;
-          const walltimePrompt = window.prompt("重试使用的 walltime（留空保持当前设置）", defaultWalltime);
-          if (walltimePrompt === null) return;
-          const actionPrompt = window.prompt(
-            "恢复方式：留空=按推荐；可选 resume_exact / resume_warm / rerun_fresh",
-            String(assessment.retry_action_type || "")
-          );
-          if (actionPrompt === null) return;
-          queue = queuePrompt.trim() || null;
-          ppn = ppnText.trim() ? Number(ppnText.trim()) : null;
-          walltime = walltimePrompt.trim() || null;
-          retryActionType = actionPrompt.trim() || null;
-          const restartCandidates = Array.isArray(preview.candidate_restart_files) ? preview.candidate_restart_files : [];
-          const wfnCandidates = Array.isArray(preview.candidate_wfn_files) ? preview.candidate_wfn_files : [];
-          if ((retryActionType === "resume_exact" || (!retryActionType && assessment.retry_action_type === "resume_exact")) && restartCandidates.length) {
-            const restartPrompt = window.prompt(
-              `选择 restart 文件（留空=自动）\n可选：${restartCandidates.join(", ")}`,
-              String(preview.selected_restart_file || "")
-            );
-            if (restartPrompt === null) return;
-            selectedRestartFile = restartPrompt.trim() || null;
-          }
-          if ((retryActionType === "resume_warm" || retryActionType === "resume_exact" || (!retryActionType && ["resume_exact", "resume_warm"].includes(String(assessment.retry_action_type || "")))) && wfnCandidates.length) {
-            const wfnPrompt = window.prompt(
-              `选择 wfn 文件（留空=自动）\n可选：${wfnCandidates.join(", ")}`,
-              String(preview.selected_wfn_file || "")
-            );
-            if (wfnPrompt === null) return;
-            selectedWfnFile = wfnPrompt.trim() || null;
-          }
-        }
+        await loadRetryEditorPreview(runId, {
+          queue: defaults.queue || null,
+          ppn: defaults.ppn == null || defaults.ppn === "" ? null : Number(defaults.ppn),
+          walltime: defaults.walltime || null,
+        });
+      } catch (err) {
+        setClientError(String(err));
+      }
+    }
+
+    async function refreshRetryEditor(runId) {
+      const editor = activeRetryEditor(runId);
+      if (!editor) return;
+      try {
+        await loadRetryEditorPreview(runId, {
+          queue: String(editor.queue || "").trim() || null,
+          ppn: String(editor.ppn || "").trim() ? Number(String(editor.ppn).trim()) : null,
+          walltime: String(editor.walltime || "").trim() || null,
+          retry_action_type: String(editor.retry_action_type || "").trim() || null,
+          selected_restart_file: String(editor.selected_restart_file || "").trim() || null,
+          selected_wfn_file: String(editor.selected_wfn_file || "").trim() || null,
+          rebuild_input: true,
+        });
+      } catch (err) {
+        setClientError(String(err));
+      }
+    }
+
+    async function saveRetryEditor(runId) {
+      const editor = activeRetryEditor(runId);
+      if (!editor) return;
+      try {
         const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/retry`, {
           method: "POST",
           headers: {"Content-Type": "application/json"},
           body: JSON.stringify({
-            queue,
-            ppn,
-            walltime,
-            retry_action_type: retryActionType,
-            selected_restart_file: selectedRestartFile,
-            selected_wfn_file: selectedWfnFile,
+            queue: String(editor.queue || "").trim() || null,
+            ppn: String(editor.ppn || "").trim() ? Number(String(editor.ppn).trim()) : null,
+            walltime: String(editor.walltime || "").trim() || null,
+            retry_action_type: String(editor.retry_action_type || "").trim() || null,
+            selected_restart_file: String(editor.selected_restart_file || "").trim() || null,
+            selected_wfn_file: String(editor.selected_wfn_file || "").trim() || null,
+            edited_input_text: String(editor.input_text || ""),
           }),
         });
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || "申请重试失败");
+        state.retryEditor = null;
         await loadSnapshot({preferredRunId: runId});
       } catch (err) {
         setClientError(String(err));
@@ -7067,6 +7193,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.selectedRunId = null;
       state.selectedRunAttemptIndex = null;
       state.selectedRunDetail = null;
+      state.retryEditor = null;
       setMobileRunView("list");
       state.runDiagnosticsTab = null;
       els.runImportTarget.value = name;
@@ -7085,6 +7212,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.selectedRunId = runId;
       state.selectedRunAttemptIndex = Number(run?.current_attempt_index ?? 0);
       state.selectedRunDetail = null;
+      state.retryEditor = null;
       state.runDetailSections = {};
       state.runDetailTab = null;
       state.runDiagnosticsTab = null;
@@ -7097,6 +7225,7 @@ DASHBOARD_HTML = """<!doctype html>
       state.selectedRunId = runId;
       state.selectedRunAttemptIndex = Number(attemptIndex);
       state.selectedRunDetail = null;
+      state.retryEditor = null;
       state.runDetailSections = {};
       state.runDetailTab = null;
       state.runDiagnosticsTab = null;
@@ -7199,6 +7328,16 @@ DASHBOARD_HTML = """<!doctype html>
         window.selectRun(decodeDataValue(target.dataset.runId || ""));
       }
     });
+    els.runDetail.addEventListener("input", (event) => {
+      const target = event.target.closest("[data-retry-editor-field]");
+      if (!target || !els.runDetail.contains(target)) return;
+      updateRetryEditorField(target.dataset.retryEditorField || "", target.value);
+    });
+    els.runDetail.addEventListener("change", (event) => {
+      const target = event.target.closest("[data-retry-editor-field]");
+      if (!target || !els.runDetail.contains(target)) return;
+      updateRetryEditorField(target.dataset.retryEditorField || "", target.value);
+    });
     els.runDetail.addEventListener("click", (event) => {
       const target = event.target.closest("[data-run-detail-action]");
       if (!target || !els.runDetail.contains(target)) return;
@@ -7264,6 +7403,19 @@ DASHBOARD_HTML = """<!doctype html>
           ppn: decodeDataValue(target.dataset.runPpn || ""),
           walltime: decodeDataValue(target.dataset.runWalltime || ""),
         });
+        return;
+      }
+      if (action === "retry-editor-refresh") {
+        refreshRetryEditor(runId);
+        return;
+      }
+      if (action === "retry-editor-save") {
+        saveRetryEditor(runId);
+        return;
+      }
+      if (action === "retry-editor-cancel") {
+        state.retryEditor = null;
+        if (state.selectedRunDetail) renderRunDetail(state.selectedRunDetail);
         return;
       }
       if (action === "withdraw-retry") {

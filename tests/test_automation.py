@@ -2620,6 +2620,78 @@ def test_cp2k_retry_prepares_restart_context_before_resubmit(tmp_path: Path) -> 
     assert "run.retry_prepared" in [item.event_type for item in repo.list_events(run.run_id)]
 
 
+def test_geo_opt_retry_uses_manually_confirmed_input_override(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    layout, context = _prepare_cp2k_inputs(tmp_path, "geo_opt_periodic_gamma_ot")
+    project = str(context.as_template_context()["PROJECT"])
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(layout.inputs_dir),
+            input_file="input.inp",
+            task_profile="cp2k",
+        )
+    )
+    Path(run.raw_results_dir).mkdir(parents=True, exist_ok=True)
+    Path(run.raw_results_dir, f"{project}.restart").write_text("restart\n", encoding="utf-8")
+    Path(run.raw_results_dir, f"{project}.wfn").write_text("wfn\n", encoding="utf-8")
+    run.status = "completed"
+    run.live_monitor["task_family"] = "geometry_optimization"
+    run.live_monitor["current_step"] = 50
+    run.live_monitor["target_steps"] = 50
+    run.live_monitor["all_converged"] = False
+    repo.update_run(run)
+
+    manual_input = Path(run.inputs_dir, "input.inp").read_text(encoding="utf-8").replace("MAX_ITER 50", "MAX_ITER 120")
+
+    run = service.request_retry(run.run_id, note="need more geo steps", edited_input_text=manual_input)
+    assert run.manifest["current_retry_reason"] == "ionic_step_budget_exhausted"
+
+    run = service.approve(run.run_id, action="retry", note="approved")
+
+    context_payload = json.loads(Path(run.inputs_dir, "context.json").read_text(encoding="utf-8"))
+    input_text = Path(run.inputs_dir, "input.inp").read_text(encoding="utf-8")
+    assert context_payload["MAX_GEO_ITER"] == 50
+    assert "MAX_ITER 120" in input_text
+    assert run.manifest["cp2k"]["manual_input_override"] is True
+    assert run.live_monitor["current_step"] is None
+    assert run.live_monitor["ionic_progress"]["current_step"] is None
+    assert run.live_monitor["target_steps"] == 120
+    assert run.live_monitor["ionic_progress"]["target_steps"] == 120
+    current_attempt = next(item for item in run.manifest["attempts"] if item["attempt_index"] == 1)
+    assert current_attempt["manual_input_override"] is True
+    assert any("manually confirmed retry input overrides" in note for note in current_attempt["resume_notes"])
+
+
+def test_manual_rebuild_retry_request_is_allowed_for_manual_input_adjustment(tmp_path: Path) -> None:
+    broker = FakeBroker(tmp_path)
+    repo = RunRepository(tmp_path / "runs.sqlite3")
+    service = AutomationService(broker, repo=repo)
+    input_dir = _write_input_dir(tmp_path)
+
+    run = service.create_run(
+        RunSpec(
+            software="cp2k",
+            target="zstu_grjin",
+            input_dir=str(input_dir),
+            task_profile="cp2k",
+        )
+    )
+    run.status = "stalled"
+    run.last_error = "SCF not converged after repeated retries"
+    repo.update_run(run)
+
+    run = service.request_retry(run.run_id, note="tune SCF settings", edited_input_text="&GLOBAL\n  PROJECT SiC\n&END GLOBAL\n")
+
+    assert run.status == "awaiting_retry_approval"
+    assert run.manifest["current_retry_reason"] == "electronic_divergence_or_trajectory_unstable"
+    assert run.manifest["current_retry_action_type"] == "rerun_fresh"
+
+
 def test_delete_run_attempt_only_moves_selected_attempt_to_trash_and_can_restore(tmp_path: Path) -> None:
     broker = FakeBroker(tmp_path)
     repo = RunRepository(tmp_path / "runs.sqlite3")
