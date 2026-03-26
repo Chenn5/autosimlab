@@ -1126,11 +1126,6 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 16px;
     }
 
-    .upload-hint {
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
     .submit-actions {
       display: flex;
       gap: 12px;
@@ -1759,6 +1754,13 @@ DASHBOARD_HTML = """<!doctype html>
       width: min(420px, 84vw);
     }
 
+    .form-label-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
     .run-key-value-mono {
       font-family: var(--font-mono);
     }
@@ -2068,10 +2070,12 @@ DASHBOARD_HTML = """<!doctype html>
             <div class="data-card" style="margin-bottom: 16px;">
               <div class="form-grid-inner">
                 <div class="form-group">
-                  <span class="form-label">提交方式</span>
+                  <div class="form-label-row">
+                    <span class="form-label">提交方式</span>
+                    <div id="submissionModeHelp"></div>
+                  </div>
                   <select id="submissionModeSelect" class="input-control"></select>
                 </div>
-                <div id="submissionModeHelp" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
               </div>
             </div>
             <div id="directSubmitPane">
@@ -2079,9 +2083,14 @@ DASHBOARD_HTML = """<!doctype html>
                 <div class="data-card">
                   <div class="form-grid-inner">
                     <div class="form-group">
-                      <span class="form-label">本地任务目录</span>
+                      <div class="form-label-row">
+                        <span class="form-label">本地任务目录</span>
+                        <details class="run-key-help">
+                          <summary aria-label="本地任务目录说明" title="本地任务目录说明">!</summary>
+                          <div class="run-key-help-body wide">上传已包含提交脚本的目录直接提交。目录根部支持 <code>job.pbs</code> / <code>job.slurm</code>，也支持单个 <code>*.pbs</code> / <code>*.slurm</code> 文件自动识别。手机端如果目录选择不可用，可改传一个 ZIP 包。</div>
+                        </details>
+                      </div>
                       <input id="folderInput" class="input-control" type="file" webkitdirectory multiple>
-                      <div class="mobile-only muted upload-hint">桌面端可直接选目录；手机端如果浏览器不支持目录选择，可改传一个 ZIP 包。</div>
                     </div>
                     <div class="form-group mobile-only">
                       <span class="form-label">ZIP 包 (移动端备用)</span>
@@ -2107,7 +2116,6 @@ DASHBOARD_HTML = """<!doctype html>
                       <button id="submitButton" class="button primary">上传并提交</button>
                       <span id="submitStatus" class="status-pill">等待任务目录</span>
                     </div>
-                    <div class="muted" style="font-size: 13px; margin-top: 4px;">第一版使用现成目录提交：目录根部放 `job.pbs` / `job.slurm`，或保留单个 `*.pbs` / `*.slurm` 提交脚本。</div>
                   </div>
                 </div>
                 <div class="data-card">
@@ -2125,9 +2133,14 @@ DASHBOARD_HTML = """<!doctype html>
                       <select id="templateSoftwareSelect" class="input-control"></select>
                     </div>
                     <div class="form-group">
-                      <span class="form-label">本地输入目录</span>
+                      <div class="form-label-row">
+                        <span class="form-label">本地输入目录</span>
+                        <details class="run-key-help">
+                          <summary aria-label="本地输入目录说明" title="本地输入目录说明">!</summary>
+                          <div class="run-key-help-body">手机端若目录选择不可用，可上传一个 ZIP 包；这时浏览器端不会预览包内文件。</div>
+                        </details>
+                      </div>
                       <input id="templateFolderInput" class="input-control" type="file" webkitdirectory multiple>
-                      <div class="mobile-only muted upload-hint">手机端若目录选择不可用，可上传一个 ZIP 包；这时浏览器端不会预览包内文件。</div>
                     </div>
                     <div class="form-group mobile-only">
                       <span class="form-label">ZIP 包 (移动端备用)</span>
@@ -2181,7 +2194,13 @@ DASHBOARD_HTML = """<!doctype html>
                       <select id="cp2kTaskSelect" class="input-control"></select>
                     </div>
                     <div class="form-group">
-                      <span class="form-label">任务意图</span>
+                      <div class="form-label-row">
+                        <span class="form-label">任务意图</span>
+                        <details class="run-key-help">
+                          <summary aria-label="任务意图说明" title="任务意图说明">!</summary>
+                          <div class="run-key-help-body">当 <code>CP2K 任务</code> 选 <code>Auto</code> 时，这个意图会强烈影响系统推荐的具体 <code>task_id</code>。</div>
+                        </details>
+                      </div>
                       <select id="cp2kTaskIntentSelect" class="input-control">
                         <option value="auto">Auto (Use Structure Default)</option>
                         <option value="relax">Geometry Optimization</option>
@@ -2192,10 +2211,15 @@ DASHBOARD_HTML = """<!doctype html>
                         <option value="aimd">AIMD</option>
                         <option value="vibration">Vibration</option>
                       </select>
-                      <div class="muted upload-hint">当 `CP2K 任务` 选 `Auto` 时，这个意图会强烈影响系统推荐的具体 `task_id`。</div>
                     </div>
                     <div class="form-group">
-                      <span class="form-label">材料画像</span>
+                      <div class="form-label-row">
+                        <span class="form-label">材料画像</span>
+                        <details class="run-key-help">
+                          <summary aria-label="材料画像说明" title="材料画像说明">!</summary>
+                          <div class="run-key-help-body">默认按 <code>cif</code> 自动判断；如果你知道体系是金属、小带隙、f 电子强关联等，可以手动改档后重新生成预览。</div>
+                        </details>
+                      </div>
                       <select id="cp2kMaterialProfileSelect" class="input-control">
                         <option value="auto">Auto (Recommended)</option>
                         <option value="molecule_isolated">Molecule / Cluster</option>
@@ -2205,12 +2229,16 @@ DASHBOARD_HTML = """<!doctype html>
                         <option value="metallic_risk">Metallic Risk</option>
                         <option value="f_element_correlated">f-Element Correlated</option>
                       </select>
-                      <div class="muted upload-hint">默认按 `cif` 自动判断；如果你知道体系是金属、小带隙、f 电子强关联等，可以手动改档后重新生成预览。</div>
                     </div>
                     <div class="form-group">
-                      <span class="form-label">结构文件 (.cif)</span>
+                      <div class="form-label-row">
+                        <span class="form-label">结构文件 (.cif)</span>
+                        <details class="run-key-help">
+                          <summary aria-label="结构文件说明" title="结构文件说明">!</summary>
+                          <div class="run-key-help-body">上传一个 <code>cif</code> 后，AutoSimLab 会按你手选的 task 生成 <code>render_context</code>、<code>input.inp</code> 和对应集群提交脚本。</div>
+                        </details>
+                      </div>
                       <input id="cp2kCifInput" class="input-control" type="file" accept=".cif,.CIF">
-                      <div class="muted upload-hint">上传一个 `cif` 后，AutoSimLab 会按你手选的 task 生成 `render_context`、`input.inp` 和对应集群提交脚本。</div>
                     </div>
                     <div class="form-group">
                       <span class="form-label">项目名 (可选)</span>
@@ -2258,8 +2286,13 @@ DASHBOARD_HTML = """<!doctype html>
                 <div class="data-card">
                   <div class="form-grid-inner" id="cp2kSpecPreviewGrid"></div>
                   <div class="form-group">
-                    <span class="form-label">input.inp 预览 (可编辑)</span>
-                    <div class="muted">默认会先给一版推荐参数草稿。提交前你可以微调，但最好保持 `PROJECT` 和输出文件命名约定不变。</div>
+                    <div class="form-label-row">
+                      <span class="form-label">input.inp 预览 (可编辑)</span>
+                      <details class="run-key-help">
+                        <summary aria-label="input.inp 预览说明" title="input.inp 预览说明">!</summary>
+                        <div class="run-key-help-body">默认会先给一版推荐参数草稿。提交前你可以微调，但最好保持 <code>PROJECT</code> 和输出文件命名约定不变。</div>
+                      </details>
+                    </div>
                     <textarea id="cp2kInputTextarea" class="input-control" rows="20" spellcheck="false"></textarea>
                   </div>
                   <div class="form-group">
@@ -3918,7 +3951,7 @@ DASHBOARD_HTML = """<!doctype html>
       if (state.mobileMode) {
         modeHelp += " 手机端如果目录选择不可用，可改上传一个 ZIP 包。";
       }
-      updateElementText(els.submissionModeHelp, modeHelp);
+      updateElementHTML(els.submissionModeHelp, renderInfoToggle(modeHelp, "提交方式说明", {wide: true}));
 
       renderSubmitPanel(payload);
       renderTemplatePanel(payload);

@@ -447,6 +447,21 @@ def test_render_dashboard_html_hides_planner_guidance_copy(tmp_path: Path) -> No
     assert "Queue Details" not in html
 
 
+def test_render_dashboard_html_moves_submit_hints_into_info_toggles(tmp_path: Path) -> None:
+    service = _dashboard_service_with_temp_repo(FakeBroker(_config()), tmp_path)
+
+    html = render_dashboard_html(service, "alpha")
+
+    assert 'id="submissionModeHelp" class="muted"' not in html
+    assert 'aria-label="本地任务目录说明"' in html
+    assert 'aria-label="本地输入目录说明"' in html
+    assert 'aria-label="任务意图说明"' in html
+    assert 'aria-label="材料画像说明"' in html
+    assert 'aria-label="结构文件说明"' in html
+    assert 'aria-label="input.inp 预览说明"' in html
+    assert 'renderInfoToggle(modeHelp, "提交方式说明", {wide: true})' in html
+
+
 def test_initial_planner_render_groups_nodes_and_queue_details(tmp_path: Path) -> None:
     broker = FakeBroker(_config())
     broker.scheduler_snapshot = lambda target_name: SchedulerSnapshot(
