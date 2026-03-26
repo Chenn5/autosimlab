@@ -66,22 +66,6 @@ class Profile:
     probes: list[Probe] = field(default_factory=list)
     test_host: str | None = None
     test_port: int | None = None
-    controller_socket: Path | None = None
-    source_config_path: Path | None = None
-    managed_config_path: Path | None = None
-
-    def all_rule_identities(self) -> list[str]:
-        values = [
-            *self.portal_domains,
-            *self.database_domains,
-            *self.sso_domains,
-            *self.download_domains,
-            *self.resource_domains,
-            *self.resource_ips,
-            *self.resource_cidrs,
-            self.test_host or "",
-        ]
-        return [value for value in values if value]
 
 
 @dataclass

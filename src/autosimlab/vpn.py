@@ -120,20 +120,17 @@ def _merge_probes(profile: Profile, target: Target | None) -> list[Probe]:
 
 
 class VPNBackend(ABC):
-    def __init__(self, runner: CommandRunner, clash_utun: str | None) -> None:
+    def __init__(self, runner: CommandRunner) -> None:
         self.runner = runner
-        self.clash_utun = clash_utun
 
     def status(self, profile: Profile, target: Target | None = None) -> ProfileStatus:
         routes = _routes_by_utun(self.runner)
-        candidate_utuns = [name for name in routes if name != self.clash_utun]
+        candidate_utuns = list(routes)
         probes = [self._run_probe(probe) for probe in _merge_probes(profile, target)]
         app_running = any(_process_running(self.runner, name) for name in profile.process_names)
         stored_credentials = has_secret(self.runner, profile.keychain_service, profile.keychain_account)
         tunnel_ready = any(item.reachable for item in probes)
         notes: list[str] = []
-        if self.clash_utun:
-            notes.append(f"Clash TUN device: {self.clash_utun}")
         if any(_is_placeholder(probe.host) for probe in probes):
             notes.append("Placeholder hosts detected; edit config/net/*.yaml before trusting readiness")
         return ProfileStatus(
@@ -210,18 +207,7 @@ class GuiAppBackend(VPNBackend):
 
 
 def build_backend(config: AppConfig, runner: CommandRunner, profile_name: str) -> VPNBackend:
-    clash_utun = None
-    clash_profile = config.profiles.get("clash")
-    if clash_profile and clash_profile.controller_socket and clash_profile.controller_socket.exists():
-        from .clash import clash_state
-
-        try:
-            state = clash_state(config)
-            clash_utun = state["configs"].get("tun", {}).get("device")
-        except Exception:
-            clash_utun = None
-
     profile = config.profile(profile_name)
     if profile.backend == "gui_app":
-        return GuiAppBackend(runner, clash_utun=clash_utun)
+        return GuiAppBackend(runner)
     raise ValueError(f"Unsupported VPN backend: {profile.backend}")

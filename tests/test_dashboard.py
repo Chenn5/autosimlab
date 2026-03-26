@@ -152,7 +152,6 @@ class FakeBroker:
 def _config() -> AppConfig:
     return AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "hillstone": Profile(name="hillstone", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -883,7 +882,6 @@ def test_watch_dashboard_session_keeps_server_running_in_idle_cleanup_mode(monke
 def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -995,7 +993,6 @@ def test_dashboard_service_caches_target_payload_until_forced_refresh() -> None:
 def test_dashboard_service_submit_generated_task_builds_script_and_submits(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1084,7 +1081,6 @@ def test_dashboard_service_submit_generated_task_builds_script_and_submits(tmp_p
 def test_dashboard_service_submit_generated_task_infers_software_from_uploaded_files(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1155,7 +1151,6 @@ def test_dashboard_service_submit_generated_task_infers_software_from_uploaded_f
 def test_dashboard_service_submit_generated_task_accepts_prefixed_input_file_value(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1368,7 +1363,6 @@ def test_dashboard_service_submit_generated_task_creates_automation_run_for_cp2k
 def test_dashboard_service_submit_task_auto_generates_when_script_missing(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1441,7 +1435,6 @@ def test_dashboard_service_submit_task_auto_generates_when_script_missing(tmp_pa
 def test_dashboard_service_submit_task_auto_normalizes_pbs_walltime(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1510,7 +1503,6 @@ def test_dashboard_service_submit_task_auto_normalizes_pbs_walltime(tmp_path: Pa
 def test_dashboard_service_submit_task_auto_inferrs_template_when_script_missing(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1582,7 +1574,6 @@ def test_dashboard_service_submit_task_auto_inferrs_template_when_script_missing
 def test_dashboard_post_submit_task_endpoint_supports_generated_mode(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -1658,7 +1649,6 @@ def test_dashboard_post_submit_task_endpoint_supports_generated_mode(tmp_path: P
 def test_dashboard_post_submit_cp2k_spec_endpoint_supports_task_catalog_runs(tmp_path: Path) -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={

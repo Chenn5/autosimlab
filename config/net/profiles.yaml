@@ -2,17 +2,6 @@
 # Put real machine-local config in:
 # ~/Library/Application Support/autosimlab/config/net/profiles.yaml
 profiles:
-  clash:
-    kind: clash
-    backend: clash_api
-    controller_socket: /tmp/example-clash.sock
-    source_config_path: ~/Library/Application Support/example-clash/config.yaml
-    managed_config_path: ~/Library/Application Support/autosimlab/clash-managed.yaml
-    portal_domains: []
-    resource_domains: []
-    resource_ips: []
-    resource_cidrs: []
-
   easyconnect:
     kind: vpn
     backend: gui_app

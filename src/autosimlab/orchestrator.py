@@ -6,7 +6,6 @@ import shlex
 from dataclasses import replace
 from pathlib import Path
 
-from .clash import build_managed_direct_rules, clash_state, sync_rules
 from .config import load_config
 from .models import AppConfig, EnsureResult, ProfileStatus, SubmissionResult, Target
 from .runtime import StateStore
@@ -38,28 +37,15 @@ class AutoSimLabBroker:
 
     def doctor(self) -> dict[str, object]:
         report: dict[str, object] = {
-            "clash": {},
             "profiles": {},
             "targets": {},
         }
-
-        try:
-            report["clash"] = clash_state(self.config)
-        except Exception as exc:
-            report["clash"] = {"error": str(exc)}
 
         for name, profile in self.config.profiles.items():
             if profile.kind != "vpn":
                 continue
             backend = build_backend(self.config, self.runner, name)
             report["profiles"][name] = backend.status(profile)
-
-        managed_rules = build_managed_direct_rules(
-            self.config,
-            extra_target_identities=self._resolved_target_identities_map(),
-        )
-        report["managed_rule_count"] = len(managed_rules)
-        report["managed_rules"] = managed_rules
 
         for name, target in self.config.targets.items():
             runtime_target = self._runtime_target(target)
@@ -77,19 +63,12 @@ class AutoSimLabBroker:
 
         return report
 
-    def sync_rules(self, *, apply_reload: bool = True) -> tuple[Path, int, dict[str, object] | None]:
-        return sync_rules(
-            self.config,
-            apply_reload=apply_reload,
-            extra_target_identities=self._resolved_target_identities_map(),
-        )
-
     def profile_status(self, profile_name: str, *, target: Target | None = None) -> ProfileStatus:
         profile = self.config.profile(profile_name)
         backend = build_backend(self.config, self.runner, profile_name)
         return backend.status(profile, target=self._runtime_target(target) if target else None)
 
-    def ensure(self, target_name: str, *, timeout: float = 15.0, apply_reload: bool = True) -> EnsureResult:
+    def ensure(self, target_name: str, *, timeout: float = 15.0) -> EnsureResult:
         target = self._runtime_target(self.config.target(target_name))
         profile = self.config.profile(target.vpn_profile)
         backend = build_backend(self.config, self.runner, profile.name)
@@ -104,9 +83,6 @@ class AutoSimLabBroker:
                 actions=["Configuration placeholders detected"],
                 message="Update these values before using ensure: " + ", ".join(placeholders),
             )
-
-        path, count, _ = self.sync_rules(apply_reload=apply_reload)
-        actions.append(f"Rendered {count} managed Clash DIRECT rules to {path}")
 
         status = backend.status(profile, target=target)
         if status.tunnel_ready:
@@ -410,12 +386,6 @@ class AutoSimLabBroker:
         values = [str(value) for value in raw_values if value is not None]
         markers = ("example.com", "example.org", "example.edu", "YOUR_ACCOUNT", "YOUR_", "FILL_ME")
         return [value for value in values if value and any(marker in value for marker in markers)]
-
-    def _resolved_target_identities_map(self) -> dict[str, list[str]]:
-        return {
-            target.name: self._runtime_target(target).all_rule_identities()
-            for target in self.config.targets.values()
-        }
 
     def _runtime_target(self, target: Target | None) -> Target | None:
         if target is None or target.kind != "hpc" or not target.ssh_alias:

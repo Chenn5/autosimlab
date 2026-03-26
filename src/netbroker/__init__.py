@@ -11,7 +11,6 @@ __all__ = ["__version__"]
 
 _COMPAT_MODULES = (
     "automation",
-    "clash",
     "config",
     "dashboard",
     "dashboard_ui",

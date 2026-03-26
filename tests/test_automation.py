@@ -118,7 +118,7 @@ class FakeBroker:
         )
         self.tmp_path = tmp_path
 
-    def ensure(self, target_name: str, *, timeout: float = 15.0, apply_reload: bool = True):
+    def ensure(self, target_name: str, *, timeout: float = 15.0):
         return EnsureResult(ok=True, target=target_name, profile="easyconnect", actions=["ok"])
 
     def scheduler_snapshot(self, target_name: str, *, account: str = "default", timeout: float = 30.0):

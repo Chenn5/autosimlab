@@ -16,7 +16,7 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 
 当前仓库已经具备这条链路的前半段基础设施：
 
-- 集群访问前的 VPN / Clash 最小必要流量编排
+- 集群访问前的 VPN 就绪检查与连接编排
 - PBS / Slurm 快照采集与队列推荐
 - 本地 dashboard、任务上传与模板生成提交
 - automation run 的状态机、审批、轮询和 worker
@@ -35,7 +35,6 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 
 - 在登录、提交、同步前自动执行 target 级 `ensure`
 - 通过 `ssh -G <alias>` 解析真实主机信息
-- 结合 Clash 管理 DIRECT 规则，只放行最小必要的目标流量
 - 支持 GUI VPN backend（当前主要是 EasyConnect / Hillstone）
 
 ### 2. Queued / Running 资源态感知
@@ -141,11 +140,10 @@ CP2K 相关 task pack 已随仓库一并维护在：
 ssh -G <alias>
 ```
 
-### 2. 网络巡检与规则同步
+### 2. 网络巡检与连接准备
 
 ```bash
 python3 scripts/autosimlab-net doctor
-python3 scripts/autosimlab-net sync-rules
 python3 scripts/autosimlab-net ensure <target>
 ```
 
@@ -220,7 +218,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 
 下面这组脚本默认假设你已经手动完成了这些前置条件：
 
-- GUI VPN / Clash 软件已安装并能正常登录
+- GUI VPN 软件已安装并能正常登录
 - `~/.ssh` 已迁移并能登录目标 HPC
 - GitHub 授权已完成，仓库可正常 `clone / pull / push`
 
@@ -300,7 +298,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 ## 当前设计边界
 
 - 现在仍以 macOS 本地控制端为前提
-- 网络接入层仍然围绕 GUI VPN + Clash 协同
+- 网络接入层当前围绕 GUI VPN 工作
 - 调度器快照当前支持 PBS / Slurm
 - 远端提交仍以脚本上传和模板生成提交为主
 - `submit -> queued/running -> live monitor` 已经有可用基础

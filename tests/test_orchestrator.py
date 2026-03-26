@@ -137,7 +137,6 @@ class FakeState:
 def test_build_login_command() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -160,7 +159,6 @@ def test_build_login_command() -> None:
 def test_build_sync_command_uses_alias_not_literal_host() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -182,7 +180,6 @@ def test_build_sync_command_uses_alias_not_literal_host() -> None:
 def test_build_fetch_command_reverses_rsync_and_supports_includes() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -211,7 +208,6 @@ def test_build_fetch_command_reverses_rsync_and_supports_includes() -> None:
 def test_runtime_target_uses_resolved_alias_host_and_ip_rule() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -236,7 +232,6 @@ def test_runtime_target_uses_resolved_alias_host_and_ip_rule() -> None:
 def test_hpc_profile_status_uses_ssh_probe_and_reports_unreachable() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -259,7 +254,6 @@ def test_hpc_profile_status_uses_ssh_probe_and_reports_unreachable() -> None:
 def test_ensure_blocks_placeholder_config() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -273,7 +267,7 @@ def test_ensure_blocks_placeholder_config() -> None:
         },
     )
     broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
-    result = broker.ensure("clusterA", apply_reload=False)
+    result = broker.ensure("clusterA")
     assert result.ok is False
     assert result.actions == ["Configuration placeholders detected"]
 
@@ -281,7 +275,6 @@ def test_ensure_blocks_placeholder_config() -> None:
 def test_build_scheduler_probe_command_for_pbs_target() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -306,7 +299,6 @@ def test_build_scheduler_probe_command_for_pbs_target() -> None:
 def test_scheduler_snapshot_parses_remote_pbs_output() -> None:
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -344,7 +336,6 @@ def test_submit_task_directory_uploads_then_submits_with_selected_queue(tmp_path
 
     config = AppConfig(
         profiles={
-            "clash": Profile(name="clash", kind="clash", backend="clash_api"),
             "easyconnect": Profile(name="easyconnect", kind="vpn", backend="gui_app"),
         },
         targets={
@@ -361,10 +352,7 @@ def test_submit_task_directory_uploads_then_submits_with_selected_queue(tmp_path
         },
     )
     class Broker(AutoSimLabBroker):
-        def sync_rules(self, *, apply_reload: bool = True):
-            return (Path("/tmp/managed.yaml"), 1, None)
-
-        def ensure(self, target_name: str, *, timeout: float = 15.0, apply_reload: bool = True):
+        def ensure(self, target_name: str, *, timeout: float = 15.0):
             return EnsureResult(ok=True, target=target_name, profile="easyconnect", actions=["ok"])
 
     runner = FakeRunner()

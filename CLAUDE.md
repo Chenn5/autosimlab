@@ -50,7 +50,7 @@ Both scripts add `src/` to sys.path. The package is installed editable from `src
 | Module | Role |
 |---|---|
 | `hpcctl.py` | Main CLI argparse dispatcher (login, submit, sync, resources, dashboard, run, worker) |
-| `netctl.py` | Network CLI (doctor, sync-rules, ensure, down) |
+| `netctl.py` | Network CLI (doctor, ensure, down) |
 | `orchestrator.py` | `AutoSimLabBroker` — VPN readiness, SSH, rsync, scheduler probes, submission |
 | `automation.py` | `AutomationService` — run repository, approvals, worker loop, live monitoring (~490KB) |
 | `dashboard.py` | stdlib HTTP server, API endpoints, session logic |

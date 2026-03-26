@@ -106,9 +106,6 @@ def load_config(
             probes=_parse_probes(raw.get("probes")),
             test_host=raw.get("test_host"),
             test_port=int(raw["test_port"]) if raw.get("test_port") else None,
-            controller_socket=Path(raw["controller_socket"]) if raw.get("controller_socket") else None,
-            source_config_path=Path(raw["source_config_path"]) if raw.get("source_config_path") else None,
-            managed_config_path=Path(raw["managed_config_path"]) if raw.get("managed_config_path") else None,
         )
         profiles[name] = profile
 

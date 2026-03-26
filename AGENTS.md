@@ -38,11 +38,8 @@
 Useful commands:
 
 - `python3 scripts/autosimlab-net doctor`
-- `python3 scripts/autosimlab-net sync-rules`
-- `python3 scripts/autosimlab-net sync-rules --no-apply`
 - `python3 scripts/autosimlab-net ensure <target>`
 - `python3 scripts/autosimlab-net ensure <target> --timeout <seconds>`
-- `python3 scripts/autosimlab-net ensure <target> --no-apply`
 - `python3 scripts/autosimlab-net down`
 - `python3 scripts/autosimlab-net down [name] --force`
 - `python3 scripts/autosimlab login <target>`

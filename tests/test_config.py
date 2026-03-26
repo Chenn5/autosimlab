@@ -22,12 +22,10 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
         yaml.safe_dump(
             {
                 "profiles": {
-                    "clash": {
-                        "kind": "clash",
-                        "backend": "clash_api",
-                        "controller_socket": "/tmp/example.sock",
-                        "source_config_path": "~/source.yaml",
-                        "managed_config_path": "~/managed.yaml",
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "gui_app",
+                        "app_path": "~/Applications/EasyConnect.app",
                     }
                 }
             }
@@ -77,11 +75,10 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
     )
 
     config = load_config(profiles_path=profiles_path, targets_path=targets_path, monitoring_path=monitoring_path)
-    clash = config.profile("clash")
+    profile = config.profile("easyconnect")
     target = config.target("clusterA")
     monitor = config.monitoring_profile("cp2k_aimd_default")
-    assert clash.source_config_path == home / "source.yaml"
-    assert clash.managed_config_path == home / "managed.yaml"
+    assert profile.app_path == home / "Applications" / "EasyConnect.app"
     assert target.scheduler == "pbs"
     assert target.submit_root == "~/autosimlab-runs/clusterA"
     assert target.task_profiles["default"] == "any"
@@ -201,10 +198,10 @@ def test_load_config_prefers_local_app_support_files(tmp_path: Path, monkeypatch
         yaml.safe_dump(
             {
                 "profiles": {
-                    "clash": {
-                        "kind": "clash",
-                        "backend": "clash_api",
-                        "controller_socket": "/tmp/project.sock",
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "gui_app",
+                        "app_path": "/Applications/Project EasyConnect.app",
                     }
                 }
             }
@@ -240,10 +237,10 @@ def test_load_config_prefers_local_app_support_files(tmp_path: Path, monkeypatch
         yaml.safe_dump(
             {
                 "profiles": {
-                    "clash": {
-                        "kind": "clash",
-                        "backend": "clash_api",
-                        "controller_socket": "/tmp/local.sock",
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "gui_app",
+                        "app_path": "/Applications/Local EasyConnect.app",
                     }
                 }
             }
@@ -281,7 +278,7 @@ def test_load_config_prefers_local_app_support_files(tmp_path: Path, monkeypatch
 
     config = load_config()
 
-    assert str(config.profile("clash").controller_socket) == "/tmp/local.sock"
+    assert str(config.profile("easyconnect").app_path) == "/Applications/Local EasyConnect.app"
     assert config.target("clusterA").scheduler == "slurm"
     assert config.target("clusterA").submit_root == "~/autosimlab-runs/local"
     assert config.monitoring_profile("cp2k_aimd_default").polling["interval_seconds"] == 15
