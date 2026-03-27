@@ -5036,7 +5036,7 @@ DASHBOARD_HTML = """<!doctype html>
           const sigmaRatio = Number.isFinite(observedSigma) ? observedSigma / sigma : NaN;
           let conclusion = "平均温度和目标温度基本一致。";
           if (ratio >= 3) conclusion = "平均温度偏离已经超过 3σ，属于明显异常。";
-          else if (ratio >= 2) conclusion = "平均温度偏得比较明显，建议结合 Drift、SCF 和 Walltime 一起看。";
+          else if (ratio >= 2) conclusion = "平均温度偏得比较明显，建议结合 Drift 和 SCF 一起看。";
           else if (ratio >= 1) conclusion = "平均温度有偏，但还不到特别严重的程度。";
           return renderDiagnosticInterpretation(
             "How To Read",
@@ -5070,50 +5070,6 @@ DASHBOARD_HTML = """<!doctype html>
             "How To Read",
             `ΔE_pot,max / σ_pot ≈ ${formatNumeric(ratio, 2)}`,
             "Pot Sigma 是正常势能波动尺度，Pot Spike 是相邻两步里最大的那次突跳。",
-            conclusion,
-          );
-        }
-      }
-      if (sectionId === "scf") {
-        const parsed = Number(diag.scf?.points || NaN);
-        const notConv = Number(diag.scf?.not_converged_count || NaN);
-        const outer = Number(diag.scf?.outer_scf_total || NaN);
-        const inner = Number(diag.scf?.inner_max_hit_count || NaN);
-        if (Number.isFinite(notConv) && notConv > 0) {
-          return renderDiagnosticInterpretation(
-            "How To Read",
-            `N_not_converged = ${formatNumeric(notConv, 0)}`,
-            "出现明确的 SCF run NOT converged 时，说明至少有一步力不再可信。",
-            "这是硬失败信号，不应把这一步当正常收敛处理。",
-          );
-        }
-        if (Number.isFinite(parsed) && parsed > 0 && Number.isFinite(outer)) {
-          const ratio = outer / parsed;
-          const innerText = Number.isFinite(inner) && inner > 0 ? ` · inner MAX_SCF hits = ${formatNumeric(inner, 0)}` : "";
-          let conclusion = "SCF 整体看起来还算稳定。";
-          if (ratio >= 0.8) conclusion = "几乎每一步都要靠外层 SCF 救场，说明电子迭代已经很吃力。";
-          else if (ratio >= 0.2) conclusion = "外层 SCF 触发比较频繁，属于明显早期预警。";
-          return renderDiagnosticInterpretation(
-            "How To Read",
-            `外层 SCF 使用比例 ≈ ${formatNumeric(ratio * 100, 1)}%${innerText}`,
-            "已解析步数是识别到的 MD 步数；外层 SCF 总次数是这些步里外层 SCF 被触发的次数。",
-            conclusion,
-          );
-        }
-      }
-      if (sectionId === "walltime") {
-        const mean = Number(diag.walltime?.mean_s || NaN);
-        const maxTime = Number(diag.walltime?.max_s || NaN);
-        const trend = Number(diag.walltime?.trend_s_per_step || NaN);
-        if (Number.isFinite(mean) && mean > 0 && Number.isFinite(maxTime)) {
-          const ratio = maxTime / mean;
-          let conclusion = "每步时间整体平稳。";
-          if (Number.isFinite(trend) && trend >= 0.1) conclusion = "每步 walltime 正在明显变长，常常比温度异常更早出现。";
-          else if (ratio >= 2) conclusion = "有明显的慢步，建议回看对应 SCF 和结构。";
-          return renderDiagnosticInterpretation(
-            "How To Read",
-            `max / mean ≈ ${formatNumeric(ratio, 2)}×${Number.isFinite(trend) ? ` · trend ≈ ${formatNumeric(trend, 3)} s/step` : ""}`,
-            "Walltime Outlier 看单个慢步，Walltime Trend 看是否一步比一步更慢。",
             conclusion,
           );
         }
@@ -5182,8 +5138,8 @@ DASHBOARD_HTML = """<!doctype html>
       return "";
     }
 
-    function renderAimdDiagnostics(diag) {
-      if (!diag || typeof diag !== "object" || !Object.keys(diag).length) return "";
+    function buildAimdObservableSections(diag) {
+      if (!diag || typeof diag !== "object" || !Object.keys(diag).length) return [];
       const sections = [];
       const ensemble = String(diag.ensemble || "").trim().toLowerCase();
       const addSection = (id, title, entries) => {
@@ -5220,27 +5176,6 @@ DASHBOARD_HTML = """<!doctype html>
         ["NVE Drift (meV/atom/ps)", formatNumeric(diag.energy?.nve_energy_drift_mev_atom_ps, 6)],
         ["Production Points", diag.energy?.production_points],
       ]);
-      addSection("scf", "SCF", [
-        ["已解析步数", diag.scf?.points],
-        ["未收敛轮数", diag.scf?.not_converged_count],
-        ["未收敛发生在", fmtList(diag.scf?.not_converged_steps)],
-        ["平均迭代数", formatNumeric(diag.scf?.iteration_mean, 3)],
-        ["迭代波动", formatNumeric(diag.scf?.iteration_std, 3)],
-        ["Trend (iter/step)", formatNumeric(diag.scf?.iteration_trend_per_step, 4)],
-        ["异常偏慢发生在", fmtList(diag.scf?.iteration_outlier_steps)],
-        ["外层 SCF 总次数", diag.scf?.outer_scf_total],
-        ["外层 SCF 比例", formatNumeric(diag.scf?.outer_scf_fraction, 3)],
-        ["最近一轮迭代数", diag.scf?.last_scf_iterations],
-      ]);
-      addSection("walltime", "Walltime", [
-        ["Series Kind", diag.walltime?.series_kind],
-        ["Mean (s)", formatNumeric(diag.walltime?.mean_s, 3)],
-        ["Sigma (s)", formatNumeric(diag.walltime?.std_s, 3)],
-        ["Max Step Time (s)", formatNumeric(diag.walltime?.max_s, 3)],
-        ["Max Step", diag.walltime?.max_step],
-        ["Trend (s/step)", formatNumeric(diag.walltime?.trend_s_per_step, 4)],
-        ["Points", diag.walltime?.points],
-      ]);
       if (ensemble === "npt") {
         addSection("pressure", "Pressure", [
           ["Current", formatNumeric(diag.pressure?.pressure_current, 6)],
@@ -5253,17 +5188,19 @@ DASHBOARD_HTML = """<!doctype html>
           ["Target Compare", diag.pressure?.comparison_ready === false ? "unavailable (unknown stress unit)" : (diag.pressure?.comparison_ready === true ? "ready" : null)],
         ]);
       }
-      addSection("cell", "Cell", [
-        ["Volume Drift (%/ps)", formatNumeric(diag.cell?.volume_drift_percent_per_ps, 6)],
-        ["Volume Sigma", formatNumeric(diag.cell?.volume_sigma, 6)],
-        ["Volume Spike", formatNumeric(diag.cell?.volume_spike, 6)],
-        ["Volume Spike Step", diag.cell?.volume_spike_step],
-        ["Cubic Reference", diag.cell?.cubic_reference === true ? "yes" : (diag.cell?.cubic_reference === false ? "no" : null)],
-        ["Length Asymmetry (%)", hasDisplayValue(diag.cell?.max_length_asymmetry_rel) ? formatNumeric((Number(diag.cell.max_length_asymmetry_rel) || 0) * 100, 4) : null],
-        ["Length Asymmetry Step", diag.cell?.max_length_asymmetry_step],
-        ["Angle Deviation (deg)", formatNumeric(diag.cell?.max_angle_deviation_deg, 4)],
-        ["Angle Deviation Step", diag.cell?.max_angle_deviation_step],
-      ]);
+      if (ensemble === "npt") {
+        addSection("cell", "Cell", [
+          ["Volume Drift (%/ps)", formatNumeric(diag.cell?.volume_drift_percent_per_ps, 6)],
+          ["Volume Sigma", formatNumeric(diag.cell?.volume_sigma, 6)],
+          ["Volume Spike", formatNumeric(diag.cell?.volume_spike, 6)],
+          ["Volume Spike Step", diag.cell?.volume_spike_step],
+          ["Cubic Reference", diag.cell?.cubic_reference === true ? "yes" : (diag.cell?.cubic_reference === false ? "no" : null)],
+          ["Length Asymmetry (%)", hasDisplayValue(diag.cell?.max_length_asymmetry_rel) ? formatNumeric((Number(diag.cell.max_length_asymmetry_rel) || 0) * 100, 4) : null],
+          ["Length Asymmetry Step", diag.cell?.max_length_asymmetry_step],
+          ["Angle Deviation (deg)", formatNumeric(diag.cell?.max_angle_deviation_deg, 4)],
+          ["Angle Deviation Step", diag.cell?.max_angle_deviation_step],
+        ]);
+      }
       addSection("trajectory", "Trajectory", [
         ["Atom Count", diag.trajectory?.atom_count],
         ["Frames Scanned", diag.trajectory?.window_frame_count],
@@ -5283,8 +5220,68 @@ DASHBOARD_HTML = """<!doctype html>
         ["Max Displacement (Å)", formatNumeric(diag.trajectory?.max_displacement_angstrom, 4)],
         ["Max Displacement Step", diag.trajectory?.max_displacement_step],
       ]);
-      const activeTab = getRunDiagnosticsTab("temperature", sections);
+      return sections;
+    }
+
+    function renderStructuredDiagnostics(diag, config = {}) {
+      if (!diag || typeof diag !== "object" || !Array.isArray(diag.entries) || !diag.entries.length) return "";
+      const sectionOrder = Array.isArray(config.sectionOrder) ? config.sectionOrder : [];
+      const sectionLabels = config && typeof config.sectionLabels === "object" ? config.sectionLabels : {};
+      const renderHowToRead = typeof config.renderHowToRead === "function" ? config.renderHowToRead : (() => "");
+      const grouped = {};
+      diag.entries.forEach((entry) => {
+        const section = String(entry?.section || "other");
+        if (!grouped[section]) grouped[section] = [];
+        grouped[section].push(entry);
+      });
+      const orderedSections = [
+        ...sectionOrder.filter((section) => Array.isArray(grouped[section]) && grouped[section].length),
+        ...Object.keys(grouped).filter((section) => !sectionOrder.includes(section)),
+      ];
+      const sections = orderedSections.map((section) => {
+        const entries = grouped[section];
+        const preview = entries.slice(0, 2).map((entry) => `${entry.title}: ${entry.summary || entry.conclusion || "-"}`).join(" · ");
+        const howToRead = renderHowToRead(section, entries, diag) || "";
+        const cards = entries.map((entry) => `
+          <div class="run-reason-item">
+            <div class="run-reason-head">
+              <div>
+                <div class="run-summary-kicker">${escapeHtml(formatWhyStatus(String(entry.status || "watch")))}</div>
+                <div style="font-weight:700; line-height:1.5;">${escapeHtml(String(entry.title || "-"))}</div>
+              </div>
+              ${renderInfoToggle([
+                entry.summary ? `<div>${escapeHtml(String(entry.summary))}</div>` : "",
+                entry.evidence ? `<div class="muted"><strong>Evidence:</strong> ${escapeHtml(String(entry.evidence))}</div>` : "",
+                entry.conclusion ? `<div class="muted">${escapeHtml(String(entry.conclusion))}</div>` : "",
+                entry.suggestion ? `<div class="muted" style="white-space:pre-line;"><strong>Suggested:</strong> ${escapeHtml(String(entry.suggestion))}</div>` : "",
+              ].filter(Boolean).join(""), `${String(entry.title || "诊断")} 说明`, {html: true, wide: true})}
+            </div>
+          </div>
+        `).join("");
+        return {
+          id: section,
+          label: sectionLabels[section] || section,
+          summary: preview,
+          content: `<div class="run-reason-list">${howToRead}${cards}</div>`,
+        };
+      });
+      if (!sections.length) return "";
+      const activeTab = getRunDiagnosticsTab(sections[0].id, sections);
       return renderDiagnosticsTabs(sections, activeTab);
+    }
+
+    function renderAimdDiagnostics(diag) {
+      return renderStructuredDiagnostics(diag, {
+        sectionOrder: ["temperature", "energy", "pressure", "cell", "trajectory", "other"],
+        sectionLabels: {
+          temperature: "Temperature",
+          energy: "Energy",
+          pressure: "Pressure",
+          cell: "Cell",
+          trajectory: "Trajectory",
+          other: "Other",
+        },
+      });
     }
 
     function renderNonAimdScfHowToRead(diag, electronicProgress) {
@@ -5311,56 +5308,22 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     function renderNonAimdDiagnostics(diag, context = {}) {
-      if (!diag || typeof diag !== "object" || !Array.isArray(diag.entries) || !diag.entries.length) return "";
-      const sectionOrder = ["scf", "geometry", "cell", "other"];
-      const sectionLabels = {
-        scf: "SCF",
-        geometry: "Geometry",
-        cell: "Cell",
-        other: "Other",
-      };
-      const grouped = {};
-      diag.entries.forEach((entry) => {
-        const section = String(entry?.section || "other");
-        if (!grouped[section]) grouped[section] = [];
-        grouped[section].push(entry);
+      return renderStructuredDiagnostics(diag, {
+        sectionOrder: ["scf", "geometry", "cell", "other"],
+        sectionLabels: {
+          scf: "SCF",
+          geometry: "Geometry",
+          cell: "Cell",
+          other: "Other",
+        },
+        renderHowToRead: (section) => {
+          if (section === "scf") return renderNonAimdScfHowToRead(diag, context.electronicProgress);
+          if (section === "geometry" || section === "cell") {
+            return renderOptimizationHowToRead(context.ionicProgress, context.curves, Boolean(context.cellOptTask));
+          }
+          return "";
+        },
       });
-      const sections = sectionOrder
-        .filter((section) => Array.isArray(grouped[section]) && grouped[section].length)
-        .map((section) => {
-          const entries = grouped[section];
-          const preview = entries.slice(0, 2).map((entry) => `${entry.title}: ${entry.summary || entry.conclusion || "-"}`).join(" · ");
-          const howToRead = section === "scf"
-            ? renderNonAimdScfHowToRead(diag, context.electronicProgress)
-            : ((section === "geometry" || section === "cell")
-              ? renderOptimizationHowToRead(context.ionicProgress, context.curves, Boolean(context.cellOptTask))
-              : "");
-          const cards = entries.map((entry) => `
-            <div class="run-reason-item">
-              <div class="run-reason-head">
-                <div>
-                  <div class="run-summary-kicker">${escapeHtml(formatWhyStatus(String(entry.status || "watch")))}</div>
-                  <div style="font-weight:700; line-height:1.5;">${escapeHtml(String(entry.title || "-"))}</div>
-                </div>
-                ${renderInfoToggle([
-                  entry.summary ? `<div>${escapeHtml(String(entry.summary))}</div>` : "",
-                  entry.evidence ? `<div class="muted"><strong>Evidence:</strong> ${escapeHtml(String(entry.evidence))}</div>` : "",
-                  entry.conclusion ? `<div class="muted">${escapeHtml(String(entry.conclusion))}</div>` : "",
-                  entry.suggestion ? `<div class="muted" style="white-space:pre-line;"><strong>Suggested:</strong> ${escapeHtml(String(entry.suggestion))}</div>` : "",
-                ].filter(Boolean).join(""), `${String(entry.title || "诊断")} 说明`, {html: true, wide: true})}
-              </div>
-            </div>
-          `).join("");
-          return {
-            id: section,
-            label: sectionLabels[section] || section,
-            summary: preview,
-            content: `<div class="run-reason-list">${howToRead}${cards}</div>`,
-          };
-        });
-      if (!sections.length) return "";
-      const activeTab = getRunDiagnosticsTab(sections[0].id, sections);
-      return renderDiagnosticsTabs(sections, activeTab);
     }
 
     function analysisFileUrl(runId, kind, name) {
@@ -5939,10 +5902,26 @@ DASHBOARD_HTML = """<!doctype html>
           ` : ""}
         `
         : "<div class='muted'>暂无结构化规则证据。</div>";
+      const aimdDiagnosticsHtml = renderAimdDiagnostics(live.aimd_diagnostics);
+      const nonAimdDiagnosticsHtml = renderNonAimdDiagnostics(live.non_aimd_diagnostics, {electronicProgress, ionicProgress, curves, cellOptTask});
+      const geometryHowToRead = (!vibrationalTask && String(live.task_family || "") === "geometry_optimization")
+        ? renderOptimizationHowToRead(ionicProgress, curves, cellOptTask)
+        : "";
+      const groupedDiagnosticsFallback = String(live.task_family || "") === "aimd"
+        ? "No grouped AIMD diagnostics yet."
+        : "暂无分组诊断。";
+      const groupedDiagnosticsHtml = aimdDiagnosticsHtml || nonAimdDiagnosticsHtml || geometryHowToRead || `<div class='muted'>${groupedDiagnosticsFallback}</div>`;
+      const diagnosticsContent = hasLive ? `
+        ${groupedDiagnosticsHtml}
+      ` : `<div class="muted">暂无诊断信息。</div>`;
       const decisionContent = hasLive ? `
         ${reasonsHtml}
         ${progressNoteHtml}
         ${whyCardsHtml}
+        <div class="run-detail-subgroup" style="margin-top:16px;">
+          <div class="run-summary-kicker">Diagnostics Summary</div>
+          ${diagnosticsContent}
+        </div>
       ` : `<div class="muted">暂无实时监测数据。当前 run 还没有结构化 progress / health 信号。</div>`;
       const mainProgressGrid = mainProgressKind === "ionic"
         ? (vibrationalTask
@@ -6151,18 +6130,30 @@ DASHBOARD_HTML = """<!doctype html>
         ${artifactReadinessGrid}
         ${artifactItemsHtml}
       `;
-      const aimdDiagnosticsHtml = renderAimdDiagnostics(live.aimd_diagnostics);
-      const nonAimdDiagnosticsHtml = renderNonAimdDiagnostics(live.non_aimd_diagnostics, {electronicProgress, ionicProgress, curves, cellOptTask});
-      const geometryHowToRead = (!vibrationalTask && String(live.task_family || "") === "geometry_optimization")
-        ? renderOptimizationHowToRead(ionicProgress, curves, cellOptTask)
+      const cellObservableSection = cellOptTask
+        ? (() => {
+            const cellEntries = [
+              ["Volume", formatNumeric(ionicProgress.volume_current, 6)],
+              ["a", formatNumeric(ionicProgress.lattice_a, 6)],
+              ["b", formatNumeric(ionicProgress.lattice_b, 6)],
+              ["c", formatNumeric(ionicProgress.lattice_c, 6)],
+              ["alpha (deg)", formatNumeric(ionicProgress.lattice_alpha, 4)],
+              ["beta (deg)", formatNumeric(ionicProgress.lattice_beta, 4)],
+              ["gamma (deg)", formatNumeric(ionicProgress.lattice_gamma, 4)],
+              ["Stress / Pressure", formatNumeric(ionicProgress.stress_or_pressure_current, 6)],
+              ["Stress / Pressure Limit", formatNumeric(ionicProgress.stress_or_pressure_limit, 6)],
+              ["Pressure Converged", formatConvergenceFlag(ionicProgress.stress_or_pressure_converged)],
+            ].filter(([, value]) => hasDisplayValue(value));
+            if (!cellEntries.length) return "";
+            const summary = cellEntries.slice(0, 3).map(([label, value]) => `${label}: ${String(value)}`).join(" · ");
+            const content = renderRunKeyGridFromEntries(cellEntries, "", {className: "run-key-grid-technical"});
+            return renderRunDetailSection("cell-state", "Cell", summary, content, false, "primary");
+          })()
         : "";
-      const groupedDiagnosticsFallback = String(live.task_family || "") === "aimd"
-        ? "No grouped AIMD diagnostics yet."
-        : "暂无分组诊断。";
-      const groupedDiagnosticsHtml = aimdDiagnosticsHtml || nonAimdDiagnosticsHtml || geometryHowToRead || `<div class='muted'>${groupedDiagnosticsFallback}</div>`;
-      const diagnosticsContent = hasLive ? `
-        ${groupedDiagnosticsHtml}
-      ` : `<div class="muted">暂无诊断信息。</div>`;
+      const aimdObservableSections = buildAimdObservableSections(live.aimd_diagnostics);
+      const aimdObservableSectionsHtml = aimdObservableSections.map((aimdSection) => (
+        renderRunDetailSection(`aimd-${aimdSection.id}`, aimdSection.label, aimdSection.summary, aimdSection.content, false, "primary")
+      )).join("");
 
       const stepRows = stepMetrics.map(item => `
         <tr>
@@ -6189,7 +6180,7 @@ DASHBOARD_HTML = """<!doctype html>
           </table>
         </div>
       ` : `<div class="muted">当前尝试还没有记录步数据。</div>`;
-      const decisionSection = renderRunDetailSection("decision", "Decision", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, false, "primary");
+      const decisionSection = renderRunDetailSection("decision", "Assessment", hasLive ? `${recommendationText} · ${live.phase_label || shownStatus}` : "暂无判断证据。", decisionContent, false, "primary");
       const mainProgressSection = renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false);
       const electronicSection = (electronicProgress.available && hasMeaningfulElectronicDetail)
         ? renderRunDetailSection("electronic", "SCF", "", electronicContent, true, "primary")
@@ -6200,7 +6191,6 @@ DASHBOARD_HTML = """<!doctype html>
       const artifactSection = (artifactReadiness.available || artifacts.length)
         ? renderRunDetailSection("artifacts", "Artifacts", artifactSummary, artifactContent, false, "secondary")
         : "";
-      const diagnosticsSection = renderRunDetailSection("diagnostics", "Diagnostics", "", diagnosticsContent, false, "primary");
       const liveCurvesSection = supportsLiveCurves
         ? renderRunDetailSection("live-curves", "Live Curves", "", curveChartsHtml, false, "primary")
         : "";
@@ -6275,7 +6265,8 @@ DASHBOARD_HTML = """<!doctype html>
         ${retryEditorSection}
         ${electronicSection}
         ${ionicSection}
-        ${diagnosticsSection}
+        ${cellObservableSection}
+        ${aimdObservableSectionsHtml}
         ${liveCurvesSection}
         ${moreDetailsSection}
       `;
@@ -7322,7 +7313,7 @@ DASHBOARD_HTML = """<!doctype html>
       updateURLSearchParam("target", name);
       renderTargetRail();
       syncMobileFocusButtons();
-      loadSnapshot();
+      loadSnapshot({forceRefresh: true});
     };
 
     window.selectRun = (runId) => {
@@ -7718,7 +7709,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     loadTargets().then(() => {
         applyMobileLayoutMode();
-        loadSnapshot();
+        loadSnapshot({forceRefresh: true});
         if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     }).catch((err) => {
         setStatus("Fetch Failed", "danger");

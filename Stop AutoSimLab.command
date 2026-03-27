@@ -94,21 +94,45 @@ stop_pending_network_cleanup() {
 
 shutdown_network() {
   local python_bin=""
+  local output=""
+  local status=0
 
   if [[ -x "$VENV_PYTHON" ]]; then
     python_bin="$VENV_PYTHON"
   elif command -v python3 >/dev/null 2>&1; then
     python_bin="$(command -v python3)"
   else
+    say "Skipping VPN shutdown: no Python interpreter available."
     return 0
   fi
 
   if [[ ! -f "$NET_CLI_SCRIPT" ]]; then
+    say "Skipping VPN shutdown: autosimlab-net script not found."
     return 0
   fi
 
   say "Closing AutoSimLab VPN/network session"
-  "$python_bin" "$NET_CLI_SCRIPT" down >/dev/null 2>&1 || true
+  set +e
+  output="$("$python_bin" "$NET_CLI_SCRIPT" down 2>&1)"
+  status=$?
+  set -e
+
+  if [[ -n "$output" ]]; then
+    printf '%s\n' "$output"
+    STOPPED_ANY=1
+  fi
+
+  if (( status == 0 )); then
+    if [[ -z "$output" ]]; then
+      say "No configured VPN backends reported shutdown actions."
+    else
+      say "AutoSimLab VPN/network shutdown complete."
+    fi
+    return 0
+  fi
+
+  say "AutoSimLab VPN/network shutdown reported an error (exit $status)."
+  return 0
 }
 
 say "Stopping AutoSimLab processes for checkout: $ROOT"

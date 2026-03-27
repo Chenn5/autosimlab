@@ -12,6 +12,7 @@
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
   - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, including dashboard-side queue/ppn/walltime edits, retry mode changes, restart/WFN selection, and manually confirmed `input.inp` overrides, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
+  - EasyConnect operator flow can be app-backed or docker compose-backed; in the compose-backed path `ensure` starts the backend and opens the local web login page, while `down` explicitly tears the compose stack down
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks

@@ -206,8 +206,155 @@ class GuiAppBackend(VPNBackend):
         return actions
 
 
+class DockerComposeBackend(VPNBackend):
+    def _launch_login(self, profile: Profile) -> list[str]:
+        actions: list[str] = []
+        login_command = profile.connect.get("login_command")
+        if isinstance(login_command, str) and login_command.strip():
+            self.runner.run_shell_text(login_command, check=True)
+            actions.append("Opened login portal via configured login command")
+            return actions
+        if isinstance(login_command, list) and login_command:
+            rendered = [str(item) for item in login_command if str(item).strip()]
+            if rendered:
+                self.runner.run(rendered, check=True)
+                actions.append("Opened login portal via configured login command")
+                return actions
+
+        login_url = str(profile.connect.get("login_url") or "").strip()
+        auto_open = profile.connect.get("auto_open_login_url", True) is not False
+        if login_url:
+            actions.append(f"Login portal: {login_url}")
+            if auto_open:
+                result = self.runner.run(["open", login_url])
+                if result.returncode == 0:
+                    actions.append("Opened login portal in the default browser")
+                else:
+                    actions.append("Could not open login portal automatically; open it manually")
+        return actions
+
+    def _docker_command(self, profile: Profile, *subcommand: str) -> list[str]:
+        docker_bin = str(profile.docker_bin) if profile.docker_bin else "docker"
+        return [docker_bin, *subcommand]
+
+    def _compose_command(self, profile: Profile, *subcommand: str) -> list[str]:
+        command = self._docker_command(profile, "compose")
+        if profile.compose_project_dir:
+            command.extend(["--project-directory", str(profile.compose_project_dir)])
+        if profile.compose_env_file:
+            command.extend(["--env-file", str(profile.compose_env_file)])
+        if profile.compose_file:
+            command.extend(["-f", str(profile.compose_file)])
+        elif not profile.compose_project_dir:
+            raise RuntimeError(
+                f"Profile {profile.name} with backend docker_compose needs compose_file or compose_project_dir"
+            )
+        command.extend(subcommand)
+        return command
+
+    def _service_name(self, profile: Profile) -> str | None:
+        return profile.compose_service or str(profile.connect.get("service_name") or "").strip() or None
+
+    def _named_container_state(self, profile: Profile) -> str | None:
+        service_name = self._service_name(profile)
+        if not service_name:
+            return None
+        result = self.runner.run(self._docker_command(profile, "inspect", "-f", "{{.State.Status}}", service_name))
+        if result.returncode != 0:
+            return None
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        return lines[0] if lines else None
+
+    def _service_running(self, profile: Profile) -> bool:
+        command = self._compose_command(profile, "ps", "--status", "running", "--services")
+        service_name = self._service_name(profile)
+        if service_name:
+            command.append(service_name)
+        result = self.runner.run(command)
+        if result.returncode != 0:
+            return False
+        running_services = {line.strip() for line in result.stdout.splitlines() if line.strip()}
+        if service_name:
+            if service_name in running_services:
+                return True
+            return self._named_container_state(profile) == "running"
+        return bool(running_services)
+
+    def _recover_existing_named_container(self, profile: Profile, exc: RuntimeError) -> str | None:
+        message = str(exc).lower()
+        is_existing_resource_conflict = (
+            "already in use by container" in message
+            or ("network with name" in message and "already exists" in message)
+        )
+        if not is_existing_resource_conflict:
+            return None
+        service_name = self._service_name(profile)
+        if not service_name:
+            return None
+        state = self._named_container_state(profile)
+        if state == "running":
+            return f"Reused existing docker container {service_name}"
+        if state:
+            result = self.runner.run(self._docker_command(profile, "start", service_name))
+            if result.returncode == 0 and self._named_container_state(profile) == "running":
+                return f"Started existing docker container {service_name}"
+        return None
+
+    def status(self, profile: Profile, target: Target | None = None) -> ProfileStatus:
+        routes = _routes_by_utun(self.runner)
+        candidate_utuns = list(routes)
+        probes = [self._run_probe(probe) for probe in _merge_probes(profile, target)]
+        backend_running = self._service_running(profile)
+        stored_credentials = has_secret(self.runner, profile.keychain_service, profile.keychain_account)
+        tunnel_ready = any(item.reachable for item in probes)
+        notes: list[str] = []
+        login_url = str(profile.connect.get("login_url") or "").strip()
+        if any(_is_placeholder(probe.host) for probe in probes):
+            notes.append("Placeholder hosts detected; edit config/net/*.yaml before trusting readiness")
+        if login_url:
+            notes.append(f"Login portal: {login_url}")
+        if backend_running:
+            notes.append("Compose backend is running; reopen the login portal if you need to reauthenticate")
+        return ProfileStatus(
+            profile=profile.name,
+            backend=profile.backend,
+            app_running=backend_running,
+            stored_credentials=stored_credentials,
+            reachable=probes,
+            tunnel_ready=tunnel_ready,
+            candidate_utuns=candidate_utuns,
+            route_summary=routes.get(candidate_utuns[0], []) if candidate_utuns else [],
+            notes=notes,
+        )
+
+    def up(self, profile: Profile) -> list[str]:
+        actions: list[str] = []
+        if self._service_running(profile):
+            actions.append(f"Docker compose backend already running for {profile.name}")
+        else:
+            try:
+                self.runner.run(self._compose_command(profile, "up", "-d"), check=True)
+                actions.append(f"Started docker compose backend for {profile.name}")
+            except RuntimeError as exc:
+                recovered_action = self._recover_existing_named_container(profile, exc)
+                if recovered_action is None:
+                    raise
+                actions.append(recovered_action)
+        actions.extend(self._launch_login(profile))
+        return actions
+
+    def down(self, profile: Profile, force: bool = False) -> list[str]:
+        command = self._compose_command(profile, "down")
+        if force:
+            command.append("--remove-orphans")
+        self.runner.run(command, check=True)
+        return [f"Stopped docker compose backend for {profile.name}"]
+
+
 def build_backend(config: AppConfig, runner: CommandRunner, profile_name: str) -> VPNBackend:
     profile = config.profile(profile_name)
     if profile.backend == "gui_app":
         return GuiAppBackend(runner)
+    if profile.backend == "docker_compose":
+        return DockerComposeBackend(runner)
     raise ValueError(f"Unsupported VPN backend: {profile.backend}")

@@ -48,7 +48,7 @@ from .job_templates import (
     template_library_payload,
     validate_generated_inputs,
 )
-from .models import AppConfig, Target
+from .models import AppConfig, EnsureResult, Target
 from .monitoring import (
     delete_monitor_schema,
     monitor_library_payload,
@@ -86,6 +86,40 @@ def _log_terminal_exception(context: str, exc: BaseException) -> None:
     print(f"[autosimlab] {context}", file=sys.stderr)
     traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
     sys.stderr.flush()
+
+
+def _is_client_disconnect_error(exc: BaseException) -> bool:
+    if isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+        return True
+    return isinstance(exc, OSError) and exc.errno in {
+        errno.EPIPE,
+        errno.ECONNRESET,
+        errno.ECONNABORTED,
+    }
+
+
+def _send_response_bytes(
+    handler: BaseHTTPRequestHandler,
+    *,
+    body: bytes,
+    status: HTTPStatus,
+    content_type: str,
+    cache_control: str,
+    pragma: str | None = None,
+) -> None:
+    try:
+        handler.send_response(status)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Cache-Control", cache_control)
+        if pragma is not None:
+            handler.send_header("Pragma", pragma)
+        handler.send_header("Content-Length", str(len(body)))
+        handler.end_headers()
+        handler.wfile.write(body)
+    except OSError as exc:
+        if _is_client_disconnect_error(exc):
+            return
+        raise
 
 
 @dataclass
@@ -211,7 +245,16 @@ class DashboardService:
         if target.kind != "hpc":
             raise RuntimeError(f"Target {target_name} is not an HPC target")
 
-        ensure = self.broker.ensure(target_name)
+        try:
+            ensure = self.broker.ensure(target_name)
+        except Exception as exc:
+            ensure = EnsureResult(
+                ok=False,
+                target=target_name,
+                profile=target.vpn_profile,
+                actions=["ensure failed"],
+                message=str(exc),
+            )
         payload: dict[str, Any] = {
             "target": self._serialize_target(target),
             "ensure": asdict(ensure),
@@ -2216,31 +2259,34 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
 
         def _send_html(self, html: str, status: HTTPStatus = HTTPStatus.OK) -> None:
             encoded = html.encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store, max-age=0")
-            self.send_header("Pragma", "no-cache")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+            _send_response_bytes(
+                self,
+                body=encoded,
+                status=status,
+                content_type="text/html; charset=utf-8",
+                cache_control="no-store, max-age=0",
+                pragma="no-cache",
+            )
 
         def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
             encoded = dumps_json(payload).encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+            _send_response_bytes(
+                self,
+                body=encoded,
+                status=status,
+                content_type="application/json; charset=utf-8",
+                cache_control="no-store",
+            )
 
         def _send_file(self, path: Path, *, content_type: str, status: HTTPStatus = HTTPStatus.OK) -> None:
             encoded = path.read_bytes()
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(encoded)))
-            self.end_headers()
-            self.wfile.write(encoded)
+            _send_response_bytes(
+                self,
+                body=encoded,
+                status=status,
+                content_type=content_type,
+                cache_control="no-store",
+            )
 
         def _send_internal_error(self, exc: Exception) -> None:
             _log_terminal_exception(f"{self.command} {self.path}", exc)

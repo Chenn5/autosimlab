@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import threading
 import sys
+from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -300,6 +301,55 @@ def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
     assert payload["resources"] is None
 
 
+def test_dashboard_service_downgrades_ensure_exceptions_into_payload_failure() -> None:
+    broker = FakeBroker(_config())
+
+    def broken_ensure(target_name: str):
+        raise RuntimeError("compose conflict")
+
+    broker.ensure = broken_ensure
+    service = DashboardService(broker)
+
+    payload = service.target_payload("alpha")
+
+    assert payload["ensure"]["ok"] is False
+    assert payload["ensure"]["message"] == "compose conflict"
+    assert payload["ensure"]["actions"] == ["ensure failed"]
+    assert payload["resources"] is None
+
+
+def test_send_response_bytes_swallows_client_disconnect() -> None:
+    class _DisconnectingHandler:
+        def __init__(self) -> None:
+            self.wfile = self
+            self.responses: list[HTTPStatus] = []
+            self.headers: list[tuple[str, str]] = []
+
+        def send_response(self, status: HTTPStatus) -> None:
+            self.responses.append(status)
+
+        def send_header(self, key: str, value: str) -> None:
+            self.headers.append((key, value))
+
+        def end_headers(self) -> None:
+            raise BrokenPipeError()
+
+        def write(self, data: bytes) -> None:
+            raise AssertionError("write should not run after a disconnected client")
+
+    handler = _DisconnectingHandler()
+
+    dashboard_module._send_response_bytes(
+        handler,
+        body=b"{}",
+        status=HTTPStatus.OK,
+        content_type="application/json; charset=utf-8",
+        cache_control="no-store",
+    )
+
+    assert handler.responses == [HTTPStatus.OK]
+
+
 def test_dashboard_service_can_save_and_delete_monitor_schema(tmp_path: Path, monkeypatch) -> None:
     schema_path = tmp_path / "monitor_schemas.json"
     monkeypatch.setattr(monitoring_module, "DEFAULT_MONITOR_SCHEMAS_PATH", schema_path)
@@ -577,10 +627,20 @@ def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path)
 
     html = render_dashboard_html(service, "alpha")
 
-    assert 'renderRunDetailSection("decision", "Decision"' in html
+    assert 'renderRunDetailSection("decision", "Assessment"' in html
     assert 'renderRunDetailSection("main-progress", "Main Progress", mainProgressSummary, mainProgressContent, false)' in html
     assert 'renderRunDetailSection("analysis", "Analysis", summaryPath ? "Summary, tables, and generated figures." : "No analysis outputs yet.", content, false);' in html
     assert 'renderRunDetailSection("electronic", "SCF", "", electronicContent, true, "primary")' in html
+    assert 'renderRunDetailSection(`aimd-${aimdSection.id}`, aimdSection.label, aimdSection.summary, aimdSection.content, false, "primary")' in html
+    assert 'sectionOrder: ["temperature", "energy", "pressure", "cell", "trajectory", "other"]' in html
+    assert 'if (ensemble === "npt") {' in html
+    assert 'const cellObservableSection = cellOptTask' in html
+    assert "window.selectTarget = (name) => {" in html
+    assert "loadSnapshot({forceRefresh: true});" in html
+    assert "loadTargets().then(() => {" in html
+    assert "Diagnostics Summary" in html
+    assert 'renderRunDetailSection("diagnostics", "Diagnostics"' not in html
+    assert html.index("const diagnosticsContent = hasLive ?") < html.index("${diagnosticsContent}")
     assert "平均迭代数 ± 波动" in html
     assert "run-key-item-primary" in html
     assert "run-key-item-warning" in html

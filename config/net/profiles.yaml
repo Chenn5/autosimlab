@@ -4,21 +4,25 @@
 profiles:
   easyconnect:
     kind: vpn
-    backend: gui_app
-    app_name: EasyConnect
-    app_path: /Applications/EasyConnect.app
+    backend: docker_compose
+    docker_bin: /Applications/Docker.app/Contents/Resources/bin/docker
+    compose_project_dir: ~/easyconnect-docker
+    compose_file: ~/easyconnect-docker/compose.yaml
+    compose_env_file: ~/easyconnect-docker/.env
+    compose_service: easyconnect
     allow_isolation: true
-    process_names:
-      - EasyConnect
-      - ECAgent
-      - EasyMonitor
+    process_names: []
     portal_domains:
       - sslvpn.example.edu
     resource_ips: []
     resource_cidrs: []
     keychain_service: null
     keychain_account: null
-    connect: {}
+    connect:
+      login_command:
+        - ~/easyconnect-docker/easyconnect-vnc.command
+      login_url: vnc://127.0.0.1:5901
+      auto_open_login_url: false
 
   hillstone:
     kind: vpn

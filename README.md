@@ -35,7 +35,7 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
 
 - 在登录、提交、同步前自动执行 target 级 `ensure`
 - 通过 `ssh -G <alias>` 解析真实主机信息
-- 支持 GUI VPN backend（当前主要是 EasyConnect / Hillstone）
+- 支持 GUI VPN backend 与 docker compose-backed VPN backend
 
 ### 2. Queued / Running 资源态感知
 
@@ -129,7 +129,7 @@ CP2K 相关 task pack 已随仓库一并维护在：
 
 至少需要确认：
 
-- VPN 应用路径与 portal 域名
+- VPN 应用路径或 compose backend 路径与 portal 域名
 - HPC target 的 `scheduler`、`submit_root`、`ssh_alias`
 - 目标集群的 `submit_command` / `sync_command`
 - 监控规则中的 polling / physics / cost 阈值
@@ -145,6 +145,12 @@ ssh -G <alias>
 ```bash
 python3 scripts/autosimlab-net doctor
 python3 scripts/autosimlab-net ensure <target>
+```
+
+如果 `easyconnect` 配成 docker compose backend，`ensure` 会负责执行 `docker compose up -d`。推荐给 `easyconnect` 配一个 `login_command`，例如 `~/easyconnect-docker/easyconnect-vnc.command`，直接打开容器里的 EasyConnect 客户端 VNC 窗口进行登录。关闭 VNC 窗口不会停止后端；需要结束 VPN backend 时，显式执行：
+
+```bash
+python3 scripts/autosimlab-net down easyconnect
 ```
 
 ### 3. 查看资源与打开看板

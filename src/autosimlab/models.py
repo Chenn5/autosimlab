@@ -51,6 +51,11 @@ class Profile:
     backend: str
     app_name: str | None = None
     app_path: Path | None = None
+    docker_bin: Path | None = None
+    compose_file: Path | None = None
+    compose_env_file: Path | None = None
+    compose_project_dir: Path | None = None
+    compose_service: str | None = None
     allow_isolation: bool = False
     process_names: list[str] = field(default_factory=list)
     portal_domains: list[str] = field(default_factory=list)

@@ -690,7 +690,7 @@ def test_parse_cp2k_live_snapshot_normalizes_cumulative_used_time(tmp_path: Path
     assert snapshot["current_step"] == 3
     assert snapshot["cpu_time_per_step"] == 60.0
     assert snapshot["cpu_time_per_step_median_recent"] == 60.0
-    assert snapshot["diagnostics"]["walltime"]["series_kind"] == "cumulative"
+    assert "walltime" not in snapshot["diagnostics"]
 
 
 def test_evaluate_cp2k_aimd_health_prioritizes_scf_before_late_energy_signals() -> None:
@@ -744,15 +744,6 @@ def test_evaluate_cp2k_aimd_health_prioritizes_scf_before_late_energy_signals() 
                     "conserved_energy_total_drift_au": 0.0,
                     "nve_energy_drift_mev_atom_ps": None,
                 },
-                "walltime": {
-                    "mean_s": 60.0,
-                    "std_s": 5.0,
-                    "max_s": 110.0,
-                    "max_step": 47,
-                    "trend_s_per_step": 0.2,
-                    "series_kind": "per_step",
-                    "points": 50,
-                },
                 "scf": {
                     "points": 50,
                     "not_converged_count": 0,
@@ -775,11 +766,11 @@ def test_evaluate_cp2k_aimd_health_prioritizes_scf_before_late_energy_signals() 
     )
 
     assert decision["health_state"] == "warning"
-    assert "SCF iterations and walltime are both worsening" in decision["reasons"][0]
+    assert "SCF iterations are becoming irregular" in decision["reasons"][0]
     assert any("Potential-energy and temperature spikes coincide" in item for item in decision["reasons"][1:])
     why_titles = [item["title"] for item in decision["why_items"]]
     assert why_titles.index("SCF Iterations") < why_titles.index("Temperature Mean")
-    assert why_titles.index("Walltime Trend") < why_titles.index("Potential Energy Spike")
+    assert why_titles.index("Potential Energy Spike") < why_titles.index("Temperature Spike")
 
 
 def test_evaluate_cp2k_aimd_health_does_not_raise_standalone_nve_temperature_drift() -> None:
@@ -1280,7 +1271,6 @@ def test_evaluate_cp2k_aimd_health_flags_inner_loop_max_hit_as_early_warning() -
                 "ensemble": "nvt",
                 "temperature": {},
                 "energy": {},
-                "walltime": {},
                 "scf": {
                     "points": 10,
                     "not_converged_count": 0,
@@ -1307,6 +1297,95 @@ def test_evaluate_cp2k_aimd_health_flags_inner_loop_max_hit_as_early_warning() -
 
     assert decision["health_state"] == "warning"
     assert any(item["title"] == "Inner SCF hit MAX_SCF" for item in decision["why_items"])
+    assert "scf" not in decision["diagnostics"]
+
+
+def test_evaluate_cp2k_aimd_health_builds_grouped_non_scf_diagnostics() -> None:
+    rules = automation_module._default_cp2k_aimd_monitoring_rules()
+    live = automation_module._initial_live_monitor(
+        scheduler_state="running",
+        is_aimd=True,
+        target_steps=100,
+        health_state="running",
+        health_message="running",
+        monitor_profile="cp2k_aimd_default",
+        ensemble="nvt",
+        temperature_target_k=300.0,
+        timestep_fs=0.5,
+        max_scf=180,
+    )
+    live["current_step"] = 40
+    live["average_step_duration_seconds"] = 60.0
+    live["last_step_duration_seconds"] = 90.0
+    live["last_progress_at"] = "2026-03-15T00:10:00+00:00"
+
+    decision = automation_module.evaluate_cp2k_aimd_health(
+        live,
+        [],
+        {
+            "current_step": 40,
+            "temperature_current_k": 360.0,
+            "has_parseable_output": True,
+            "fatal_reasons": [],
+            "ppn": 64,
+            "diagnostics": {
+                "atom_count": 64,
+                "ensemble": "nvt",
+                "temperature": {
+                    "reference_k": 300.0,
+                    "theoretical_sigma_k": 10.0,
+                    "average_delta_k": 40.0,
+                    "std_k": 35.0,
+                    "drift_k_per_ps": 12.0,
+                    "spike_k": 120.0,
+                    "spike_step": 22,
+                },
+                "energy": {
+                    "potential_sigma_au": 0.001,
+                    "potential_spike_au": 0.02,
+                    "potential_spike_step": 21,
+                },
+                "scf": {
+                    "points": 10,
+                    "not_converged_count": 0,
+                    "not_converged_steps": [],
+                    "inner_max_hit_count": 0,
+                    "inner_max_hit_steps": [],
+                    "inner_max_hit_fraction": 0.0,
+                    "iteration_mean": 30.0,
+                    "iteration_std": 2.0,
+                    "iteration_trend_per_step": 0.0,
+                    "iteration_outlier_steps": [],
+                    "outer_scf_total": 0,
+                    "outer_scf_fraction": 0.0,
+                    "last_scf_iterations": 28,
+                },
+                "pressure": {},
+                "cell": {},
+                "trajectory": {
+                    "window_frame_count": 20,
+                    "check_interval": 1,
+                    "distance_anomaly_count": 1,
+                    "worst_distance_pair": "Si-H",
+                    "worst_distance_anomaly_angstrom": 0.8,
+                    "worst_distance_threshold_angstrom": 1.2,
+                    "worst_distance_hard_floor_angstrom": 1.0,
+                    "worst_distance_step": 20,
+                    "worst_distance_atoms": [1, 2],
+                },
+            },
+        },
+        rules,
+        now_iso="2026-03-15T00:11:00+00:00",
+    )
+
+    diag = decision["diagnostics"]
+    diag_ids = {item["id"] for item in diag["entries"]}
+    assert "scf" not in diag
+    assert {"temperature_mean", "temperature_fluctuation", "temperature_drift", "temperature_spike"} <= diag_ids
+    assert {"energy_potential_spike", "trajectory_min_distance"} <= diag_ids
+    assert set(diag["sections"]) >= {"temperature", "energy", "trajectory"}
+    assert "pressure" in {item["section"] for item in diag["registry"]}
 
 
 def test_pressure_comparison_is_disabled_when_stress_unit_is_unknown(tmp_path: Path) -> None:
@@ -1509,6 +1588,8 @@ def test_get_run_detail_backfills_completed_cp2k_aimd_monitor_from_local_outputs
     assert detail["live_monitor"]["temperature_target_k"] == 300.0
     assert detail["live_monitor"]["health_decision"]["available"] is True
     assert detail["live_monitor"]["aimd_diagnostics"]["temperature"]["reference_k"] == 300.0
+    assert isinstance(detail["live_monitor"]["aimd_diagnostics"]["entries"], list)
+    assert "scf" not in detail["live_monitor"]["aimd_diagnostics"]
     assert detail["live_monitor"]["current_step"] == 3
 
 
@@ -2017,7 +2098,7 @@ def test_cp2k_live_monitor_tracks_steps_and_eta(tmp_path: Path, monkeypatch) -> 
     assert detail["live_monitor"]["health_decision"]["health_state"] == "healthy"
     why_titles = {item["title"] for item in detail["live_monitor"]["health_decision"]["why_items"]}
     assert "Program ETA" in why_titles
-    assert "Step Duration" in why_titles
+    assert "Step Duration" not in why_titles
     assert detail["live_monitor"]["ionic_progress"]["average_step_duration_seconds"] == 60.0
     assert detail["live_monitor"]["electronic_progress"]["energy_current_au"] == -12.0
 

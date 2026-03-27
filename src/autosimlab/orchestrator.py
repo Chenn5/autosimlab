@@ -113,7 +113,7 @@ class AutoSimLabBroker:
 
         message = (
             f"{profile.name} did not become ready for {target_name}. "
-            "Check GUI login state or fill resource_ips for route repair."
+            "Check the login portal state or fill resource_ips for route repair."
         )
         return EnsureResult(
             ok=False,

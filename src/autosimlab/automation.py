@@ -6622,7 +6622,6 @@ def _parse_cp2k_live_snapshot(
         "ensemble": ensemble,
         "temperature": dict(ener_summary.get("diagnostics", {}).get("temperature") or {}),
         "energy": dict(ener_summary.get("diagnostics", {}).get("energy") or {}),
-        "walltime": dict(ener_summary.get("diagnostics", {}).get("walltime") or {}),
         "scf": scf_summary,
         "pressure": pressure_summary,
         "cell": {key: value for key, value in cell_summary.items() if key != "rows"},
@@ -6817,7 +6816,6 @@ def _parse_cp2k_ener_summary(
     temperature_rows = [item for item in production if item["temperature"] == item["temperature"]]
     potential_rows = [item for item in production if item["potential_energy"] == item["potential_energy"]]
     total_rows = [item for item in production if item["total_energy"] == item["total_energy"]]
-    walltime_rows = [item for item in series if item["cpu_time_per_step"] == item["cpu_time_per_step"]]
     current_atom_count = max(0, _safe_int(atom_count))
     temp_reference_k = None
     if str(ensemble or "").lower() == "nve":
@@ -6852,13 +6850,6 @@ def _parse_cp2k_ener_summary(
         )
         if slope_au_per_step is not None:
             nve_energy_drift_mev_atom_ps = abs(slope_au_per_step) * (27211.386 / current_atom_count) * (1000.0 / timestep_fs)
-    walltime_mean_s = statistics.mean([float(item["cpu_time_per_step"]) for item in walltime_rows]) if walltime_rows else None
-    walltime_std_s = _stable_pstdev([float(item["cpu_time_per_step"]) for item in walltime_rows])
-    walltime_slow_step, walltime_slow_value = _find_slowest_step(walltime_rows)
-    walltime_trend_s_per_step = _linear_fit_slope(
-        [float(item["step_index"]) for item in walltime_rows],
-        [float(item["cpu_time_per_step"]) for item in walltime_rows],
-    )
     return {
         "current_step": current_step,
         "temperature_current_k": temperature_current_k,
@@ -6887,15 +6878,6 @@ def _parse_cp2k_ener_summary(
                 "conserved_energy_total_drift_au": conserved_energy_total_drift_au,
                 "nve_energy_drift_mev_atom_ps": nve_energy_drift_mev_atom_ps,
                 "production_points": len(total_rows),
-            },
-            "walltime": {
-                "mean_s": walltime_mean_s,
-                "std_s": walltime_std_s,
-                "max_s": walltime_slow_value,
-                "max_step": walltime_slow_step,
-                "trend_s_per_step": walltime_trend_s_per_step,
-                "series_kind": series[-1].get("cpu_time_series_kind"),
-                "points": len(walltime_rows),
             },
         },
     }
@@ -8583,6 +8565,24 @@ _NON_AIMD_DIAGNOSTIC_REGISTRY: dict[str, dict[str, str]] = {
     "cell_symmetry_drift": {"title": "Symmetry Drift", "section": "cell"},
 }
 
+_AIMD_DIAGNOSTIC_REGISTRY: dict[str, dict[str, str]] = {
+    "temperature_mean": {"title": "Temperature Mean", "section": "temperature"},
+    "temperature_fluctuation": {"title": "Temperature Fluctuation", "section": "temperature"},
+    "temperature_drift": {"title": "Temperature Drift", "section": "temperature"},
+    "temperature_spike": {"title": "Temperature Spike", "section": "temperature"},
+    "energy_potential_spike": {"title": "Potential Energy Spike", "section": "energy"},
+    "energy_nve_drift": {"title": "NVE Energy Drift", "section": "energy"},
+    "energy_conserved_drift": {"title": "Conserved Quantity Drift", "section": "energy"},
+    "energy_relaxation": {"title": "Potential Relaxation", "section": "energy"},
+    "energy_total_drift": {"title": "Energy Drift", "section": "energy"},
+    "pressure_block_average": {"title": "Pressure Block Average", "section": "pressure"},
+    "cell_volume_drift": {"title": "Volume Drift", "section": "cell"},
+    "cell_volume_spike": {"title": "Volume Spike", "section": "cell"},
+    "cell_lattice_distortion": {"title": "Lattice Distortion", "section": "cell"},
+    "trajectory_min_distance": {"title": "Minimum Distance", "section": "trajectory"},
+    "trajectory_single_step_displacement": {"title": "Single-Step Displacement", "section": "trajectory"},
+}
+
 
 def _non_aimd_diag_entry(
     diag_id: str,
@@ -8619,6 +8619,51 @@ def _build_non_aimd_diagnostics(entries: list[dict[str, Any]]) -> dict[str, Any]
         "entries": entries,
         "sections": grouped,
     }
+
+
+def _aimd_diag_entry(
+    diag_id: str,
+    *,
+    status: str,
+    summary: str,
+    evidence: str | None = None,
+    conclusion: str | None = None,
+    suggestion: str | None = None,
+) -> dict[str, Any]:
+    meta = _AIMD_DIAGNOSTIC_REGISTRY.get(diag_id, {})
+    return {
+        "id": diag_id,
+        "title": meta.get("title") or diag_id,
+        "section": meta.get("section") or "other",
+        "status": status,
+        "summary": summary,
+        "evidence": evidence,
+        "conclusion": conclusion,
+        "suggestion": suggestion,
+    }
+
+
+def _build_aimd_diagnostics(raw_sections: dict[str, Any], entries: list[dict[str, Any]]) -> dict[str, Any]:
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        section = str(entry.get("section") or "other")
+        grouped.setdefault(section, []).append(dict(entry))
+    payload = {
+        key: value
+        for key, value in dict(raw_sections or {}).items()
+        if key != "scf"
+    }
+    payload.update(
+        {
+            "registry": [
+                {"id": key, "title": value["title"], "section": value["section"]}
+                for key, value in _AIMD_DIAGNOSTIC_REGISTRY.items()
+            ],
+            "entries": entries,
+            "sections": grouped,
+        }
+    )
+    return payload
 
 
 def _non_aimd_diagnostic_id_for_why_item(
@@ -8700,16 +8745,47 @@ def _non_aimd_diagnostic_id_for_why_item(
     return None
 
 
+def _aimd_diagnostic_id_for_why_item(title: str) -> str | None:
+    if title == "Temperature Mean":
+        return "temperature_mean"
+    if title == "Temperature Fluctuation":
+        return "temperature_fluctuation"
+    if title == "Temperature Drift":
+        return "temperature_drift"
+    if title == "Temperature Spike":
+        return "temperature_spike"
+    if title == "Potential Energy Spike":
+        return "energy_potential_spike"
+    if title == "NVE Energy Drift":
+        return "energy_nve_drift"
+    if title == "Conserved Quantity Drift":
+        return "energy_conserved_drift"
+    if title == "Potential Relaxation":
+        return "energy_relaxation"
+    if title == "Energy Drift":
+        return "energy_total_drift"
+    if title == "Pressure Block Average":
+        return "pressure_block_average"
+    if title == "Volume Drift":
+        return "cell_volume_drift"
+    if title == "Volume Spike":
+        return "cell_volume_spike"
+    if title == "Lattice Distortion":
+        return "cell_lattice_distortion"
+    if title == "Minimum Distance":
+        return "trajectory_min_distance"
+    if title == "Single-Step Displacement":
+        return "trajectory_single_step_displacement"
+    return None
+
+
 def _sort_aimd_why_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     order = {
         "SCF Not Converged": 0,
         "Inner SCF hit MAX_SCF": 1,
         "SCF Iterations": 2,
         "OUTER_SCF Activity": 3,
-        "Walltime Outlier": 4,
-        "Walltime Trend": 5,
-        "Step Duration": 6,
-        "Minimum Distance": 6,
+        "Minimum Distance": 4,
         "Single-Step Displacement": 7,
         "Potential Energy Spike": 8,
         "NVE Energy Drift": 9,
@@ -8753,7 +8829,6 @@ def evaluate_cp2k_aimd_health(
     diagnostics = dict(output_snapshot.get("diagnostics") or {})
     temperature_diag = dict(diagnostics.get("temperature") or {})
     energy_diag = dict(diagnostics.get("energy") or {})
-    walltime_diag = dict(diagnostics.get("walltime") or {})
     scf_diag = dict(diagnostics.get("scf") or {})
     pressure_diag = dict(diagnostics.get("pressure") or {})
     cell_diag = dict(diagnostics.get("cell") or {})
@@ -8852,45 +8927,6 @@ def evaluate_cp2k_aimd_health(
             decision = "no_output_yet"
 
     if decision == "healthy":
-        warn_ratio = _safe_float(progress_rules.get("step_slow_warn_ratio")) or 0.0
-        severe_ratio = _safe_float(progress_rules.get("step_slow_severe_ratio")) or 0.0
-        if (
-            last_step_duration is not None
-            and average_step_duration is not None
-            and average_step_duration > 0
-            and last_step_duration > 0
-        ):
-            ratio = last_step_duration / average_step_duration
-            why_items.append(
-                _why_item(
-                    "Step Duration",
-                    measured=f"{ratio:.2f}x recent average",
-                    thresholds=(
-                        f"watch >= {warn_ratio:.2f}x"
-                        + (f" · severe >= {severe_ratio:.2f}x" if severe_ratio > 0 else "")
-                    ),
-                    detail=f"latest {last_step_duration:.1f} s vs recent average {average_step_duration:.1f} s",
-                    suggestion=_priority_suggestion(
-                        (
-                            f"Reduce TIMESTEP_FS {timestep_fs:.2f} -> {max(timestep_fs / 2.0, 0.1):.2f} fs."
-                            if timestep_fs is not None and timestep_fs > 0.1
-                            else None
-                        ),
-                        (
-                            f"Increase MAX_SCF {max_scf} -> {max(max_scf + 40, 120)}."
-                            if max_scf > 0
-                            else None
-                        ),
-                        "If slow steps keep appearing, inspect SCF and trajectory together before continuing.",
-                    ),
-                    status="warning" if severe_ratio > 0 and ratio >= severe_ratio else ("watch" if warn_ratio > 0 and ratio >= warn_ratio else "healthy"),
-                )
-            )
-            if severe_ratio > 0 and ratio >= severe_ratio:
-                add_issue("warning", "The latest ionic step is much slower than the recent average.", category="progress")
-            elif warn_ratio > 0 and ratio >= warn_ratio:
-                add_issue("watch", "The latest ionic step is slower than the recent average.", category="progress")
-
         ensemble = str(live.get("ensemble") or diagnostics.get("ensemble") or "unknown").lower()
         temperature_target_k = _safe_float(live.get("temperature_target_k"))
         temperature_current_k = _safe_float(output_snapshot.get("temperature_current_k"))
@@ -8932,7 +8968,7 @@ def evaluate_cp2k_aimd_health(
                                 if timestep_fs is not None
                                 else None
                             ),
-                            "If the offset persists, inspect SCF and walltime at the same time before trusting production statistics.",
+                            "If the offset persists, inspect SCF before trusting production statistics.",
                         ),
                         status=temperature_mean_status,
                     )
@@ -8957,7 +8993,7 @@ def evaluate_cp2k_aimd_health(
                                 if timestep_fs is not None
                                 else "Reduce the MD time step."
                             ),
-                            "Check whether SCF iterations, inner MAX_SCF hits, or walltime are also rising.",
+                            "Check whether SCF iterations or inner MAX_SCF hits are also rising.",
                         ),
                         status=temperature_fluctuation_status,
                     )
@@ -9083,7 +9119,7 @@ def evaluate_cp2k_aimd_health(
                             if max_scf > 0
                             else "Increase MAX_SCF."
                         ),
-                        "Check whether the same steps also show walltime growth or trajectory degradation.",
+                        "Check whether the same steps also show trajectory degradation.",
                         "If inner-loop MAX_SCF hits remain frequent, retune OT / PRECONDITIONER.",
                     ),
                     status=inner_max_hit_status,
@@ -9150,60 +9186,9 @@ def evaluate_cp2k_aimd_health(
                                 if max_scf > 0
                                 else "Increase MAX_SCF if it is too tight."
                             ),
-                            "If OUTER_SCF remains frequent, inspect whether walltime and trajectory are degrading as well.",
+                            "If OUTER_SCF remains frequent, inspect whether the trajectory is degrading as well.",
                         ),
                         status=outer_scf_status,
-                    )
-                )
-
-        walltime_mean_s = _safe_float(walltime_diag.get("mean_s"))
-        walltime_std_s = _safe_float(walltime_diag.get("std_s"))
-        walltime_max_s = _safe_float(walltime_diag.get("max_s"))
-        walltime_max_step = _safe_int(walltime_diag.get("max_step"))
-        walltime_trend_s_per_step = _safe_float(walltime_diag.get("trend_s_per_step"))
-        walltime_outlier_status = "healthy"
-        if walltime_max_s is not None and walltime_mean_s is not None and walltime_std_s is not None:
-            outlier_limit = walltime_mean_s + (_safe_float(physics.get("walltime_outlier_sigma_multiplier")) or 5.0) * walltime_std_s
-            if walltime_max_s > outlier_limit and walltime_std_s > 0:
-                walltime_outlier_status = "warning"
-                mark_signal("walltime_outlier", walltime_outlier_status)
-                why_items.append(
-                    _why_item(
-                        "Walltime Outlier",
-                        measured=f"step {walltime_max_step or '-'} took {walltime_max_s:.2f} s",
-                        thresholds=f"severe > μ + {(_safe_float(physics.get('walltime_outlier_sigma_multiplier')) or 5.0):.1f}σ",
-                        detail="Walltime spikes usually mirror difficult SCF steps or transient node issues.",
-                        suggestion=_priority_suggestion(
-                            "Inspect the matching SCF block for that MD step.",
-                            "Check the nearby trajectory frames for unusual displacements or short contacts.",
-                            "If the same pattern repeats, treat it as an early divergence signal rather than a one-off node hiccup.",
-                        ),
-                        status=walltime_outlier_status,
-                    )
-                )
-        walltime_trend_status = "healthy"
-        if walltime_trend_s_per_step is not None:
-            if walltime_trend_s_per_step >= (_safe_float(physics.get("walltime_trend_warning_s_per_step")) or 0.1):
-                walltime_trend_status = "warning"
-            elif walltime_trend_s_per_step >= (_safe_float(physics.get("walltime_trend_watch_s_per_step")) or 0.05):
-                walltime_trend_status = "watch"
-            mark_signal("walltime_trend", walltime_trend_status)
-            if walltime_trend_status != "healthy":
-                why_items.append(
-                    _why_item(
-                        "Walltime Trend",
-                        measured=f"{walltime_trend_s_per_step:.3f} s/step",
-                        thresholds=(
-                            f"watch >= {_safe_float(physics.get('walltime_trend_watch_s_per_step')) or 0.05:.3f} s/step"
-                            f" · severe >= {_safe_float(physics.get('walltime_trend_warning_s_per_step')) or 0.1:.3f} s/step"
-                        ),
-                        detail="A steadily rising per-step walltime is usually an early divergence signal.",
-                        suggestion=_priority_suggestion(
-                            "Check whether SCF iterations or inner MAX_SCF hits are rising at the same time.",
-                            "Inspect the recent trajectory before the run collapses further.",
-                            "If both SCF and walltime trends are rising, stop early rather than waiting for a thermodynamic blow-up.",
-                        ),
-                        status=walltime_trend_status,
                     )
                 )
 
@@ -9541,10 +9526,6 @@ def evaluate_cp2k_aimd_health(
                     )
                 )
 
-        scf_and_walltime_bad = signal_levels.get("walltime_trend") in {"watch", "warning"} and (
-            signal_levels.get("scf_iterations") in {"watch", "warning"}
-            or signal_levels.get("outer_scf") in {"watch", "warning"}
-        )
         coupled_spike = (
             signal_levels.get("potential_spike") in {"watch", "warning"}
             and signal_levels.get("temperature_spike") in {"watch", "warning"}
@@ -9572,7 +9553,6 @@ def evaluate_cp2k_aimd_health(
                     "scf_not_converged",
                     "scf_iterations",
                     "outer_scf",
-                    "walltime_trend",
                     "temperature_spike",
                     "potential_spike",
                     "nve_energy_drift",
@@ -9605,9 +9585,7 @@ def evaluate_cp2k_aimd_health(
                 "Some MD steps hit MAX_SCF inside the inner SCF loop before OUTER_SCF recovery, which is an early warning that the electronic solve is under stress.",
                 category="physics",
             )
-        if scf_and_walltime_bad:
-            add_issue("warning", "SCF iterations and walltime are both worsening, which is an early sign that the trajectory is drifting toward unstable structures.", category="physics")
-        elif signal_levels.get("scf_iterations") in {"watch", "warning"} or signal_levels.get("outer_scf") in {"watch", "warning"}:
+        if signal_levels.get("scf_iterations") in {"watch", "warning"} or signal_levels.get("outer_scf") in {"watch", "warning"}:
             add_issue("watch", "SCF iterations are becoming irregular before thermodynamic observables fully fail, so the electronic solve is already under stress.", category="physics")
         if signal_levels.get("min_distance") in {"watch", "warning"} or signal_levels.get("max_displacement") in {"watch", "warning"}:
             add_issue("warning" if "warning" in {signal_levels.get("min_distance"), signal_levels.get("max_displacement")} else "watch", "Recent trajectory frames show atoms moving too close or too far in a single step, which is consistent with an unstable geometry or bad forces.", category="physics")
@@ -9677,7 +9655,7 @@ def evaluate_cp2k_aimd_health(
                                 if timestep_fs is not None
                                 else None
                             ),
-                            "If the same run also shows SCF or walltime stress, fix those first before trusting thermostat tuning alone.",
+                            "If the same run also shows SCF stress, fix that first before trusting thermostat tuning alone.",
                         ),
                         status=legacy_status,
                     )
@@ -9768,6 +9746,25 @@ def evaluate_cp2k_aimd_health(
             reasons.append("AIMD ionic steps are progressing normally.")
             decision = "healthy"
 
+    why_items = _sort_aimd_why_items(why_items)
+    diagnostic_entries = []
+    for item in why_items:
+        title = str(item.get("title") or "").strip()
+        diag_id = _aimd_diagnostic_id_for_why_item(title)
+        status = str(item.get("status") or "healthy")
+        if not diag_id or status == "healthy":
+            continue
+        diagnostic_entries.append(
+            _aimd_diag_entry(
+                diag_id,
+                status=status,
+                summary=str(item.get("measured") or title),
+                evidence=str(item.get("thresholds") or "").strip() or None,
+                conclusion=str(item.get("detail") or "").strip() or None,
+                suggestion=str(item.get("suggestion") or "").strip() or None,
+            )
+        )
+    diagnostics = _build_aimd_diagnostics(diagnostics, diagnostic_entries)
     recommendation = _recommendation_for_health_state(decision, issue_categories)
     return {
         "health_state": decision,
@@ -9780,7 +9777,7 @@ def evaluate_cp2k_aimd_health(
         "estimated_remaining_seconds": estimated_remaining_seconds,
         "estimated_total_runtime_seconds": estimated_total_runtime_seconds,
         "estimated_core_hours": estimated_core_hours,
-        "why_items": _sort_aimd_why_items(why_items),
+        "why_items": why_items,
         "diagnostics": diagnostics,
         "health_message": _derive_health_message(recommendation, reasons),
     }
@@ -10349,8 +10346,10 @@ def _needs_cp2k_detail_backfill(run: RunRecord) -> bool:
             return True
         if not isinstance(live.get("aimd_diagnostics"), dict) or not live.get("aimd_diagnostics"):
             return True
-        scf_diag = (live.get("aimd_diagnostics") or {}).get("scf") if isinstance(live.get("aimd_diagnostics"), dict) else {}
-        if isinstance(scf_diag, dict) and _safe_int(scf_diag.get("points")) > 0 and scf_diag.get("iteration_mean") is None:
+        electronic = live.get("electronic_progress") if isinstance(live.get("electronic_progress"), dict) else {}
+        scf_cycle_count = _safe_int(_coalesce_present(live.get("scf_cycle_count"), electronic.get("scf_cycle_count")))
+        scf_iteration_mean = _safe_float(_coalesce_present(live.get("scf_iteration_mean"), electronic.get("scf_iteration_mean")))
+        if scf_cycle_count > 0 and scf_iteration_mean is None:
             return True
     return not bool(health_decision)
 
@@ -10484,7 +10483,7 @@ def _evaluate_non_aimd_spec_health(
                     reason = "OT density changes are oscillating, which is consistent with DIIS subspace instability."
                     suggestion = _priority_suggestion(
                         f"Switch OT MINIMIZER {ot_minimizer or 'DIIS'} -> CG.",
-                        f"Retune PRECONDITIONER {ot_preconditioner or '-'} before spending more walltime.",
+                        f"Retune PRECONDITIONER {ot_preconditioner or '-'} before committing more compute.",
                         "If this is a small-gap case, add a modest ENERGY_GAP.",
                     )
                 elif scf_diag_mode == "ot_density_stagnation":
@@ -10501,7 +10500,7 @@ def _evaluate_non_aimd_spec_health(
                     suggestion = _priority_suggestion(
                         f"Retune PRECONDITIONER {ot_preconditioner or '-'} first.",
                         f"If OT MINIMIZER is {ot_minimizer or 'DIIS'}, try CG for robustness.",
-                        "Only keep spending walltime if the ionic trajectory is otherwise healthy.",
+                        "Only keep pushing this solve if the ionic trajectory is otherwise healthy.",
                     )
             elif scf_method == "diag":
                 if scf_diag_mode == "diag_charge_sloshing":
@@ -10525,7 +10524,7 @@ def _evaluate_non_aimd_spec_health(
                     reason = "Diagonalization SCF is oscillatory but still damping toward convergence."
                     suggestion = _priority_suggestion(
                         "This is often acceptable, but reduce ALPHA if the oscillation amplitude stays large.",
-                        "Keep watching whether walltime and ionic stability also degrade.",
+                        "Keep watching whether ionic stability also degrades.",
                     )
                 elif scf_diag_mode == "diag_slow" or scf_outliers > 0:
                     title = "DIAG Slow Convergence"
@@ -10624,7 +10623,7 @@ def _evaluate_non_aimd_spec_health(
                     detail="Occasional OUTER_SCF use can be acceptable, but repeated triggering means the inner solve is under-configured for the current structures.",
                     suggestion=_priority_suggestion(
                         "Increase inner MAX_SCF first.",
-                        "Then retune OT / mixing parameters before letting walltime grow further.",
+                        "Then retune OT / mixing parameters before letting the cost grow further.",
                     ),
                     status="watch",
                 )
@@ -10646,7 +10645,7 @@ def _evaluate_non_aimd_spec_health(
                     thresholds="late-window SCF mean rises above the stabilized baseline with a positive late slope",
                     detail="Early GEO_OPT steps can be electronically harder. The warning here is specifically that SCF effort rises again after the optimization should already be settling.",
                     suggestion=_priority_suggestion(
-                        "Inspect the late-step structures and forces before spending more walltime.",
+                        "Inspect the late-step structures and forces before spending more compute.",
                         "If the geometry is bouncing, reduce TRUST_RADIUS / MAX_STEP_SIZE or switch the optimizer.",
                         "If only SCF gets harder, retune the electronic setup from the last stable structure.",
                     ),
@@ -10898,7 +10897,7 @@ def _evaluate_non_aimd_spec_health(
                     thresholds="all expected displacements and 3N frequencies must be present after completion",
                     detail="Finite-difference frequencies need a complete Hessian build. A clean program end does not help if the displacement set is incomplete.",
                     suggestion=_priority_suggestion(
-                        "Increase walltime and rerun the full vibrational job.",
+                        "Rerun the full vibrational job with a larger runtime budget.",
                         "If the run repeatedly stops at similar progress, check memory and replica parallelism as well.",
                     ),
                     status="warning",
