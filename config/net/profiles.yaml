@@ -43,3 +43,20 @@ profiles:
     connect:
       socks_proxy_host: 127.0.0.1
       socks_proxy_port: 1081
+
+  hillstone_app:
+    kind: vpn
+    backend: gui_app
+    app_name: Hillstone Secure Connect
+    app_path: /Applications/Hillstone Secure Connect.app
+    allow_isolation: false
+    process_names:
+      - HillstoneSecureConnect
+      - HillstoneSecureConnectService
+    portal_domains:
+      - hpc.example.org
+    resource_ips: []
+    resource_cidrs: []
+    keychain_service: null
+    keychain_account: null
+    connect: {}

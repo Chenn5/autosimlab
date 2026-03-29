@@ -235,6 +235,44 @@ python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py doctor
 python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py stop-all
 ```
 
+如果你想保留“docker compose 版 Hillstone”和“原生 macOS App 版 Hillstone”两条路，推荐在真实机器配置里同时保留两个 profile：
+
+- `hillstone`：docker compose-backed SCVPN，走本地 `127.0.0.1:1081` socks5
+- `hillstone_app`：原生 `Hillstone Secure Connect.app`
+
+然后只通过 target 的 `vpn_profile` 做切换。例如：
+
+```yaml
+targets:
+  gengzi:
+    vpn_profile: hillstone
+```
+
+需要回退到原生 App 时，把它改成：
+
+```yaml
+targets:
+  gengzi:
+    vpn_profile: hillstone_app
+```
+
+推荐切换步骤：
+
+1. 先停掉当前模式
+
+```bash
+python3 scripts/autosimlab-net down hillstone
+python3 scripts/autosimlab-net down hillstone_app --force
+```
+
+2. 修改真实机器配置：
+
+- `~/Library/Application Support/autosimlab/config/net/targets.yaml`
+
+3. compose 模式就用 `AutoSimLab Local Testing.app` 或 `hillstone_ctl.py up` 重启测试；原生 App 模式就先打开 `Hillstone Secure Connect.app` 再启动 AutoSimLab
+
+这套切换方式的好处是：target 名、SSH alias、提交流程都不用改，只切换 VPN backend。
+
 ### 3. 查看资源与打开看板
 
 ```bash

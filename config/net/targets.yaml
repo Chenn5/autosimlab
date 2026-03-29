@@ -48,6 +48,8 @@ targets:
   cluster_slurm_gpu:
     kind: hpc
     vpn_profile: hillstone
+    # Switch this to `hillstone_app` if you want to fall back to the native
+    # macOS Hillstone Secure Connect app instead of the docker compose backend.
     scheduler: slurm
     submit_root: ~/autosimlab-runs/cluster_slurm_gpu
     description: Example Slurm GPU cluster
