@@ -1,0 +1,4 @@
+interface:
+  display_name: "AutoSimLab Hillstone"
+  short_description: "Control Hillstone Docker SCVPN on/off for AutoSimLab"
+  default_prompt: "Use $autosimlab-hillstone to connect, disconnect, inspect, or fully stop Hillstone-related AutoSimLab sessions."

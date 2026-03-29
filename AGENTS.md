@@ -11,8 +11,12 @@
   - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
   - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, including dashboard-side queue/ppn/walltime edits, retry mode changes, restart/WFN selection, and manually confirmed `input.inp` overrides, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
+  - run detail and retry workflows are attempt-aware: the CLI can target a specific attempt via `--attempt-index`, and the dashboard run detail can analyze, delete, and restore local attempts while preserving per-attempt restart/final-sync history
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
-  - EasyConnect operator flow can be app-backed or docker compose-backed; in the compose-backed path `ensure` starts the backend and opens the local web login page, while `down` explicitly tears the compose stack down
+  - EasyConnect operator flow can be app-backed or docker compose-backed; in the compose-backed path `ensure` starts the backend and opens the local web login page, while `down` stops the compose containers without deleting Docker images or tearing down the compose project, and `down --force` maps to an immediate stop timeout for the compose backend
+  - Hillstone now also supports a docker compose-backed SCVPN path; in the compose-backed path `ensure` starts the backend, target probes can run through the configured local SOCKS5 endpoint, and `down` stops the compose containers without deleting Docker images or tearing down the compose project
+  - repo-local EasyConnect helper flow is available under `skills/autosimlab-easyconnect/`; `easyconnect_ctl.py up` starts the shared `easyconnect` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
+  - Docker EasyConnect / Hillstone migration remains `export_app_support_config.command -> deploy_mac.command/update_mac.command`, but that archive is config-only; operators still need Docker Desktop plus the relevant compose project restored separately, and it does not include `runs.sqlite3` or local run workspaces
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
@@ -23,6 +27,8 @@
   - `python3 scripts/autosimlab ...`
 - Network / VPN CLI:
   - `python3 scripts/autosimlab-net ...`
+- EasyConnect helper:
+  - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py ...`
 - Local dashboard launcher:
   - `./AutoSimLab Local Testing.command`
   - `./AutoSimLab Local Testing.app`
@@ -43,6 +49,12 @@ Useful commands:
 - `python3 scripts/autosimlab-net ensure <target> --timeout <seconds>`
 - `python3 scripts/autosimlab-net down`
 - `python3 scripts/autosimlab-net down [name] --force`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py up`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py up --target <target>`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py down`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py down --force`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py doctor`
+- `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py stop-all`
 - `python3 scripts/autosimlab login <target>`
 - `python3 scripts/autosimlab login <target> --account <account> --dry-run -- <ssh args>`
 - `python3 scripts/autosimlab submit <target> -- <scheduler args>`
@@ -68,13 +80,16 @@ Useful commands:
 - `python3 scripts/autosimlab run list --status queued,running --software cp2k`
 - `python3 scripts/autosimlab run show <run_id>`
 - `python3 scripts/autosimlab run show <run_id> --json`
+- `python3 scripts/autosimlab run show <run_id> --attempt-index <n>`
 - `python3 scripts/autosimlab run approve <run_id> --action submit`
-- `python3 scripts/autosimlab run approve <run_id> --action retry --note <note>`
+- `python3 scripts/autosimlab run approve <run_id> --action retry --note <note> --attempt-index <n>`
 - `python3 scripts/autosimlab run cancel <run_id>`
 - `python3 scripts/autosimlab run retry <run_id> --note <note>`
 - `python3 scripts/autosimlab run retry <run_id> --queue <queue> --ppn <ppn> --walltime <walltime> --retry-action-type <resume_exact|resume_warm|rerun_fresh>`
-- `python3 scripts/autosimlab run retry <run_id> --restart-file <restart_file> --wfn-file <wfn_file>`
-- `python3 scripts/autosimlab run retry-withdraw <run_id> --note <note>`
+- `python3 scripts/autosimlab run retry <run_id> --attempt-index <n> --restart-file <restart_file> --resume-step <step> --wfn-file <wfn_file>`
+- `python3 scripts/autosimlab run retry-withdraw <run_id> --note <note> --attempt-index <n>`
+- `python3 scripts/autosimlab run analyze <run_id>`
+- `python3 scripts/autosimlab run analyze <run_id> --attempt-index <n>`
 - `python3 scripts/autosimlab run poll [run_id]`
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`

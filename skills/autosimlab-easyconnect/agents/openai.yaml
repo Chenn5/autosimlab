@@ -1,0 +1,4 @@
+interface:
+  display_name: "AutoSimLab EasyConnect"
+  short_description: "Control EasyConnect on/off for AutoSimLab"
+  default_prompt: "Use $autosimlab-easyconnect to connect, disconnect, inspect, or fully stop EasyConnect-related AutoSimLab sessions."

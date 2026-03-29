@@ -26,17 +26,20 @@ profiles:
 
   hillstone:
     kind: vpn
-    backend: gui_app
-    app_name: Hillstone Secure Connect
-    app_path: /Applications/Hillstone Secure Connect.app
-    allow_isolation: false
-    process_names:
-      - HillstoneSecureConnect
-      - HillstoneSecureConnectService
+    backend: docker_compose
+    docker_bin: /Applications/Docker.app/Contents/Resources/bin/docker
+    compose_project_dir: ~/hillstone-docker
+    compose_file: ~/hillstone-docker/compose.yaml
+    compose_env_file: ~/hillstone-docker/.env
+    compose_service: scvpn
+    allow_isolation: true
+    process_names: []
     portal_domains:
       - hpc.example.org
     resource_ips: []
     resource_cidrs: []
     keychain_service: null
     keychain_account: null
-    connect: {}
+    connect:
+      socks_proxy_host: 127.0.0.1
+      socks_proxy_port: 1081

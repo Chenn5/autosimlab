@@ -1,6 +1,8 @@
+import socket
+import threading
 from pathlib import Path
 
-from autosimlab.models import AppConfig, CommandResult, Profile
+from autosimlab.models import AppConfig, CommandResult, Probe, Profile
 from autosimlab.vpn import DockerComposeBackend, build_backend
 
 
@@ -52,7 +54,7 @@ class ComposeRunner:
                 )
             else:
                 result = CommandResult(returncode=0, stdout="", stderr="")
-        elif command[:2] == ["/opt/docker/bin/docker", "compose"] and command[-1:] == ["down"]:
+        elif command[:2] == ["/opt/docker/bin/docker", "compose"] and "stop" in command:
             result = CommandResult(returncode=0, stdout="", stderr="")
         elif command[:2] == ["/bin/echo", "ok"]:
             result = CommandResult(returncode=0, stdout="ok\n", stderr="")
@@ -77,6 +79,68 @@ def _profile(**connect):
         compose_service="easyconnect",
         connect=connect,
     )
+
+
+class Socks5ProbeServer:
+    def __init__(self) -> None:
+        self._ready = threading.Event()
+        self._stop = threading.Event()
+        self.request: tuple[str, int] | None = None
+        self.port = 0
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+
+    def _recv_exact(self, conn: socket.socket, size: int) -> bytes:
+        chunks: list[bytes] = []
+        remaining = size
+        while remaining > 0:
+            chunk = conn.recv(remaining)
+            if not chunk:
+                raise OSError("unexpected EOF")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
+    def _serve(self) -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            self.port = server.getsockname()[1]
+            self._ready.set()
+            server.settimeout(0.1)
+            while not self._stop.is_set():
+                try:
+                    conn, _addr = server.accept()
+                except TimeoutError:
+                    continue
+                with conn:
+                    conn.settimeout(1.0)
+                    self._recv_exact(conn, 3)
+                    conn.sendall(b"\x05\x00")
+                    header = self._recv_exact(conn, 4)
+                    atyp = header[3]
+                    if atyp == 0x01:
+                        host = socket.inet_ntoa(self._recv_exact(conn, 4))
+                    elif atyp == 0x03:
+                        length = self._recv_exact(conn, 1)[0]
+                        host = self._recv_exact(conn, length).decode("idna")
+                    elif atyp == 0x04:
+                        host = socket.inet_ntop(socket.AF_INET6, self._recv_exact(conn, 16))
+                    else:
+                        raise AssertionError(f"Unexpected SOCKS5 address type: {atyp}")
+                    port = int.from_bytes(self._recv_exact(conn, 2), "big")
+                    self.request = (host, port)
+                    conn.sendall(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + (0).to_bytes(2, "big"))
+                    return
+
+    def __enter__(self) -> "Socks5ProbeServer":
+        self._thread.start()
+        self._ready.wait(timeout=1.0)
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self._stop.set()
+        self._thread.join(timeout=1.0)
 
 
 def test_build_backend_returns_docker_compose_backend() -> None:
@@ -121,15 +185,26 @@ def test_docker_compose_backend_status_falls_back_to_named_container() -> None:
     assert ["/opt/docker/bin/docker", "inspect", "-f", "{{.State.Status}}", "easyconnect"] in runner.commands
 
 
-def test_docker_compose_backend_down_stops_stack() -> None:
+def test_docker_compose_backend_down_stops_containers() -> None:
     runner = ComposeRunner()
     profile = _profile()
 
     backend = DockerComposeBackend(runner)
     actions = backend.down(profile)
 
-    assert any(command[-1:] == ["down"] for command in runner.commands)
-    assert actions == ["Stopped docker compose backend for easyconnect"]
+    assert any("stop" in command for command in runner.commands)
+    assert not any(command[-1:] == ["down"] for command in runner.commands)
+    assert actions == ["Stopped docker compose containers for easyconnect"]
+
+
+def test_docker_compose_backend_down_force_uses_zero_timeout() -> None:
+    runner = ComposeRunner()
+    profile = _profile()
+
+    backend = DockerComposeBackend(runner)
+    backend.down(profile, force=True)
+
+    assert any(command[-3:] == ["stop", "-t", "0"] for command in runner.commands)
 
 
 def test_docker_compose_backend_up_prefers_login_command() -> None:
@@ -166,3 +241,21 @@ def test_docker_compose_backend_up_recovers_from_compose_conflict_by_starting_na
     assert any(command[-2:] == ["up", "-d"] for command in runner.commands)
     assert ["/opt/docker/bin/docker", "start", "easyconnect"] in runner.commands
     assert "Started existing docker container easyconnect" in actions
+
+
+def test_docker_compose_backend_status_can_probe_target_via_socks5_proxy() -> None:
+    runner = ComposeRunner(running_services=("easyconnect",))
+    with Socks5ProbeServer() as proxy:
+        profile = _profile(
+            socks_proxy_host="127.0.0.1",
+            socks_proxy_port=proxy.port,
+        )
+        profile.probes = [Probe(host="login.cluster.internal", port=22, kind="ssh")]
+
+        backend = DockerComposeBackend(runner)
+        status = backend.status(profile)
+
+    assert status.app_running is True
+    assert status.tunnel_ready is True
+    assert proxy.request == ("login.cluster.internal", 22)
+    assert f"Target probes run through SOCKS5 proxy 127.0.0.1:{proxy.port}" in status.notes

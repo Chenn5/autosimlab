@@ -59,6 +59,96 @@ def ssh_service_probe(runner: CommandRunner, host: str, port: int, timeout: floa
     return ReachabilityResult(host=host, port=port, reachable=False, error=message)
 
 
+SOCKS5_REPLY_MESSAGES = {
+    0x01: "general SOCKS5 server failure",
+    0x02: "SOCKS5 connection not allowed by ruleset",
+    0x03: "SOCKS5 network unreachable",
+    0x04: "SOCKS5 host unreachable",
+    0x05: "SOCKS5 connection refused by destination host",
+    0x06: "SOCKS5 TTL expired",
+    0x07: "SOCKS5 command not supported",
+    0x08: "SOCKS5 address type not supported",
+}
+
+
+def _recv_exact(sock: socket.socket, size: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = size
+    while remaining > 0:
+        chunk = sock.recv(remaining)
+        if not chunk:
+            raise OSError("unexpected EOF from SOCKS5 proxy")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
+def _socks5_address(host: str) -> bytes:
+    try:
+        parsed = ipaddress.ip_address(host)
+    except ValueError:
+        encoded = host.encode("idna")
+        if len(encoded) > 255:
+            raise OSError(f"SOCKS5 target host is too long: {host}")
+        return bytes((0x03, len(encoded))) + encoded
+    if parsed.version == 4:
+        return b"\x01" + parsed.packed
+    return b"\x04" + parsed.packed
+
+
+def _read_socks5_bound_address(sock: socket.socket, atyp: int) -> None:
+    if atyp == 0x01:
+        _recv_exact(sock, 4)
+    elif atyp == 0x04:
+        _recv_exact(sock, 16)
+    elif atyp == 0x03:
+        domain_length = _recv_exact(sock, 1)[0]
+        _recv_exact(sock, domain_length)
+    else:
+        raise OSError(f"unsupported SOCKS5 bound address type: {atyp}")
+    _recv_exact(sock, 2)
+
+
+def socks5_tcp_probe(
+    proxy_host: str,
+    proxy_port: int,
+    host: str,
+    port: int,
+    timeout: float,
+) -> ReachabilityResult:
+    if _is_placeholder(host) or _is_placeholder(proxy_host):
+        return ReachabilityResult(
+            host=host,
+            port=port,
+            reachable=False,
+            error="placeholder host; update config/net/targets.yaml or profiles.yaml",
+        )
+
+    try:
+        with socket.create_connection((proxy_host, proxy_port), timeout=timeout) as sock:
+            sock.settimeout(timeout)
+            sock.sendall(b"\x05\x01\x00")
+            greeting = _recv_exact(sock, 2)
+            if greeting != b"\x05\x00":
+                if len(greeting) == 2 and greeting[0] == 0x05:
+                    raise OSError(f"SOCKS5 proxy does not support auth method 0x{greeting[1]:02x}")
+                raise OSError("invalid SOCKS5 greeting response")
+
+            request = b"\x05\x01\x00" + _socks5_address(host) + int(port).to_bytes(2, "big")
+            sock.sendall(request)
+            header = _recv_exact(sock, 4)
+            version, reply_code, _reserved, atyp = header
+            if version != 0x05:
+                raise OSError(f"invalid SOCKS5 reply version: {version}")
+            if reply_code != 0x00:
+                message = SOCKS5_REPLY_MESSAGES.get(reply_code, f"SOCKS5 proxy reply 0x{reply_code:02x}")
+                raise OSError(message)
+            _read_socks5_bound_address(sock, atyp)
+            return ReachabilityResult(host=host, port=port, reachable=True)
+    except OSError as exc:
+        return ReachabilityResult(host=host, port=port, reachable=False, error=str(exc))
+
+
 def _list_interfaces(runner: CommandRunner) -> list[str]:
     result = runner.run(["ifconfig", "-l"])
     if result.returncode != 0:
@@ -207,6 +297,20 @@ class GuiAppBackend(VPNBackend):
 
 
 class DockerComposeBackend(VPNBackend):
+    def _proxy_endpoint(self, profile: Profile) -> tuple[str, int] | None:
+        proxy_host = str(profile.connect.get("socks_proxy_host") or "").strip()
+        proxy_port = profile.connect.get("socks_proxy_port")
+        if not proxy_host or proxy_port in (None, ""):
+            return None
+        return proxy_host, int(proxy_port)
+
+    def _run_probe_with_profile(self, profile: Profile, probe: Probe) -> ReachabilityResult:
+        proxy = self._proxy_endpoint(profile)
+        if proxy is None:
+            return self._run_probe(probe)
+        proxy_host, proxy_port = proxy
+        return socks5_tcp_probe(proxy_host, proxy_port, probe.host, probe.port, probe.timeout)
+
     def _launch_login(self, profile: Profile) -> list[str]:
         actions: list[str] = []
         login_command = profile.connect.get("login_command")
@@ -303,18 +407,23 @@ class DockerComposeBackend(VPNBackend):
     def status(self, profile: Profile, target: Target | None = None) -> ProfileStatus:
         routes = _routes_by_utun(self.runner)
         candidate_utuns = list(routes)
-        probes = [self._run_probe(probe) for probe in _merge_probes(profile, target)]
+        probes = [self._run_probe_with_profile(profile, probe) for probe in _merge_probes(profile, target)]
         backend_running = self._service_running(profile)
         stored_credentials = has_secret(self.runner, profile.keychain_service, profile.keychain_account)
         tunnel_ready = any(item.reachable for item in probes)
         notes: list[str] = []
         login_url = str(profile.connect.get("login_url") or "").strip()
+        proxy = self._proxy_endpoint(profile)
         if any(_is_placeholder(probe.host) for probe in probes):
             notes.append("Placeholder hosts detected; edit config/net/*.yaml before trusting readiness")
         if login_url:
             notes.append(f"Login portal: {login_url}")
+        if proxy is not None:
+            notes.append(f"Target probes run through SOCKS5 proxy {proxy[0]}:{proxy[1]}")
         if backend_running:
-            notes.append("Compose backend is running; reopen the login portal if you need to reauthenticate")
+            notes.append(
+                "Compose backend is running; rerun the configured login flow or inspect the container if you need to reauthenticate"
+            )
         return ProfileStatus(
             profile=profile.name,
             backend=profile.backend,
@@ -344,11 +453,11 @@ class DockerComposeBackend(VPNBackend):
         return actions
 
     def down(self, profile: Profile, force: bool = False) -> list[str]:
-        command = self._compose_command(profile, "down")
+        command = self._compose_command(profile, "stop")
         if force:
-            command.append("--remove-orphans")
+            command.extend(["-t", "0"])
         self.runner.run(command, check=True)
-        return [f"Stopped docker compose backend for {profile.name}"]
+        return [f"Stopped docker compose containers for {profile.name}"]
 
 
 def build_backend(config: AppConfig, runner: CommandRunner, profile_name: str) -> VPNBackend:

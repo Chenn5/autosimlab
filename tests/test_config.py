@@ -135,6 +135,53 @@ def test_load_config_parses_docker_compose_backend(tmp_path: Path, monkeypatch) 
     assert profile.connect["login_url"] == "https://127.0.0.1:54530"
 
 
+def test_load_config_parses_hillstone_socks_compose_backend(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    profiles_path = tmp_path / "profiles.yaml"
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "hillstone": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "docker_bin": "~/Applications/DockerBin/docker",
+                        "compose_project_dir": "~/hillstone-docker",
+                        "compose_file": "~/hillstone-docker/compose.yaml",
+                        "compose_env_file": "~/hillstone-docker/.env",
+                        "compose_service": "scvpn",
+                        "connect": {
+                            "socks_proxy_host": "127.0.0.1",
+                            "socks_proxy_port": 1080,
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    targets_path = tmp_path / "targets.yaml"
+    targets_path.write_text(yaml.safe_dump({"targets": {}}), encoding="utf-8")
+    monitoring_path = tmp_path / "monitoring.yaml"
+    monitoring_path.write_text(yaml.safe_dump({"profiles": {}}), encoding="utf-8")
+
+    config = load_config(profiles_path=profiles_path, targets_path=targets_path, monitoring_path=monitoring_path)
+    profile = config.profile("hillstone")
+
+    assert profile.backend == "docker_compose"
+    assert profile.docker_bin == home / "Applications" / "DockerBin" / "docker"
+    assert profile.compose_project_dir == home / "hillstone-docker"
+    assert profile.compose_file == home / "hillstone-docker" / "compose.yaml"
+    assert profile.compose_env_file == home / "hillstone-docker" / ".env"
+    assert profile.compose_service == "scvpn"
+    assert profile.connect["socks_proxy_host"] == "127.0.0.1"
+    assert profile.connect["socks_proxy_port"] == 1080
+
+
 def test_state_store_migrates_legacy_app_support_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("autosimlab.system.APP_SUPPORT_ROOT", tmp_path)
     legacy_path = tmp_path / "netbroker" / "state.json"

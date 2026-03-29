@@ -147,10 +147,92 @@ python3 scripts/autosimlab-net doctor
 python3 scripts/autosimlab-net ensure <target>
 ```
 
-如果 `easyconnect` 配成 docker compose backend，`ensure` 会负责执行 `docker compose up -d`。推荐给 `easyconnect` 配一个 `login_command`，例如 `~/easyconnect-docker/easyconnect-vnc.command`，直接打开容器里的 EasyConnect 客户端 VNC 窗口进行登录。关闭 VNC 窗口不会停止后端；需要结束 VPN backend 时，显式执行：
+如果 `easyconnect` 或 `hillstone` 配成 docker compose backend，`ensure` 会负责执行 `docker compose up -d`。
+
+对于 `easyconnect`，推荐配一个 `login_command`，例如 `~/easyconnect-docker/easyconnect-vnc.command`，直接打开容器里的 EasyConnect 客户端 VNC 窗口进行登录。关闭 VNC 窗口不会停止后端；需要结束 VPN backend 时，显式执行：
 
 ```bash
 python3 scripts/autosimlab-net down easyconnect
+```
+
+这里的 `down` 对 compose-backed EasyConnect 会执行“停容器”语义，不会删除 Docker image，也不会拆掉 compose 工程；下次 `ensure` 仍可直接复用。
+
+对于 `hillstone`，仓库 sample profile 现在按 Docker 镜像 `caobei2013/docker-hillstone-scvpn-client:latest` 的 `scvpn` compose 服务来约定，默认通过本地 `127.0.0.1:1081` 的 socks5 代理做 target 可达性探测。这里特意让它避开常见的 EasyConnect `1080`。推荐把 compose 工程放在 `~/hillstone-docker`，并至少保留：
+
+- `compose.yaml`
+- `.env`
+
+一个最小 `compose.yaml` 可以写成：
+
+```yaml
+services:
+  scvpn:
+    image: caobei2013/docker-hillstone-scvpn-client:latest
+    container_name: scvpn
+    privileged: true
+    restart: always
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "127.0.0.1:1081:1080"
+    env_file:
+      - .env
+```
+
+对应的 `.env` 至少需要：
+
+```bash
+VPN_SERVER=your-vpn-host-or-ip
+VPN_PORT=443
+VPN_USER=your-username
+VPN_PASS=your-password
+```
+
+如果 target 走的是这个 socks5-backed Hillstone profile，请把对应的 `ssh_alias` 配成通过本地 socks5 出站，例如：
+
+```sshconfig
+Host cluster-slurm-gpu
+  HostName login.cluster.example.org
+  User your-user
+  ProxyCommand /usr/bin/nc -x 127.0.0.1:1081 -X 5 %h %p
+```
+
+显式关闭 Hillstone compose backend 时，用：
+
+```bash
+python3 scripts/autosimlab-net down hillstone
+```
+
+这一步同样只停止容器，不会删除 Docker image 或 compose 配置。
+
+如果你想把 EasyConnect 的开关动作单独交给 Codex 处理，仓库里提供了独立 skill：
+
+- `skills/autosimlab-easyconnect/SKILL.md`
+
+它把“只关闭 EasyConnect”和“运行 `Stop AutoSimLab.command` 停整套会话”明确区分开了，并附带了一个固定入口：
+
+```bash
+python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py up
+python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py up --target <target>
+python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py down
+python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py doctor
+python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py stop-all
+```
+
+其中 `up` 默认只负责拉起共享的 `easyconnect` VPN；只有 `up --target <target>` 才会额外做某个集群的 `ensure` 可达性检查。
+
+Hillstone 也提供了对齐的固定入口：
+
+- `skills/autosimlab-hillstone/SKILL.md`
+
+```bash
+python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py up
+python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py up --target <target>
+python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py down
+python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py doctor
+python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py stop-all
 ```
 
 ### 3. 查看资源与打开看板
@@ -168,15 +250,15 @@ python3 scripts/autosimlab dashboard-session --open
 ```
 
 本地使用时，也可以直接双击仓库根目录里的 `AutoSimLab Local Testing.app` 或 `AutoSimLab Local Testing.command`。
-这个 launcher 默认会在网页空闲约 10 分钟后关闭 VPN，但保留 dashboard 服务常驻；如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。可通过 `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
+这个 launcher 默认会在网页空闲约 10 分钟后关闭 VPN，但保留 dashboard 服务常驻；如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。对于 compose-backed VPN backend，这一步会停止容器，但不会删除 Docker image。可通过 `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
 
 远程访问时，可以双击 `AutoSimLab Remote Access.app` 或 `AutoSimLab Remote Access.command`。
-它会绑定到 Tailscale 地址，并同时提供桌面版 `/` 和移动版 `/mobile` 页面；空闲约 10 分钟后会关闭 VPN，但保留服务常驻。如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。可通过 `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
+它会绑定到 Tailscale 地址，并同时提供桌面版 `/` 和移动版 `/mobile` 页面；空闲约 10 分钟后会关闭 VPN，但保留服务常驻。如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。对于 compose-backed VPN backend，这一步会停止容器，但不会删除 Docker image。可通过 `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
 如果要把 `.app` 拖到“应用程序”，建议先在该机器上运行一次 `./deploy_mac.command`，它会把当前 checkout 路径写入 launcher app；如果之后仓库路径变了，重新跑一次 deploy 再重新拖拽即可。
 
 如果你想把当前 checkout 启动的 dashboard / worker / launcher 一次性全部停掉，可以直接双击 `Stop AutoSimLab.command`。
 
-这个停止脚本会只针对当前仓库 checkout 查找进程，并顺手执行一次 `python3 scripts/autosimlab-net down`。
+这个停止脚本会只针对当前仓库 checkout 查找进程，并顺手执行一次 `python3 scripts/autosimlab-net down`。如果 VPN 走 docker compose backend，这里只会停止容器，不会删除 Docker image。
 
 ### 4. 准备提交与 automation run
 
@@ -224,7 +306,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 
 下面这组脚本默认假设你已经手动完成了这些前置条件：
 
-- GUI VPN 软件已安装并能正常登录
+- GUI VPN 软件已安装并能正常登录，或者 compose-backed VPN 工程已恢复并可启动
 - `~/.ssh` 已迁移并能登录目标 HPC
 - GitHub 授权已完成，仓库可正常 `clone / pull / push`
 
@@ -290,6 +372,84 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
   --run-doctor
 ```
 
+### 4. Docker VPN backend 迁移 checklist
+
+如果 `easyconnect` 或 `hillstone` 走的是 `docker compose` backend，那么迁移时要区分“导入 AutoSimLab 本机配置”和“重建 Docker / VPN 容器运行环境”这两件事。
+
+先说结论：
+
+- 新 Mac 需要先安装并启动一次 Docker Desktop，确保 `docker compose` 可用
+- `export_app_support_config.command` / `deploy_mac.command` / `update_mac.command` 这三条链路仍然可继续使用
+- 但导出包只包含 `~/Library/Application Support/autosimlab/config/net` 下的三份 YAML，不会自动带上 Docker Desktop、本地镜像/容器、`~/easyconnect-docker` / `~/hillstone-docker` 目录、Keychain 凭据，也不会带上 `runs.sqlite3` 或本地 run 工作区
+
+建议按下面顺序迁移。
+
+旧 Mac：
+
+- 执行 `./export_app_support_config.command`
+- 迁移 `~/.ssh`
+- 迁移 compose 工程目录；默认示例路径是 `~/easyconnect-docker` 或 `~/hillstone-docker`
+- 确认 compose 目录里至少还在：
+  - `compose.yaml`
+  - `.env`
+  - `easyconnect-vnc.command`（仅 EasyConnect 需要）
+- 如果你的 compose 目录不在示例路径，记下旧路径
+
+新 Mac 前置：
+
+- 安装 Docker Desktop
+- 至少启动一次 Docker Desktop
+- clone 本仓库到准备长期保留的位置
+- 恢复 `~/.ssh`
+- 恢复 compose 工程目录；最省心的做法是仍然放在示例路径
+- 把旧 Mac 导出的 `autosimlab-config-...tar.gz` 拷到新 Mac
+
+新 Mac 首次部署：
+
+```bash
+./deploy_mac.command \
+  --config-archive ~/Desktop/autosimlab-config-my-mac-20260317-120000.tar.gz \
+  --install-worker \
+  --run-doctor
+```
+
+如果新 Mac 上的 compose 路径和旧机不一样，部署后请检查并更新：
+
+- `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
+
+尤其确认这些字段仍然指向正确位置：
+
+- `docker_bin`
+- `compose_project_dir`
+- `compose_file`
+- `compose_env_file`
+- `compose_service`
+- `connect.login_command`（EasyConnect）
+- `connect.socks_proxy_host` / `connect.socks_proxy_port`（Hillstone）
+
+首次验证：
+
+```bash
+python3 scripts/autosimlab-net doctor
+python3 scripts/autosimlab-net ensure <target>
+```
+
+如果需要显式关闭 compose backend：
+
+```bash
+python3 scripts/autosimlab-net down easyconnect
+python3 scripts/autosimlab-net down hillstone
+```
+
+这一步同样只停止容器，不会删除 Docker image 或 compose 配置。
+
+迁移完成后，后续维护方式不变：
+
+- 旧 Mac 导出配置：`./export_app_support_config.command`
+- 新 Mac 首次部署：`./deploy_mac.command --config-archive ... --install-worker --run-doctor`
+- 日常更新：`./update_mac.command`
+- 更新时顺手同步最新配置：`./update_mac.command --config-archive ... --run-doctor`
+
 ## 当前 live monitor 开发重点
 
 当前仓库不是在追求“把所有功能都铺满”，而是在优先做对 live monitor 最关键的事情：
@@ -304,7 +464,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 ## 当前设计边界
 
 - 现在仍以 macOS 本地控制端为前提
-- 网络接入层当前围绕 GUI VPN 工作
+- 网络接入层当前围绕 GUI VPN 与 docker compose-backed VPN backend 工作
 - 调度器快照当前支持 PBS / Slurm
 - 远端提交仍以脚本上传和模板生成提交为主
 - `submit -> queued/running -> live monitor` 已经有可用基础
