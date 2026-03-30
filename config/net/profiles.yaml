@@ -19,10 +19,8 @@ profiles:
     keychain_service: null
     keychain_account: null
     connect:
-      login_command:
-        - ~/easyconnect-docker/easyconnect-vnc.command
-      login_url: vnc://127.0.0.1:5901
-      auto_open_login_url: false
+      socks_proxy_host: 127.0.0.1
+      socks_proxy_port: 1080
 
   hillstone:
     kind: vpn
@@ -43,6 +41,40 @@ profiles:
     connect:
       socks_proxy_host: 127.0.0.1
       socks_proxy_port: 1081
+
+  # Container-friendly sample: AutoSimLab core talks to an externally managed
+  # EasyConnect proxy endpoint and does not try to start or stop that service.
+  easyconnect_proxy:
+    kind: vpn
+    backend: external_proxy
+    allow_isolation: true
+    process_names: []
+    portal_domains:
+      - sslvpn.example.edu
+    resource_ips: []
+    resource_cidrs: []
+    keychain_service: null
+    keychain_account: null
+    connect:
+      socks_proxy_host: easyconnect-proxy
+      socks_proxy_port: 1080
+
+  # Container-friendly sample: AutoSimLab core sends all target traffic to one
+  # shared router proxy, and the router decides whether a destination should go
+  # direct, EasyConnect, or Hillstone.
+  router_proxy:
+    kind: vpn
+    backend: router_proxy
+    allow_isolation: true
+    process_names: []
+    portal_domains: []
+    resource_ips: []
+    resource_cidrs: []
+    keychain_service: null
+    keychain_account: null
+    connect:
+      socks_proxy_host: autosimlab-router
+      socks_proxy_port: 1080
 
   hillstone_app:
     kind: vpn

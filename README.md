@@ -117,6 +117,20 @@ CP2K 相关 task pack 已随仓库一并维护在：
 
 ## 快速开始
 
+### 本地开发与容器部署的分工
+
+推荐把两条路径明确分开：
+
+- 本地开发
+  - 继续使用仓库里的原版开发方式
+  - 例如 `.venv`、`python3 scripts/autosimlab ...`、本机 `~/Library/Application Support/autosimlab/...`
+- 容器部署
+  - 用来做复现、更新、迁移到其他电脑、以及减少宿主机依赖
+  - 读取单独生成的容器专用 config / SSH config / router config
+  - 默认 dashboard 端口与本地版错开，避免互相抢占
+
+也就是说，容器入口不会替换你当前的本地开发依赖；它只是并行增加一条“方便部署”的运行方式。
+
 ### 1. 配置集群与网络
 
 真实运行配置建议放在：
@@ -124,6 +138,14 @@ CP2K 相关 task pack 已随仓库一并维护在：
 - `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
 - `~/Library/Application Support/autosimlab/config/net/targets.yaml`
 - `~/Library/Application Support/autosimlab/config/net/monitoring.yaml`
+
+如果你在容器里运行 core 服务，可以用环境变量把本地数据根改到别处，例如：
+
+```bash
+AUTOSIMLAB_DATA_ROOT=/var/lib/autosimlab
+```
+
+这时配置会优先从 `/var/lib/autosimlab/config/net/` 读取，run 数据会写到 `/var/lib/autosimlab/` 下。
 
 仓库里的 `config/net/*.yaml` 只保留样例，不建议直接写入真实集群配置。
 
@@ -149,7 +171,59 @@ python3 scripts/autosimlab-net ensure <target>
 
 如果 `easyconnect` 或 `hillstone` 配成 docker compose backend，`ensure` 会负责执行 `docker compose up -d`。
 
-对于 `easyconnect`，推荐配一个 `login_command`，例如 `~/easyconnect-docker/easyconnect-vnc.command`，直接打开容器里的 EasyConnect 客户端 VNC 窗口进行登录。关闭 VNC 窗口不会停止后端；需要结束 VPN backend 时，显式执行：
+对于 `easyconnect`，现在更推荐用 CLI image `hagb/docker-easyconnect:cli`，把连接参数放在 `.env` 里，由容器自己完成登录并对宿主机暴露本地 socks5 代理。推荐把 compose 工程放在 `~/easyconnect-docker`，并至少保留：
+
+- `compose.yaml`
+- `.env`
+- `~/.easyconn` 或你在 `.env` 里配置的 `EC_STATE_FILE`
+
+一个最小 `compose.yaml` 可以写成：
+
+```yaml
+services:
+  easyconnect:
+    image: hagb/docker-easyconnect:cli
+    platform: linux/amd64
+    container_name: easyconnect
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      EC_VER: ${EC_VER}
+      CLI_OPTS: -d ${EC_SERVER} -u ${EC_USER} -p ${EC_PASS}
+    volumes:
+      - ${EC_STATE_FILE}:/root/.easyconn
+    ports:
+      - "127.0.0.1:${EC_SOCKS_PORT}:1080"
+      - "127.0.0.1:${EC_HTTP_PORT}:8888"
+```
+
+对应的 `.env` 至少需要：
+
+```bash
+EC_VER=7.6.3
+EC_SERVER=vpn.example.edu
+EC_USER=your-username
+EC_PASS=your-password
+EC_STATE_FILE=/Users/yourname/.easyconn
+EC_SOCKS_PORT=1080
+EC_HTTP_PORT=8888
+```
+
+如果 target 走的是这个 socks5-backed EasyConnect profile，请把对应的 `ssh_alias` 配成通过本地 socks5 出站，例如：
+
+```sshconfig
+Host cluster-pbs-a
+  HostName login.cluster.example.org
+  User your-user
+  ProxyCommand /usr/bin/nc -x 127.0.0.1:1080 -X 5 %h %p
+```
+
+如果你的 EasyConnect portal 必须经过网页登录、VNC 界面确认、验证码/扫码等人工交互，CLI 版可能不适用。这种情况下建议保留单独的 GUI/VNC compose 工程和 profile，按需切回原来的登录方式。
+
+显式关闭 EasyConnect compose backend 时，用：
 
 ```bash
 python3 scripts/autosimlab-net down easyconnect
@@ -206,6 +280,17 @@ python3 scripts/autosimlab-net down hillstone
 ```
 
 这一步同样只停止容器，不会删除 Docker image 或 compose 配置。
+
+对于不想让 AutoSimLab 自己管理 VPN 生命周期、而是让核心服务只“消费一个已经存在的代理出口”的场景，现在也支持两类 backend：
+
+- `external_proxy`
+  - 直接连接某个外部 SOCKS5 代理出口
+  - `ensure` 只做 reachability 检查，不会拉起或关闭该代理服务
+- `router_proxy`
+  - 连接一个共享的路由代理
+  - 目标流量最终走直连 / EasyConnect / Hillstone，由路由代理按规则决定
+
+如果 target 使用的是 `external_proxy` 或 `router_proxy`，CLI 在执行 `ssh` / `rsync` 时会自动附带 SOCKS5 `ProxyCommand`，所以不再要求宿主机本地 `127.0.0.1:108x` 代理约定。
 
 如果你想把 EasyConnect 的开关动作单独交给 Codex 处理，仓库里提供了独立 skill：
 
@@ -272,6 +357,168 @@ python3 scripts/autosimlab-net down hillstone_app --force
 3. compose 模式就用 `AutoSimLab Local Testing.app` 或 `hillstone_ctl.py up` 重启测试；原生 App 模式就先打开 `Hillstone Secure Connect.app` 再启动 AutoSimLab
 
 这套切换方式的好处是：target 名、SSH alias、提交流程都不用改，只切换 VPN backend。
+
+## Docker 部署骨架
+
+仓库现在提供了第一版容器化骨架：
+
+- [Dockerfile](Dockerfile)
+- [compose.yaml](compose.yaml)
+- [docker/router/sing-box.json](docker/router/sing-box.json)
+- [scripts/autosimlab-container](scripts/autosimlab-container)
+- [AutoSimLab Container.command](AutoSimLab%20Container.command)
+- [AutoSimLab Container Rebuild.command](AutoSimLab%20Container%20Rebuild.command)
+- [Stop AutoSimLab Container.command](Stop%20AutoSimLab%20Container.command)
+
+默认思路是：
+
+- `autosimlab-core`
+  - 跑 dashboard / CLI
+- `autosimlab-worker`
+  - 跑轮询 worker
+- `autosimlab-router`
+  - 可选
+  - 只暴露给 Docker 内部网络的 SOCKS5 路由代理
+- `easyconnect` / `hillstone`
+  - 继续用你已有镜像和登录方式
+  - 建议也加入共享 Docker network `autosimlab_mesh`
+
+一个最小启动方式可以是：
+
+```bash
+docker compose up -d autosimlab-core autosimlab-worker
+```
+
+如果你还想把 router 一起启动：
+
+```bash
+docker compose --profile router up -d
+```
+
+这套骨架默认把容器内数据根固定在 `/var/lib/autosimlab`，但宿主机会把 `~/Library/Application Support/autosimlab` bind mount 到这个目录。这样 `runs.sqlite3`、`runs/`、`imported_runs/`、以及 `raw_results/` 仍然落在宿主机常规位置，容器只是直接使用这份宿主机数据。容器内 `ssh` / `rsync` 会在 `external_proxy` / `router_proxy` profile 下自动附带 SOCKS5 `ProxyCommand`。也就是说，只要 Docker 网络里的代理服务名可解析，AutoSimLab core 就不需要依赖宿主机 Shadowrocket。
+
+推荐直接使用这个独立入口，而不是手工记一堆临时命令：
+
+```bash
+python3 scripts/autosimlab-container prepare
+python3 scripts/autosimlab-container up
+python3 scripts/autosimlab-container ps
+python3 scripts/autosimlab-container smoke zstu_grjin zstu_zqjiang gengzi
+python3 scripts/autosimlab-container down
+```
+
+如果你更希望双击启动，现在也可以直接用：
+
+```text
+./AutoSimLab Container.command
+./AutoSimLab Container Rebuild.command
+./Stop AutoSimLab Container.command
+```
+
+这两个 launcher 会优先复用仓库里的 `.venv`；如果没有合适的开发虚拟环境，会自动在仓库根目录创建一个独立的 `.container-venv`，只安装容器部署入口需要的最小 Python 依赖，不影响你原来的开发环境。
+
+推荐用法是：
+
+- 日常启动
+  - `./AutoSimLab Container.command`
+  - 不重新 build，直接复用已有 `autosimlab-core:local`
+- 代码或依赖更新后重建
+  - `./AutoSimLab Container Rebuild.command`
+  - 等价于 `python3 scripts/autosimlab-container up --build`
+
+`up --build` 默认会使用已经验证过可构建的 GHCR Python 基底：
+
+```text
+ghcr.io/astral-sh/uv:python3.12-trixie-slim
+```
+
+如果你以后想切回别的基础镜像，仍然可以显式覆盖：
+
+```bash
+python3 scripts/autosimlab-container up --build --base-image <your-image>
+```
+
+这些命令会做几件事：
+
+- 从本机 `~/Library/Application Support/autosimlab/config/net/` 生成容器专用配置
+- 自动去掉容器里不兼容的 SSH 选项
+- 自动生成 router 规则
+- 把 `easyconnect` / `hillstone` 相关 HPC target 切到容器专用的 `router_proxy`
+- 保持宿主机原来的 AutoSimLab 配置不变
+- 在主机侧启动一个 session watcher
+  - 容器项目启动时会先自动拉起 `easyconnect` / `hillstone`
+  - 网页关闭并空闲约 10 分钟后自动关闭这两个 VPN 容器
+  - 再次打开网页、heartbeat 恢复后会再次拉起它们
+
+默认 dashboard 端口是 `8878`，故意与本地开发常用的 `8787` 错开，避免两套入口互相影响。
+
+### 迁移到另一台电脑的最简步骤
+
+如果目标是“继续在原版本地开发，但容器版负责部署/更新/同步”，现在更推荐直接用加密的 machine bundle：
+
+1. 旧 Mac 运行 `./export_machine_bundle.command`
+2. 新 Mac 安装 Docker Desktop，并至少启动一次
+3. 新 Mac clone 这个仓库
+4. 新 Mac 运行：
+   - `./restore_machine_bundle.command --bundle ~/Desktop/autosimlab-machine-....tar.gz.enc`
+5. 打开 [http://localhost:8878](http://localhost:8878)
+
+`restore_machine_bundle.command` 会恢复：
+
+- `~/Library/Application Support/autosimlab/config/net`
+- `~/easyconnect-docker`
+- `~/hillstone-docker`
+- `~/.easyconn`
+- `~/.ssh`（包含私钥）
+
+并自动执行：
+
+- `./deploy_mac.command --run-doctor`
+- `./AutoSimLab Container Rebuild.command`
+
+这条迁移路径不会替换你的本地开发方式；它只是把容器部署相关的 config、router、VPN compose 和 SSH 环境一起恢复出来。
+
+这一版 `compose.yaml` 还做了几项偏操作性的默认设置，主要是为了让宿主机目录分布更直观、迁移更简单：
+
+- run 数据库、`runs/`、`imported_runs/`
+  - 默认直接 bind mount 宿主机 `~/Library/Application Support/autosimlab` 到容器 `/var/lib/autosimlab`
+  - `raw_results/` 可以继续像普通文件夹一样在宿主机直接打开
+  - 不再需要去 Docker named volume 里找运行数据
+- 宿主机输入区
+  - 单独挂到 `/workspace`
+  - 对应仓库里的 `./runtime/workspace`
+  - bind mount 使用 `consistency: cached`
+  - 更适合“宿主机准备输入文件，容器主要读取”的路径
+- 容器临时目录
+  - `/tmp` 改成 `tmpfs`
+  - 上传、打包、临时文件、短生命周期中间产物会更轻一些
+- `.ssh`
+  - 继续只读挂载
+  - 也单独标成 `cached`
+
+如果你要走大文件输入，建议把输入先放到：
+
+```text
+./runtime/workspace/
+```
+
+然后在容器内用 `/workspace/...` 访问。这样大文件 staging 走独立路径，而 run 结果继续落在宿主机的 `~/Library/Application Support/autosimlab` 里，便于 Finder 直接查看、备份和迁移。
+
+当前样板 router 规则已经按这两个 target 预置：
+
+- `10.11.101.29/32`
+  - 走 `easyconnect`
+  - 对应 `ZSTU`
+- `192.168.173.1/32`
+  - 走 `hillstone`
+  - 对应 `gengzi`
+
+如果你习惯的是 Shadowrocket 规则写法，可以把它理解成下面两条在 `sing-box` 里的等价配置：
+
+- `IP-CIDR,10.11.101.29/32,ZSTU,no-resolve`
+- `IP-CIDR,192.168.173.1/32,GENGZI,no-resolve`
+
+这里的 `no-resolve` 语义对应到 `sing-box` 里，就是直接按 `ip_cidr` 命中，不额外做域名解析。
 
 ### 3. 查看资源与打开看板
 
@@ -359,9 +606,246 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - `~/Library/Application Support/autosimlab/runs/<run_id>/...`
 - `~/Library/Application Support/autosimlab/imported_runs/<run_id>/...`
 
+如果用容器化 core 部署，容器内仍会看到 `/var/lib/autosimlab/`，但宿主机默认会把 `~/Library/Application Support/autosimlab` bind mount 到这个位置；如果你显式设置了 `AUTOSIMLAB_DATA_ROOT`，容器部署也会跟着切换宿主机数据根。
+
 仓库里的 `config/net/*.yaml` 只保留样例，不建议直接写真实集群配置。
 
-### 1. 旧 Mac 导出本机配置
+### 推荐：完整机器迁移（加密 machine bundle）
+
+如果你想把一台旧 Mac 的“代码外机器状态”整体迁到新 Mac，推荐直接用：
+
+旧 Mac：
+
+```bash
+./export_machine_bundle.command
+```
+
+这会生成一个加密 bundle，默认类似：
+
+```text
+~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc
+```
+
+bundle 默认包含：
+
+- `~/Library/Application Support/autosimlab/config/net`
+- `~/easyconnect-docker`
+- `~/hillstone-docker`
+- `~/.easyconn`
+- `~/.ssh`（包含私钥）
+
+bundle 默认不包含：
+
+- `runs.sqlite3`
+- `~/Library/Application Support/autosimlab/runs/`
+- `~/Library/Application Support/autosimlab/imported_runs/`
+- Docker images / containers / volumes
+
+新 Mac：
+
+```bash
+git clone <your-repo-url>
+cd autosimlab
+./restore_machine_bundle.command --bundle ~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc
+```
+
+恢复脚本会把文件恢复到固定位置：
+
+- `~/Library/Application Support/autosimlab/config/net`
+- `~/easyconnect-docker`
+- `~/hillstone-docker`
+- `~/.easyconn`
+- `~/.ssh`
+
+并自动执行：
+
+- `./deploy_mac.command --run-doctor`
+- `./AutoSimLab Container Rebuild.command`
+
+### 推荐：只迁移项目主体，不迁移配置（从零手填）
+
+如果你不想迁移旧机器的私钥、VPN compose 目录、`.easyconn` 或任何真实配置，只想把项目主体带到一台新机器，再在新机器上重新手工填配置，建议按下面顺序做。
+
+目标原则：
+
+- repo 里只保留代码和 sample config
+- 真实配置全部写在 `~/Library/Application Support/autosimlab/config/net`
+- 先只打通一个 target，再继续补其他 target
+
+#### 第 1 步：安装基础依赖
+
+新 Mac 先准备：
+
+- Docker Desktop
+- `python3`
+- `git`
+
+并至少启动一次 Docker Desktop，确保 `docker compose` 可用。
+
+#### 第 2 步：clone 项目并初始化本地环境
+
+```bash
+git clone <your-repo-url>
+cd autosimlab
+./deploy_mac.command --run-doctor
+```
+
+这一步会：
+
+- 创建或复用仓库内 `.venv`
+- 安装 Python 依赖
+- 创建 `~/Library/Application Support/autosimlab/`
+- 创建 `~/Library/Application Support/autosimlab/config/net/`
+
+如果这时还没填真实配置，`doctor` 报 placeholder / reachability 问题是正常的。
+
+#### 第 3 步：把 sample config 复制成真实配置
+
+```bash
+mkdir -p ~/Library/Application\ Support/autosimlab/config/net
+cp config/net/profiles.yaml ~/Library/Application\ Support/autosimlab/config/net/profiles.yaml
+cp config/net/targets.yaml ~/Library/Application\ Support/autosimlab/config/net/targets.yaml
+cp config/net/monitoring.yaml ~/Library/Application\ Support/autosimlab/config/net/monitoring.yaml
+```
+
+从这一步开始，后续只编辑用户目录里的三份 YAML，不要把真实配置写回仓库里的 sample 文件。
+
+#### 第 4 步：先配置一个 VPN backend
+
+建议先只配置一个最常用的 target 对应的 VPN，再去补第二个。
+
+如果先配 EasyConnect CLI：
+
+1. 建目录：
+
+```bash
+mkdir -p ~/easyconnect-docker
+cp docker/easyconnect-cli/compose.yaml.example ~/easyconnect-docker/compose.yaml
+cp docker/easyconnect-cli/.env.example ~/easyconnect-docker/.env
+touch ~/.easyconn
+```
+
+2. 编辑 `~/easyconnect-docker/.env`，至少填：
+
+- `EC_SERVER`
+- `EC_USER`
+- `EC_PASS`
+- `EC_STATE_FILE`
+
+3. 编辑 `~/Library/Application Support/autosimlab/config/net/profiles.yaml`，确认 `easyconnect` 指向：
+
+- `compose_project_dir: ~/easyconnect-docker`
+- `compose_file: ~/easyconnect-docker/compose.yaml`
+- `compose_env_file: ~/easyconnect-docker/.env`
+- `connect.socks_proxy_host: 127.0.0.1`
+- `connect.socks_proxy_port: 1080`
+
+如果先配 Hillstone：
+
+1. 建目录并准备 `.env`
+
+```bash
+mkdir -p ~/hillstone-docker
+```
+
+2. 在 `~/hillstone-docker` 下写 `compose.yaml` 和 `.env`
+3. 编辑 `profiles.yaml`，确认 `hillstone` 指向：
+
+- `compose_project_dir: ~/hillstone-docker`
+- `compose_file: ~/hillstone-docker/compose.yaml`
+- `compose_env_file: ~/hillstone-docker/.env`
+- `connect.socks_proxy_host: 127.0.0.1`
+- `connect.socks_proxy_port: 1081`
+
+#### 第 5 步：补 SSH alias
+
+在 `~/.ssh/config` 里先只补你准备先打通的 target 对应 alias，并确保：
+
+```bash
+ssh -G <alias>
+```
+
+能正确解析出：
+
+- `hostname`
+- `user`
+- `port`
+
+如果你当前走的是宿主机本地 socks5 出口，也可以先用本地 `ProxyCommand`；容器专用 ssh config 会自动生成自己的净化版本，不会直接继承宿主机的 `ProxyCommand`。
+
+#### 第 6 步：补 target 配置
+
+编辑 `~/Library/Application Support/autosimlab/config/net/targets.yaml`，先只保留或只认真填写一个 target，至少确认：
+
+- `vpn_profile`
+- `scheduler`
+- `submit_root`
+- `ssh_alias`
+- `submit_command`
+- `sync_command`
+
+如果你先打通 ZSTU，至少让一个 target 形如：
+
+```yaml
+zstu_grjin:
+  kind: hpc
+  vpn_profile: easyconnect
+  scheduler: pbs
+  submit_root: ~/autosimlab-runs/zstu_grjin
+  ssh_alias: zstu
+  submit_command: qsub
+  sync_command: rsync -avz
+```
+
+#### 第 7 步：先验证网络和资源
+
+依次运行：
+
+```bash
+python3 scripts/autosimlab-net doctor
+python3 scripts/autosimlab-net ensure <target>
+python3 scripts/autosimlab resources <target> --json
+```
+
+通过标准：
+
+- `doctor` 不再报 placeholder 配置
+- `ensure <target>` 返回 `ok: true`
+- `resources <target>` 能拿到队列/节点信息
+
+如果这一步没通，不要先启动 dashboard；先把 VPN、SSH alias、target YAML 补对。
+
+#### 第 8 步：启动项目
+
+宿主机原版：
+
+```bash
+python3 scripts/autosimlab dashboard-session --open
+```
+
+容器版：
+
+```bash
+./AutoSimLab Container Rebuild.command
+```
+
+打开：
+
+- [http://localhost:8787](http://localhost:8787) 或
+- [http://localhost:8878](http://localhost:8878)
+
+#### 第 9 步：补第二个 target / 第二个 VPN
+
+当第一个 target 已经能：
+
+- `ensure`
+- `resources`
+- `login`
+- `submit/sync`
+
+再去补第二个 target、第二套 VPN、以及更细的 monitoring 阈值。这样问题定位会简单很多。
+
+### 1. 仅导出本机配置（旧链路）
 
 ```bash
 ./export_app_support_config.command
@@ -396,6 +880,25 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 ./update_mac.command
 ```
 
+如果这台机器平时主要跑容器版，推荐把“代码更新”和“容器重建”连在一起理解：
+
+```bash
+git pull --ff-only
+./AutoSimLab Container Rebuild.command
+```
+
+适用场景：
+
+- 你在另一台电脑上继续开发，当前机器只是部署 / 使用
+- 本机真实配置、`~/.ssh`、VPN compose 目录都不需要变化
+- 只想把最新代码和容器镜像更新到位
+
+如果代码没变，只是机器本地配置变了：
+
+- 更新 `~/Library/Application Support/autosimlab/config/net/*.yaml`
+- 或恢复新的 machine bundle / config archive
+- 然后运行 `./AutoSimLab Container Rebuild.command`
+
 如果你还想顺手跑一遍网络检查并重启后台 worker：
 
 ```bash
@@ -410,9 +913,9 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
   --run-doctor
 ```
 
-### 4. Docker VPN backend 迁移 checklist
+### 4. Docker VPN backend 迁移 checklist（旧链路）
 
-如果 `easyconnect` 或 `hillstone` 走的是 `docker compose` backend，那么迁移时要区分“导入 AutoSimLab 本机配置”和“重建 Docker / VPN 容器运行环境”这两件事。
+如果你不想导出 `~/.ssh` 私钥、VPN compose 目录和 `.easyconn`，仍然可以继续使用 config-only 的旧链路。对于 `easyconnect` 或 `hillstone` 这类 `docker compose` backend，这意味着你要区分“导入 AutoSimLab 本机配置”和“重建 Docker / VPN 容器运行环境”这两件事。
 
 先说结论：
 
@@ -430,7 +933,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - 确认 compose 目录里至少还在：
   - `compose.yaml`
   - `.env`
-  - `easyconnect-vnc.command`（仅 EasyConnect 需要）
+- 如果 EasyConnect 已切到 CLI compose，再额外迁移 `~/.easyconn` 或 `.env` 中 `EC_STATE_FILE` 指向的状态文件
 - 如果你的 compose 目录不在示例路径，记下旧路径
 
 新 Mac 前置：
@@ -440,6 +943,7 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - clone 本仓库到准备长期保留的位置
 - 恢复 `~/.ssh`
 - 恢复 compose 工程目录；最省心的做法是仍然放在示例路径
+- 如果 EasyConnect 已切到 CLI compose，恢复 `~/.easyconn` 或 `.env` 中 `EC_STATE_FILE` 指向的状态文件
 - 把旧 Mac 导出的 `autosimlab-config-...tar.gz` 拷到新 Mac
 
 新 Mac 首次部署：
@@ -462,8 +966,52 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 - `compose_file`
 - `compose_env_file`
 - `compose_service`
-- `connect.login_command`（EasyConnect）
+- `connect.socks_proxy_host` / `connect.socks_proxy_port`（EasyConnect CLI）
 - `connect.socks_proxy_host` / `connect.socks_proxy_port`（Hillstone）
+
+### EasyConnect CLI 迁移方案
+
+如果你当前还在用旧的 VNC 版 EasyConnect compose，可以按下面顺序切到 CLI 版：
+
+1. 备份旧目录：
+   - `~/easyconnect-docker`
+   - `~/.ecdata`
+2. 用仓库里的示例替换或新建 CLI compose 工程：
+   - [docker/easyconnect-cli/compose.yaml.example](docker/easyconnect-cli/compose.yaml.example)
+   - [docker/easyconnect-cli/.env.example](docker/easyconnect-cli/.env.example)
+3. 在真实机器配置 `~/Library/Application Support/autosimlab/config/net/profiles.yaml` 中，把 `easyconnect` profile 改成 socks5 风格：
+
+```yaml
+easyconnect:
+  kind: vpn
+  backend: docker_compose
+  docker_bin: /Applications/Docker.app/Contents/Resources/bin/docker
+  compose_project_dir: ~/easyconnect-docker
+  compose_file: ~/easyconnect-docker/compose.yaml
+  compose_env_file: ~/easyconnect-docker/.env
+  compose_service: easyconnect
+  allow_isolation: true
+  process_names: []
+  portal_domains:
+    - sslvpn.example.edu
+  resource_ips: []
+  resource_cidrs: []
+  keychain_service: null
+  keychain_account: null
+  connect:
+    socks_proxy_host: 127.0.0.1
+    socks_proxy_port: 1080
+```
+
+4. 把相关 target 使用的 `ssh_alias` 改成通过本地 `127.0.0.1:1080` 的 socks5 出站。
+5. 运行：
+
+```bash
+python3 scripts/autosimlab-net doctor
+python3 scripts/autosimlab-net ensure <target>
+```
+
+6. 如果 CLI 登录不适配你的 portal，再回退到单独的 GUI/VNC compose/profile。
 
 首次验证：
 
@@ -501,8 +1049,9 @@ python3 scripts/autosimlab-net down hillstone
 
 ## 当前设计边界
 
-- 现在仍以 macOS 本地控制端为前提
-- 网络接入层当前围绕 GUI VPN 与 docker compose-backed VPN backend 工作
+- 现在仍然保留 macOS 本地控制端和 launcher 这条主路径
+- 同时开始提供 containerized core + `external_proxy` / `router_proxy` 的部署骨架
+- 网络接入层当前围绕 GUI VPN、docker compose-backed VPN backend、以及 externally managed proxy backend 工作
 - 调度器快照当前支持 PBS / Slurm
 - 远端提交仍以脚本上传和模板生成提交为主
 - `submit -> queued/running -> live monitor` 已经有可用基础

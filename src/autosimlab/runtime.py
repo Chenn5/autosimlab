@@ -16,9 +16,15 @@ from .system import ensure_parent, migrated_app_support_file
 DEFAULT_STATE_PATH = migrated_app_support_file("state.json")
 
 
+def default_state_path() -> Path:
+    if os.environ.get("AUTOSIMLAB_DATA_ROOT") or os.environ.get("AUTOSIMLAB_APP_SUPPORT_ROOT"):
+        return migrated_app_support_file("state.json")
+    return DEFAULT_STATE_PATH
+
+
 class StateStore:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or DEFAULT_STATE_PATH
+        self.path = path or default_state_path()
         self._lock = threading.Lock()
 
     def load(self) -> dict[str, Any]:

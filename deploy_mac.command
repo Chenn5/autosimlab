@@ -9,7 +9,7 @@ PYTHON_CMD=""
 INSTALL_WORKER=0
 RUN_DOCTOR=0
 WORKER_INTERVAL="60"
-WORKER_LABEL="com.chenn.autosimlab.worker"
+WORKER_LABEL="io.autosimlab.worker"
 BACKUP_ROOT=""
 ARCHIVE_TEMP_DIR=""
 
@@ -291,11 +291,42 @@ write_worker_plist() {
 EOF
 }
 
+cleanup_legacy_worker_installations() {
+  local launchd_target="gui/$(id -u)"
+  local launch_agents_dir="$HOME/Library/LaunchAgents"
+  local candidate=""
+  local label=""
+  local plist_path=""
+
+  command_exists launchctl || return 0
+
+  for candidate in "$launch_agents_dir"/*.autosimlab.worker.plist; do
+    [[ -e "$candidate" ]] || continue
+    label="$(basename "$candidate" .plist)"
+    [[ "$label" != "$WORKER_LABEL" ]] || continue
+    plist_path="$candidate"
+
+    if launchctl print "$launchd_target/$label" >/dev/null 2>&1; then
+      if [[ -f "$plist_path" ]]; then
+        launchctl bootout "$launchd_target" "$plist_path" >/dev/null 2>&1 || true
+      else
+        launchctl bootout "$launchd_target/$label" >/dev/null 2>&1 || true
+      fi
+    fi
+
+    if [[ -f "$plist_path" ]]; then
+      rm -f "$plist_path"
+      say "Removed legacy launchd worker: $plist_path"
+    fi
+  done
+}
+
 install_worker() {
   local plist_path="$HOME/Library/LaunchAgents/$WORKER_LABEL.plist"
   local launchd_target="gui/$(id -u)"
 
   command_exists launchctl || die "launchctl is not available; cannot install worker."
+  cleanup_legacy_worker_installations
   write_worker_plist "$plist_path"
 
   if launchctl print "$launchd_target/$WORKER_LABEL" >/dev/null 2>&1; then

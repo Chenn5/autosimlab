@@ -1,6 +1,7 @@
 __pycache__/
 .pytest_cache/
 .venv/
+.container-venv/
 .playwright-cli/
 *.egg-info/
 *.pyc

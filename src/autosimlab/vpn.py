@@ -18,6 +18,7 @@ PLACEHOLDER_MARKERS = (
     "YOUR_",
     "FILL_ME",
 )
+PROXY_ENDPOINT_BACKENDS = frozenset({"docker_compose", "external_proxy", "router_proxy"})
 
 
 def _is_placeholder(value: str) -> bool:
@@ -209,6 +210,37 @@ def _merge_probes(profile: Profile, target: Target | None) -> list[Probe]:
     return dedup
 
 
+def proxy_endpoint(profile: Profile) -> tuple[str, int] | None:
+    proxy_host = str(profile.connect.get("socks_proxy_host") or "").strip()
+    proxy_port = profile.connect.get("socks_proxy_port")
+    if not proxy_host or proxy_port in (None, ""):
+        return None
+    return proxy_host, int(proxy_port)
+
+
+def proxy_ssh_options(profile: Profile) -> list[str]:
+    if profile.backend not in {"external_proxy", "router_proxy"}:
+        return []
+    proxy_command = str(profile.connect.get("ssh_proxy_command") or "").strip()
+    if proxy_command:
+        return ["-o", f"ProxyCommand={proxy_command}"]
+    proxy = proxy_endpoint(profile)
+    if proxy is None:
+        return []
+    proxy_host, proxy_port = proxy
+    return ["-o", f"ProxyCommand=nc -x {proxy_host}:{proxy_port} -X 5 %h %p"]
+
+
+def _run_probe_with_profile_proxy(runner: CommandRunner, profile: Profile, probe: Probe) -> ReachabilityResult:
+    proxy = proxy_endpoint(profile)
+    if proxy is None:
+        if probe.kind == "ssh":
+            return ssh_service_probe(runner, probe.host, probe.port, probe.timeout)
+        return tcp_probe(probe.host, probe.port, probe.timeout)
+    proxy_host, proxy_port = proxy
+    return socks5_tcp_probe(proxy_host, proxy_port, probe.host, probe.port, probe.timeout)
+
+
 class VPNBackend(ABC):
     def __init__(self, runner: CommandRunner) -> None:
         self.runner = runner
@@ -297,19 +329,8 @@ class GuiAppBackend(VPNBackend):
 
 
 class DockerComposeBackend(VPNBackend):
-    def _proxy_endpoint(self, profile: Profile) -> tuple[str, int] | None:
-        proxy_host = str(profile.connect.get("socks_proxy_host") or "").strip()
-        proxy_port = profile.connect.get("socks_proxy_port")
-        if not proxy_host or proxy_port in (None, ""):
-            return None
-        return proxy_host, int(proxy_port)
-
     def _run_probe_with_profile(self, profile: Profile, probe: Probe) -> ReachabilityResult:
-        proxy = self._proxy_endpoint(profile)
-        if proxy is None:
-            return self._run_probe(probe)
-        proxy_host, proxy_port = proxy
-        return socks5_tcp_probe(proxy_host, proxy_port, probe.host, probe.port, probe.timeout)
+        return _run_probe_with_profile_proxy(self.runner, profile, probe)
 
     def _launch_login(self, profile: Profile) -> list[str]:
         actions: list[str] = []
@@ -413,7 +434,7 @@ class DockerComposeBackend(VPNBackend):
         tunnel_ready = any(item.reachable for item in probes)
         notes: list[str] = []
         login_url = str(profile.connect.get("login_url") or "").strip()
-        proxy = self._proxy_endpoint(profile)
+        proxy = proxy_endpoint(profile)
         if any(_is_placeholder(probe.host) for probe in probes):
             notes.append("Placeholder hosts detected; edit config/net/*.yaml before trusting readiness")
         if login_url:
@@ -460,10 +481,82 @@ class DockerComposeBackend(VPNBackend):
         return [f"Stopped docker compose containers for {profile.name}"]
 
 
+class ExternalProxyBackend(VPNBackend):
+    def _proxy_listener_ready(self, profile: Profile) -> ReachabilityResult | None:
+        proxy = proxy_endpoint(profile)
+        if proxy is None:
+            return None
+        proxy_host, proxy_port = proxy
+        return tcp_probe(proxy_host, proxy_port, timeout=1.5)
+
+    def status(self, profile: Profile, target: Target | None = None) -> ProfileStatus:
+        routes = _routes_by_utun(self.runner)
+        candidate_utuns = list(routes)
+        probes = [_run_probe_with_profile_proxy(self.runner, profile, probe) for probe in _merge_probes(profile, target)]
+        proxy = proxy_endpoint(profile)
+        listener = self._proxy_listener_ready(profile)
+        notes: list[str] = []
+        if any(_is_placeholder(probe.host) for probe in probes):
+            notes.append("Placeholder hosts detected; edit config/net/*.yaml before trusting readiness")
+        if proxy is not None:
+            notes.append(f"Target probes run through SOCKS5 proxy {proxy[0]}:{proxy[1]}")
+        if listener is not None and not listener.reachable:
+            notes.append(f"Proxy listener is not reachable yet: {listener.error}")
+        notes.append(
+            "External proxy backend is managed outside AutoSimLab; ensure only verifies reachability and does not start or stop the proxy service."
+        )
+        return ProfileStatus(
+            profile=profile.name,
+            backend=profile.backend,
+            app_running=bool(listener and listener.reachable),
+            stored_credentials=has_secret(self.runner, profile.keychain_service, profile.keychain_account),
+            reachable=probes,
+            tunnel_ready=any(item.reachable for item in probes),
+            candidate_utuns=candidate_utuns,
+            route_summary=routes.get(candidate_utuns[0], []) if candidate_utuns else [],
+            notes=notes,
+        )
+
+    def up(self, profile: Profile) -> list[str]:
+        proxy = proxy_endpoint(profile)
+        if proxy is None:
+            return [f"Proxy endpoint is not configured for externally managed profile {profile.name}"]
+        return [f"Waiting for externally managed proxy backend for {profile.name} at {proxy[0]}:{proxy[1]}"]
+
+    def down(self, profile: Profile, force: bool = False) -> list[str]:
+        return [f"Left externally managed proxy backend running for {profile.name}"]
+
+
+class RouterProxyBackend(ExternalProxyBackend):
+    def status(self, profile: Profile, target: Target | None = None) -> ProfileStatus:
+        status = super().status(profile, target=target)
+        status.notes = [
+            note.replace("External proxy backend", "Router proxy backend")
+            for note in status.notes
+        ]
+        status.notes.append(
+            "Router proxy rules are expected to choose between direct, EasyConnect, and Hillstone paths outside the AutoSimLab process."
+        )
+        return status
+
+    def up(self, profile: Profile) -> list[str]:
+        proxy = proxy_endpoint(profile)
+        if proxy is None:
+            return [f"Router proxy endpoint is not configured for profile {profile.name}"]
+        return [f"Waiting for externally managed router proxy for {profile.name} at {proxy[0]}:{proxy[1]}"]
+
+    def down(self, profile: Profile, force: bool = False) -> list[str]:
+        return [f"Left externally managed router proxy running for {profile.name}"]
+
+
 def build_backend(config: AppConfig, runner: CommandRunner, profile_name: str) -> VPNBackend:
     profile = config.profile(profile_name)
     if profile.backend == "gui_app":
         return GuiAppBackend(runner)
     if profile.backend == "docker_compose":
         return DockerComposeBackend(runner)
+    if profile.backend == "external_proxy":
+        return ExternalProxyBackend(runner)
+    if profile.backend == "router_proxy":
+        return RouterProxyBackend(runner)
     raise ValueError(f"Unsupported VPN backend: {profile.backend}")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,12 @@ from .system import ensure_parent, migrated_app_support_file
 
 MONITOR_SCHEMA_VERSION = 1
 DEFAULT_MONITOR_SCHEMAS_PATH = migrated_app_support_file("monitor_schemas.json")
+
+
+def default_monitor_schemas_path() -> Path:
+    if os.environ.get("AUTOSIMLAB_DATA_ROOT") or os.environ.get("AUTOSIMLAB_APP_SUPPORT_ROOT"):
+        return migrated_app_support_file("monitor_schemas.json")
+    return DEFAULT_MONITOR_SCHEMAS_PATH
 
 
 _GENERIC_SCHEMA = MonitorSchema(
@@ -394,7 +401,7 @@ def delete_monitor_schema(kind: str, *, path: Path | None = None) -> None:
 
 
 def load_monitor_schema_overrides(*, path: Path | None = None) -> dict[str, MonitorSchema]:
-    source = path or DEFAULT_MONITOR_SCHEMAS_PATH
+    source = path or default_monitor_schemas_path()
     if not source.exists():
         return {}
     try:
@@ -414,7 +421,7 @@ def load_monitor_schema_overrides(*, path: Path | None = None) -> dict[str, Moni
 
 
 def save_monitor_schema_overrides(overrides: dict[str, MonitorSchema], *, path: Path | None = None) -> None:
-    destination = path or DEFAULT_MONITOR_SCHEMAS_PATH
+    destination = path or default_monitor_schemas_path()
     ensure_parent(destination)
     payload = {
         "schemas": [_schema_payload(schema, target_name="", source="user", editable=True) for schema in sorted(overrides.values(), key=lambda item: item.kind)]

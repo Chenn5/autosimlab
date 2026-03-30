@@ -1,0 +1,204 @@
+from pathlib import Path
+
+import yaml
+
+from autosimlab import container_deploy
+
+
+def test_sanitize_ssh_config_removes_host_only_directives() -> None:
+    text = (
+        "Host zstu\n"
+        "  UseKeychain yes\n"
+        "  ProxyCommand /usr/bin/nc -x 127.0.0.1:1082 -X 5 %h %p\n"
+        "  ProxyJump jumpbox\n"
+        "  ProxyUseFdpass yes\n"
+        "  IdentityFile ~/.ssh/key\n"
+    )
+    assert container_deploy.sanitize_ssh_config(text) == "Host zstu\n  IdentityFile ~/.ssh/key\n"
+
+
+def test_prepare_container_assets_generates_router_proxy_files(tmp_path: Path, monkeypatch) -> None:
+    source_root = tmp_path / "source"
+    source_root.mkdir(parents=True, exist_ok=True)
+    (source_root / "profiles.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "portal_domains": ["sslvpn.example.edu"],
+                    },
+                    "hillstone": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "portal_domains": ["hpc.example.org"],
+                    },
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    (source_root / "targets.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "targets": {
+                    "zstu": {
+                        "kind": "hpc",
+                        "vpn_profile": "easyconnect",
+                        "ssh_alias": "zstu",
+                        "resource_cidrs": ["10.11.0.0/16"],
+                    },
+                    "gengzi": {
+                        "kind": "hpc",
+                        "vpn_profile": "hillstone",
+                        "ssh_alias": "gengzi",
+                    },
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    (source_root / "monitoring.yaml").write_text("profiles: {}\n", encoding="utf-8")
+    ssh_config = tmp_path / "ssh_config"
+    ssh_config.write_text(
+        "Host zstu\n"
+        "  UseKeychain yes\n"
+        "  ProxyCommand /usr/bin/nc -x 127.0.0.1:1082 -X 5 %h %p\n"
+        "Host gengzi\n"
+        "  ProxyJump login-proxy\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(container_deploy, "CONTAINER_CONFIG_ROOT", tmp_path / "generated" / "net")
+    monkeypatch.setattr(container_deploy, "CONTAINER_SSH_CONFIG_PATH", tmp_path / "generated" / "ssh" / "config")
+    monkeypatch.setattr(container_deploy, "CONTAINER_ROUTER_CONFIG_PATH", tmp_path / "generated" / "router" / "sing-box.json")
+    monkeypatch.setattr(container_deploy, "CONTAINER_DATA_ROOT", tmp_path / "generated" / "data")
+
+    def resolver(alias: str) -> tuple[str | None, str | None, int | None]:
+        mapping = {
+            "zstu": ("10.11.101.29", "alice", 22),
+            "gengzi": ("192.168.173.1", "bob", 22),
+        }
+        return mapping[alias]
+
+    assets = container_deploy.prepare_container_assets(
+        source_config_root=source_root,
+        source_ssh_config=ssh_config,
+        alias_resolver=resolver,
+    )
+
+    profiles = yaml.safe_load((assets.config_root / "profiles.yaml").read_text(encoding="utf-8"))
+    targets = yaml.safe_load((assets.config_root / "targets.yaml").read_text(encoding="utf-8"))
+    router = yaml.safe_load((assets.router_config_path).read_text(encoding="utf-8"))
+
+    assert profiles["profiles"]["router_proxy"]["backend"] == "router_proxy"
+    assert profiles["profiles"]["router_proxy"]["connect"]["socks_proxy_host"] == "autosimlab-router"
+    assert targets["targets"]["zstu"]["vpn_profile"] == "router_proxy"
+    assert targets["targets"]["gengzi"]["vpn_profile"] == "router_proxy"
+    sanitized_ssh = assets.ssh_config_path.read_text(encoding="utf-8")
+    assert "UseKeychain" not in sanitized_ssh
+    assert "ProxyCommand" not in sanitized_ssh
+    assert "ProxyJump" not in sanitized_ssh
+    rules = router["route"]["rules"]
+    assert {"ip_cidr": ["10.11.101.29/32", "10.11.0.0/16"], "outbound": "easyconnect"} in rules
+    assert {"ip_cidr": ["192.168.173.1/32"], "outbound": "hillstone"} in rules
+    assert assets.switched_targets == ["gengzi", "zstu"]
+
+
+def test_compose_env_uses_default_base_image(monkeypatch) -> None:
+    monkeypatch.delenv("AUTOSIMLAB_BASE_IMAGE", raising=False)
+    env = container_deploy._compose_env(dashboard_port=8878)
+    assert env["AUTOSIMLAB_BASE_IMAGE"] == container_deploy.DEFAULT_BASE_IMAGE
+    assert env["AUTOSIMLAB_HOST_DATA_ROOT"] == str(container_deploy.app_data_root().expanduser().resolve())
+
+
+def test_compose_env_keeps_explicit_base_image(monkeypatch) -> None:
+    monkeypatch.setenv("AUTOSIMLAB_BASE_IMAGE", "env-image")
+    env = container_deploy._compose_env(dashboard_port=8878, base_image="arg-image")
+    assert env["AUTOSIMLAB_BASE_IMAGE"] == "arg-image"
+
+
+def test_managed_host_vpn_profiles_reads_only_supported_hpc_profiles(tmp_path: Path) -> None:
+    source_root = tmp_path / "source"
+    source_root.mkdir(parents=True, exist_ok=True)
+    (source_root / "profiles.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "easyconnect": {"kind": "vpn", "backend": "docker_compose"},
+                    "hillstone": {"kind": "vpn", "backend": "docker_compose"},
+                    "router_proxy": {"kind": "vpn", "backend": "router_proxy"},
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    (source_root / "targets.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "targets": {
+                    "zstu": {"kind": "hpc", "vpn_profile": "easyconnect"},
+                    "gengzi": {"kind": "hpc", "vpn_profile": "hillstone"},
+                    "router_only": {"kind": "hpc", "vpn_profile": "router_proxy"},
+                    "not_hpc": {"kind": "db", "vpn_profile": "easyconnect"},
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    (source_root / "monitoring.yaml").write_text("profiles: {}\n", encoding="utf-8")
+
+    managed = container_deploy.managed_host_vpn_profiles(source_config_root=source_root)
+
+    assert managed == ["easyconnect", "hillstone"]
+
+
+def test_compose_up_starts_host_vpn_profiles(monkeypatch) -> None:
+    events: list[tuple[str, object]] = []
+
+    monkeypatch.setattr(container_deploy, "_compose_env", lambda **kwargs: {"TEST": "1"})
+    monkeypatch.setattr(
+        container_deploy,
+        "_run",
+        lambda cmd, **kwargs: events.append(("run", tuple(cmd))),
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "start_host_vpn_profiles",
+        lambda **kwargs: events.append(("start-vpn", None)) or [],
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "start_session_watcher",
+        lambda **kwargs: events.append(("watcher", kwargs.get("dashboard_port"))) or True,
+    )
+
+    container_deploy.compose_up(
+        build=False,
+        dashboard_port=8878,
+        include_worker=True,
+        include_router=True,
+        base_image=None,
+    )
+
+    assert ("start-vpn", None) in events
+    assert ("watcher", 8878) in events
+
+
+def test_safe_start_host_vpn_profiles_handles_errors(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(
+        container_deploy,
+        "start_host_vpn_profiles",
+        lambda **kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+
+    ok = container_deploy._safe_start_host_vpn_profiles()
+
+    assert ok is False
+    captured = capsys.readouterr()
+    assert "Could not start host VPN profiles" in captured.out

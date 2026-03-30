@@ -1,6 +1,9 @@
 # Sample config only.
 # Put real machine-local config in:
 # ~/Library/Application Support/autosimlab/config/net/targets.yaml
+# For containerized core + shared router deployments, you can switch a target's
+# vpn_profile to `router_proxy` and let the external router choose the final
+# outbound path based on destination domains/IPs.
 targets:
   cluster_pbs_a:
     kind: hpc
@@ -8,6 +11,9 @@ targets:
     scheduler: pbs
     submit_root: ~/autosimlab-runs/cluster_pbs_a
     description: Example PBS cluster
+    # For the sample docker-backed EasyConnect CLI profile, point this alias at
+    # an SSH config entry that proxies through the local SOCKS5 endpoint:
+    #   ProxyCommand /usr/bin/nc -x 127.0.0.1:1080 -X 5 %h %p
     ssh_alias: cluster-pbs-a
     resource_domains: []
     resource_ips: []
@@ -31,6 +37,8 @@ targets:
     scheduler: pbs
     submit_root: ~/autosimlab-runs/cluster_pbs_b
     description: Second example PBS cluster
+    # Same expectation as cluster_pbs_a: route SSH through the EasyConnect
+    # local SOCKS5 endpoint exposed by the CLI compose project.
     ssh_alias: cluster-pbs-b
     resource_domains: []
     resource_ips: []

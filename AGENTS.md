@@ -17,7 +17,11 @@
   - Hillstone now also supports a docker compose-backed SCVPN path; in the compose-backed path `ensure` starts the backend, target probes can run through the configured local SOCKS5 endpoint, and `down` stops the compose containers without deleting Docker images or tearing down the compose project
   - a practical Hillstone rollback pattern is to keep both `hillstone` (compose-backed SCVPN) and `hillstone_app` (native macOS app) in machine-local config, then switch a target's `vpn_profile` between them without renaming the target or SSH alias
   - repo-local EasyConnect helper flow is available under `skills/autosimlab-easyconnect/`; `easyconnect_ctl.py up` starts the shared `easyconnect` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
-  - Docker EasyConnect / Hillstone migration remains `export_app_support_config.command -> deploy_mac.command/update_mac.command`, but that archive is config-only; operators still need Docker Desktop plus the relevant compose project restored separately, and it does not include `runs.sqlite3` or local run workspaces
+  - repo-local Hillstone helper flow is available under `skills/autosimlab-hillstone/`; `hillstone_ctl.py up` starts the shared `hillstone` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
+  - Docker EasyConnect / Hillstone migration now also has an encrypted `machine bundle` path via `export_machine_bundle.command -> restore_machine_bundle.command`; that bundle includes machine-local `config/net`, VPN compose directories, `~/.easyconn`, and `~/.ssh` including private keys, but still does not include `runs.sqlite3` or local run workspaces
+  - repo-only bootstrap remains supported: a new machine can clone the repo, run `deploy_mac.command`, copy sample YAML into `~/Library/Application Support/autosimlab/config/net`, and then hand-fill VPN / target / SSH settings until `autosimlab-net doctor`, `ensure`, and `resources` all pass for at least one target
+  - containerized core deployment now has a first-pass `Dockerfile` / `compose.yaml` path, plus `external_proxy` and `router_proxy` backends for environments where VPN / route selection is managed outside the AutoSimLab process
+  - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container` to generate container-only config / router / SSH assets from the current machine and keep host-side config unchanged
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
@@ -30,18 +34,21 @@
   - `python3 scripts/autosimlab-net ...`
 - EasyConnect helper:
   - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py ...`
+- Hillstone helper:
+  - `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py ...`
 - Local dashboard launcher:
   - `./AutoSimLab Local Testing.command`
   - `./AutoSimLab Local Testing.app`
-- Local dashboard alias:
-  - `./launch_dashboard.command`
+- Container dashboard launcher:
+  - `./AutoSimLab Container.command`
+  - `./AutoSimLab Container Rebuild.command`
 - Remote dashboard launcher:
   - `./AutoSimLab Remote Access.command`
   - `./AutoSimLab Remote Access.app`
-- Remote dashboard alias:
-  - `./launch_mobile_dashboard.command`
 - Stop launcher:
   - `./Stop AutoSimLab.command`
+- Stop container launcher:
+  - `./Stop AutoSimLab Container.command`
 
 Useful commands:
 
@@ -56,6 +63,12 @@ Useful commands:
 - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py down --force`
 - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py doctor`
 - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py stop-all`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py up`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py up --target <target>`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py down`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py down --force`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py doctor`
+- `python3 skills/autosimlab-hillstone/scripts/hillstone_ctl.py stop-all`
 - `python3 scripts/autosimlab login <target>`
 - `python3 scripts/autosimlab login <target> --account <account> --dry-run -- <ssh args>`
 - `python3 scripts/autosimlab submit <target> -- <scheduler args>`
@@ -95,6 +108,8 @@ Useful commands:
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`
 - `./export_app_support_config.command`
+- `./export_machine_bundle.command`
+- `./restore_machine_bundle.command --bundle <archive.tar.gz.enc>`
 - `./deploy_mac.command --config-archive <archive.tar.gz> --install-worker --worker-interval <seconds> --run-doctor`
 - `./deploy_mac.command --install-worker --run-doctor`
 - `./update_mac.command --config-archive <archive.tar.gz> --skip-pull --run-doctor --restart-worker`
@@ -130,8 +145,12 @@ Useful commands:
   - compatibility import layer only; keep it thin
 - `config/net/`
   - operator-edited sample config
-- `launchd/com.chenn.autosimlab.worker.plist`
+- `launchd/io.autosimlab.worker.plist`
   - local macOS worker deployment example
+- `Dockerfile`
+  - container image for the AutoSimLab core service
+- `compose.yaml`
+  - project-level container deployment skeleton for core / worker / router
 
 ## Important Invariants
 
@@ -155,6 +174,13 @@ Useful commands:
   - `~/Library/Application Support/autosimlab/runs.sqlite3`
   - `~/Library/Application Support/autosimlab/runs/<run_id>/...`
   - `~/Library/Application Support/autosimlab/imported_runs/<run_id>/...`
+- Env override:
+  - set `AUTOSIMLAB_DATA_ROOT` to move the whole runtime root elsewhere
+  - container deployments still use `/var/lib/autosimlab` inside the container, but now commonly bind-mount the host app data root there by default
+- Recommended host-side persistence:
+  - keep real config under `~/Library/Application Support/autosimlab/config/net`
+  - keep runtime data under `~/Library/Application Support/autosimlab`
+  - let containers bind-mount that host app data root instead of relying on opaque Docker named volumes for primary run data
 - Current app support config paths:
   - `~/Library/Application Support/autosimlab/config/net/profiles.yaml`
   - `~/Library/Application Support/autosimlab/config/net/targets.yaml`

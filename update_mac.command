@@ -9,7 +9,7 @@ PYTHON_CMD=""
 RUN_DOCTOR=0
 RESTART_WORKER=0
 SKIP_PULL=0
-WORKER_LABEL="com.chenn.autosimlab.worker"
+WORKER_LABEL="io.autosimlab.worker"
 VENV_PYTHON="$ROOT/.venv/bin/python"
 APP_SUPPORT_ROOT="$HOME/Library/Application Support/autosimlab"
 LOCAL_RUNS_DIR="$APP_SUPPORT_ROOT/runs"
@@ -155,17 +155,49 @@ print(f"Runtime version: {sys.version.split()[0]}")
 PY
 }
 
-restart_worker() {
-  local launchd_target="gui/$(id -u)/$WORKER_LABEL"
-  local plist_path="$HOME/Library/LaunchAgents/$WORKER_LABEL.plist"
+restart_worker_for_label() {
+  local label="$1"
+  local launchd_target="gui/$(id -u)/$label"
+  local plist_path="$HOME/Library/LaunchAgents/$label.plist"
 
   if [[ ! -f "$plist_path" ]]; then
-    warn "Worker plist not found at $plist_path; skipping restart."
+    return 1
+  fi
+
+  say "Restarting launchd worker: $label"
+  launchctl kickstart -k "$launchd_target"
+  return 0
+}
+
+legacy_worker_labels() {
+  local launch_agents_dir="$HOME/Library/LaunchAgents"
+  local candidate=""
+  local label=""
+
+  for candidate in "$launch_agents_dir"/*.autosimlab.worker.plist; do
+    [[ -e "$candidate" ]] || continue
+    label="$(basename "$candidate" .plist)"
+    [[ "$label" != "$WORKER_LABEL" ]] || continue
+    printf '%s\n' "$label"
+  done
+}
+
+restart_worker() {
+  local label=""
+
+  if restart_worker_for_label "$WORKER_LABEL"; then
     return 0
   fi
 
-  say "Restarting launchd worker"
-  launchctl kickstart -k "$launchd_target"
+  while IFS= read -r label; do
+    [[ -n "$label" ]] || continue
+    if restart_worker_for_label "$label"; then
+      warn "Restarted legacy worker label $label. Reinstall with ./deploy_mac.command --install-worker to migrate to $WORKER_LABEL."
+      return 0
+    fi
+  done < <(legacy_worker_labels)
+
+  warn "Worker plist not found for label $WORKER_LABEL or any legacy *.autosimlab.worker plist; skipping restart."
 }
 
 parse_args() {

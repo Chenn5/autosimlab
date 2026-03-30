@@ -89,7 +89,7 @@ def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
     assert monitor.fatal_patterns == ["abort"]
 
 
-def test_load_config_parses_docker_compose_backend(tmp_path: Path, monkeypatch) -> None:
+def test_load_config_parses_easyconnect_socks_compose_backend(tmp_path: Path, monkeypatch) -> None:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
@@ -108,8 +108,8 @@ def test_load_config_parses_docker_compose_backend(tmp_path: Path, monkeypatch) 
                         "compose_env_file": "~/easyconnect-docker/.env",
                         "compose_service": "easyconnect",
                         "connect": {
-                            "login_url": "https://127.0.0.1:54530",
-                            "auto_open_login_url": True,
+                            "socks_proxy_host": "127.0.0.1",
+                            "socks_proxy_port": 1080,
                         },
                     }
                 }
@@ -132,7 +132,8 @@ def test_load_config_parses_docker_compose_backend(tmp_path: Path, monkeypatch) 
     assert profile.compose_file == home / "easyconnect-docker" / "compose.yaml"
     assert profile.compose_env_file == home / "easyconnect-docker" / ".env"
     assert profile.compose_service == "easyconnect"
-    assert profile.connect["login_url"] == "https://127.0.0.1:54530"
+    assert profile.connect["socks_proxy_host"] == "127.0.0.1"
+    assert profile.connect["socks_proxy_port"] == 1080
 
 
 def test_load_config_parses_hillstone_socks_compose_backend(tmp_path: Path, monkeypatch) -> None:
@@ -182,6 +183,43 @@ def test_load_config_parses_hillstone_socks_compose_backend(tmp_path: Path, monk
     assert profile.connect["socks_proxy_port"] == 1080
 
 
+def test_load_config_parses_router_proxy_backend(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    profiles_path = tmp_path / "profiles.yaml"
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "router_proxy": {
+                        "kind": "vpn",
+                        "backend": "router_proxy",
+                        "connect": {
+                            "socks_proxy_host": "router-proxy",
+                            "socks_proxy_port": 1080,
+                        },
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    targets_path = tmp_path / "targets.yaml"
+    targets_path.write_text(yaml.safe_dump({"targets": {}}), encoding="utf-8")
+    monitoring_path = tmp_path / "monitoring.yaml"
+    monitoring_path.write_text(yaml.safe_dump({"profiles": {}}), encoding="utf-8")
+
+    config = load_config(profiles_path=profiles_path, targets_path=targets_path, monitoring_path=monitoring_path)
+    profile = config.profile("router_proxy")
+
+    assert profile.backend == "router_proxy"
+    assert profile.connect["socks_proxy_host"] == "router-proxy"
+    assert profile.connect["socks_proxy_port"] == 1080
+
+
 def test_state_store_migrates_legacy_app_support_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("autosimlab.system.APP_SUPPORT_ROOT", tmp_path)
     legacy_path = tmp_path / "netbroker" / "state.json"
@@ -194,6 +232,15 @@ def test_state_store_migrates_legacy_app_support_file(tmp_path: Path, monkeypatc
     assert migrated_path == tmp_path / "autosimlab" / "state.json"
     assert migrated_path.exists()
     assert store.load()["last_target"]["target"] == "alpha"
+
+
+def test_migrated_app_support_file_uses_autosimlab_data_root_env(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "var" / "autosimlab"
+    monkeypatch.setenv("AUTOSIMLAB_DATA_ROOT", str(data_root))
+
+    migrated_path = migrated_app_support_file("runs.sqlite3")
+
+    assert migrated_path == data_root / "runs.sqlite3"
 
 
 def test_state_store_recovers_from_corrupt_json(tmp_path: Path, capsys) -> None:

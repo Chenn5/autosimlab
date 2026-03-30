@@ -101,9 +101,9 @@
 
 相关测试：
 
-- `/Users/chenn/Document2/autosimlab/tests/test_cp2k_render.py`
-- `/Users/chenn/Document2/autosimlab/tests/fixtures/cp2k/render_contexts/`
-- `/Users/chenn/Document2/autosimlab/tests/fixtures/cp2k/golden_render/`
+- `tests/test_cp2k_render.py`
+- `tests/fixtures/cp2k/render_contexts/`
+- `tests/fixtures/cp2k/golden_render/`
 
 ## 3. 提交器与工作目录布局
 
@@ -219,8 +219,8 @@ Automation 层接法：
 
 相关测试：
 
-- `/Users/chenn/Document2/autosimlab/tests/test_cp2k_monitor.py`
-- `/Users/chenn/Document2/autosimlab/tests/test_automation.py`
+- `tests/test_cp2k_monitor.py`
+- `tests/test_automation.py`
 
 ## 5. 续跑机制
 
@@ -261,8 +261,8 @@ retry 流程：
 
 相关测试：
 
-- `/Users/chenn/Document2/autosimlab/tests/test_cp2k_restart.py`
-- `/Users/chenn/Document2/autosimlab/tests/test_automation.py`
+- `tests/test_cp2k_restart.py`
+- `tests/test_automation.py`
 
 ## 6. 后处理与图表产物
 
@@ -317,9 +317,9 @@ UI 当前已经能展示：
 
 相关测试：
 
-- `/Users/chenn/Document2/autosimlab/tests/test_cp2k_analysis.py`
-- `/Users/chenn/Document2/autosimlab/tests/test_automation.py`
-- `/Users/chenn/Document2/autosimlab/tests/test_dashboard.py`
+- `tests/test_cp2k_analysis.py`
+- `tests/test_automation.py`
+- `tests/test_dashboard.py`
 
 ## 7. 如何新增一个任务模板
 
@@ -351,8 +351,8 @@ UI 当前已经能展示：
 
 如果引入了新的结构块名，例如新的 `*_BLOCK` 字段，需要补：
 
-- `/Users/chenn/Document2/autosimlab/src/autosimlab/cp2k/models.py`
-- `/Users/chenn/Document2/autosimlab/src/autosimlab/cp2k/context.py`
+- `src/autosimlab/cp2k/models.py`
+- `src/autosimlab/cp2k/context.py`
 
 ### 第三步：确认 parser 与 monitor
 

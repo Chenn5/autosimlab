@@ -3,19 +3,19 @@
 <plist version="1.0">
   <dict>
     <key>Label</key>
-    <string>com.chenn.autosimlab.worker</string>
+    <string>io.autosimlab.worker</string>
 
     <key>ProgramArguments</key>
     <array>
-      <string>/Users/yourname/autosimlab/.venv/bin/python3</string>
-      <string>/Users/yourname/autosimlab/scripts/autosimlab</string>
+      <string>/path/to/autosimlab/.venv/bin/python3</string>
+      <string>/path/to/autosimlab/scripts/autosimlab</string>
       <string>worker</string>
       <string>--interval</string>
       <string>60</string>
     </array>
 
     <key>WorkingDirectory</key>
-    <string>/Users/yourname/autosimlab</string>
+    <string>/path/to/autosimlab</string>
 
     <key>RunAtLoad</key>
     <true/>
@@ -24,9 +24,9 @@
     <true/>
 
     <key>StandardOutPath</key>
-    <string>/Users/yourname/Library/Logs/autosimlab/worker.stdout.log</string>
+    <string>/path/to/home/Library/Logs/autosimlab/worker.stdout.log</string>
 
     <key>StandardErrorPath</key>
-    <string>/Users/yourname/Library/Logs/autosimlab/worker.stderr.log</string>
+    <string>/path/to/home/Library/Logs/autosimlab/worker.stderr.log</string>
   </dict>
 </plist>

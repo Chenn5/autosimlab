@@ -1,0 +1,129 @@
+services:
+  autosimlab-core:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: ${AUTOSIMLAB_BASE_IMAGE:-ghcr.io/astral-sh/uv:python3.12-trixie-slim}
+    image: autosimlab-core:local
+    container_name: autosimlab-core
+    pull_policy: never
+    environment:
+      AUTOSIMLAB_DATA_ROOT: /var/lib/autosimlab
+      AUTOSIMLAB_WORKSPACE: /workspace
+      PYTHONUNBUFFERED: "1"
+    ports:
+      - "${AUTOSIMLAB_DASHBOARD_PORT:-8878}:8787"
+    volumes:
+      - type: bind
+        source: ${AUTOSIMLAB_HOST_DATA_ROOT:-./runtime/container-data}
+        target: /var/lib/autosimlab
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ${HOME}/.ssh
+        target: /home/autosimlab/.ssh
+        read_only: true
+        consistency: cached
+      - type: bind
+        source: ${AUTOSIMLAB_CONTAINER_SSH_CONFIG:-./runtime/container-ssh/config}
+        target: /home/autosimlab/.ssh/config
+        read_only: true
+      - type: bind
+        source: ${AUTOSIMLAB_CONTAINER_CONFIG_DIR:-./runtime/container-config/net}
+        target: /var/lib/autosimlab/config/net
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ./runtime/workspace
+        target: /workspace
+        bind:
+          create_host_path: true
+        consistency: cached
+    tmpfs:
+      - /tmp:size=1073741824,mode=1777
+    command:
+      - python3
+      - scripts/autosimlab
+      - dashboard-session
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8787"
+      - --close-vpn-on-idle
+      - --keep-running-on-idle
+      - --heartbeat-timeout
+      - "${AUTOSIMLAB_CONTAINER_IDLE_TIMEOUT:-600}"
+      - --disconnect-grace
+      - "${AUTOSIMLAB_CONTAINER_IDLE_TIMEOUT:-600}"
+      - --startup-timeout
+      - "${AUTOSIMLAB_CONTAINER_IDLE_TIMEOUT:-600}"
+    networks:
+      - autosimlab-mesh
+
+  autosimlab-worker:
+    image: autosimlab-core:local
+    container_name: autosimlab-worker
+    pull_policy: never
+    depends_on:
+      - autosimlab-core
+    environment:
+      AUTOSIMLAB_DATA_ROOT: /var/lib/autosimlab
+      AUTOSIMLAB_WORKSPACE: /workspace
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - type: bind
+        source: ${AUTOSIMLAB_HOST_DATA_ROOT:-./runtime/container-data}
+        target: /var/lib/autosimlab
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ${HOME}/.ssh
+        target: /home/autosimlab/.ssh
+        read_only: true
+        consistency: cached
+      - type: bind
+        source: ${AUTOSIMLAB_CONTAINER_SSH_CONFIG:-./runtime/container-ssh/config}
+        target: /home/autosimlab/.ssh/config
+        read_only: true
+      - type: bind
+        source: ${AUTOSIMLAB_CONTAINER_CONFIG_DIR:-./runtime/container-config/net}
+        target: /var/lib/autosimlab/config/net
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: ./runtime/workspace
+        target: /workspace
+        bind:
+          create_host_path: true
+        consistency: cached
+    tmpfs:
+      - /tmp:size=1073741824,mode=1777
+    command: ["python3", "scripts/autosimlab", "worker", "--interval", "60"]
+    networks:
+      - autosimlab-mesh
+
+  autosimlab-router:
+    image: ghcr.io/sagernet/sing-box:latest
+    container_name: autosimlab-router
+    profiles: ["router"]
+    command: ["run", "-c", "/etc/sing-box/config.json"]
+    volumes:
+      - ${AUTOSIMLAB_ROUTER_CONFIG:-./docker/router/sing-box.json}:/etc/sing-box/config.json:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    expose:
+      - "1080"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "1080"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - autosimlab-mesh
+
+networks:
+  autosimlab-mesh:
+    name: autosimlab_mesh

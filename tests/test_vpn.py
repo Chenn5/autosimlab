@@ -3,7 +3,7 @@ import threading
 from pathlib import Path
 
 from autosimlab.models import AppConfig, CommandResult, Probe, Profile
-from autosimlab.vpn import DockerComposeBackend, build_backend
+from autosimlab.vpn import DockerComposeBackend, ExternalProxyBackend, RouterProxyBackend, build_backend
 
 
 class ComposeRunner:
@@ -67,11 +67,11 @@ class ComposeRunner:
         return result
 
 
-def _profile(**connect):
+def _profile(*, backend: str = "docker_compose", **connect):
     return Profile(
         name="easyconnect",
         kind="vpn",
-        backend="docker_compose",
+        backend=backend,
         docker_bin=Path("/opt/docker/bin/docker"),
         compose_project_dir=Path("/tmp/easyconnect-docker"),
         compose_file=Path("/tmp/easyconnect-docker/compose.yaml"),
@@ -115,7 +115,13 @@ class Socks5ProbeServer:
                     continue
                 with conn:
                     conn.settimeout(1.0)
-                    self._recv_exact(conn, 3)
+                    try:
+                        first = conn.recv(1)
+                    except TimeoutError:
+                        continue
+                    if not first:
+                        continue
+                    self._recv_exact(conn, 2)
                     conn.sendall(b"\x05\x00")
                     header = self._recv_exact(conn, 4)
                     atyp = header[3]
@@ -131,7 +137,7 @@ class Socks5ProbeServer:
                     port = int.from_bytes(self._recv_exact(conn, 2), "big")
                     self.request = (host, port)
                     conn.sendall(b"\x05\x00\x00\x01" + socket.inet_aton("127.0.0.1") + (0).to_bytes(2, "big"))
-                    return
+                    continue
 
     def __enter__(self) -> "Socks5ProbeServer":
         self._thread.start()
@@ -147,6 +153,18 @@ def test_build_backend_returns_docker_compose_backend() -> None:
     config = AppConfig(profiles={"easyconnect": _profile()}, targets={})
     backend = build_backend(config, ComposeRunner(), "easyconnect")
     assert isinstance(backend, DockerComposeBackend)
+
+
+def test_build_backend_returns_external_proxy_backend() -> None:
+    config = AppConfig(profiles={"easyconnect": _profile(backend="external_proxy")}, targets={})
+    backend = build_backend(config, ComposeRunner(), "easyconnect")
+    assert isinstance(backend, ExternalProxyBackend)
+
+
+def test_build_backend_returns_router_proxy_backend() -> None:
+    config = AppConfig(profiles={"easyconnect": _profile(backend="router_proxy")}, targets={})
+    backend = build_backend(config, ComposeRunner(), "easyconnect")
+    assert isinstance(backend, RouterProxyBackend)
 
 
 def test_docker_compose_backend_up_starts_stack_and_opens_login_url() -> None:
@@ -259,3 +277,28 @@ def test_docker_compose_backend_status_can_probe_target_via_socks5_proxy() -> No
     assert status.tunnel_ready is True
     assert proxy.request == ("login.cluster.internal", 22)
     assert f"Target probes run through SOCKS5 proxy 127.0.0.1:{proxy.port}" in status.notes
+
+
+def test_external_proxy_backend_status_can_probe_target_via_socks5_proxy() -> None:
+    runner = ComposeRunner()
+    with Socks5ProbeServer() as proxy:
+        profile = _profile(
+            backend="external_proxy",
+            socks_proxy_host="127.0.0.1",
+            socks_proxy_port=proxy.port,
+        )
+        profile.probes = [Probe(host="login.cluster.internal", port=22, kind="ssh")]
+
+        backend = ExternalProxyBackend(runner)
+        status = backend.status(profile)
+
+    assert status.app_running is True
+    assert status.tunnel_ready is True
+    assert proxy.request == ("login.cluster.internal", 22)
+    assert any("External proxy backend is managed outside AutoSimLab" in note for note in status.notes)
+
+
+def test_router_proxy_backend_down_is_noop() -> None:
+    backend = RouterProxyBackend(ComposeRunner())
+    actions = backend.down(_profile(backend="router_proxy", socks_proxy_host="router-proxy", socks_proxy_port=1080))
+    assert actions == ["Left externally managed router proxy running for easyconnect"]

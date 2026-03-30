@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .automation import AutomationService, DEFAULT_RUNS_DB_PATH, DuplicateRunError, ImportedRunSpec, RunSpec
+from .automation import AutomationService, DuplicateRunError, ImportedRunSpec, RunSpec, default_runs_db_path
 from .cp2k import (
     Cp2kLaunchService,
     Cp2kTaskPreparationService,
@@ -58,7 +58,7 @@ from .monitoring import (
 )
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
-from .system import APP_SUPPORT_ROOT, CURRENT_APP_SLUG, dumps_json
+from .system import app_data_root, dumps_json
 import yaml
 
 
@@ -181,6 +181,25 @@ class DashboardSessionController:
             f"window.__AUTOSIMLAB_SESSION_HEARTBEAT_MS = {heartbeat_ms};"
         )
 
+    def snapshot(self, *, now: float | None = None) -> dict[str, Any]:
+        stamp = time.monotonic() if now is None else now
+        with self._lock:
+            return {
+                "heartbeat_interval_seconds": self.heartbeat_interval_seconds,
+                "heartbeat_timeout_seconds": self.heartbeat_timeout_seconds,
+                "disconnect_grace_seconds": self.disconnect_grace_seconds,
+                "startup_timeout_seconds": self.startup_timeout_seconds,
+                "stop_server_on_timeout": self.stop_server_on_timeout,
+                "seen_heartbeat": self._session_seen_heartbeat,
+                "timeout_consumed": self._timeout_consumed,
+                "timed_out": self._timed_out_locked(stamp),
+                "started_age_seconds": max(0.0, stamp - self.started_at),
+                "heartbeat_age_seconds": None if self.last_heartbeat_at is None else max(0.0, stamp - self.last_heartbeat_at),
+                "disconnect_age_seconds": None
+                if self.disconnect_requested_at is None
+                else max(0.0, stamp - self.disconnect_requested_at),
+            }
+
     def _timed_out_locked(self, stamp: float) -> bool:
         if self.last_heartbeat_at is None:
             return (stamp - self.started_at) >= self.startup_timeout_seconds
@@ -200,7 +219,7 @@ class DashboardService:
         self._cp2k_repo = Cp2kTaskRepository()
         self._cp2k_launch = Cp2kLaunchService(self._cp2k_repo)
         self._cp2k_prepare = Cp2kTaskPreparationService(self._cp2k_repo)
-        self._cp2k_local_export_root = APP_SUPPORT_ROOT / CURRENT_APP_SLUG / "cp2k_local_exports"
+        self._cp2k_local_export_root = app_data_root() / "cp2k_local_exports"
         self._target_payload_cache: dict[str, dict[str, Any]] = {}
         self._target_payload_refreshing: set[str] = set()
         self._target_payload_lock = threading.Lock()
@@ -1709,7 +1728,7 @@ class DashboardService:
 
     def _runs_local_data_payload(self) -> dict[str, str]:
         repo = getattr(self.automation, "repo", None)
-        repo_path = getattr(repo, "path", None) or DEFAULT_RUNS_DB_PATH
+        repo_path = getattr(repo, "path", None) or default_runs_db_path()
         path = Path(repo_path)
         return {
             "local_data_dir": str(path.parent),
@@ -1723,6 +1742,12 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
             parsed = urlparse(self.path)
             path = parsed.path
             query = parse_qs(parsed.query)
+            if path == "/api/session/state":
+                if session_controller is None:
+                    self._send_json({"error": "Session auto-stop is not enabled"}, status=HTTPStatus.NOT_FOUND)
+                    return
+                self._send_json(session_controller.snapshot())
+                return
             if path in {"/", "/mobile", "/mobile/"}:
                 requested_target = None
                 requested_target = next(iter(query.get("target", [])), None)

@@ -177,6 +177,69 @@ def test_build_sync_command_uses_alias_not_literal_host() -> None:
     assert command == ["rsync", "-avz", "local/", "bob@zstu2:/remote/"]
 
 
+def test_build_login_command_injects_router_proxy_command() -> None:
+    config = AppConfig(
+        profiles={
+            "router_proxy": Profile(
+                name="router_proxy",
+                kind="vpn",
+                backend="router_proxy",
+                connect={"socks_proxy_host": "router-proxy", "socks_proxy_port": 1080},
+            ),
+        },
+        targets={
+            "clusterA": Target(
+                name="clusterA",
+                kind="hpc",
+                vpn_profile="router_proxy",
+                scheduler="slurm",
+                ssh_alias="gengzi",
+                submit_command="sbatch",
+                sync_command="rsync -avz",
+            )
+        },
+    )
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
+    command = broker.build_login_command("clusterA")
+    assert command == [
+        "ssh",
+        "-o",
+        "ProxyCommand=nc -x router-proxy:1080 -X 5 %h %p",
+        "-l",
+        "carol",
+        "gengzi",
+    ]
+
+
+def test_build_sync_command_injects_router_proxy_rsh() -> None:
+    config = AppConfig(
+        profiles={
+            "router_proxy": Profile(
+                name="router_proxy",
+                kind="vpn",
+                backend="router_proxy",
+                connect={"socks_proxy_host": "router-proxy", "socks_proxy_port": 1080},
+            ),
+        },
+        targets={
+            "clusterA": Target(
+                name="clusterA",
+                kind="hpc",
+                vpn_profile="router_proxy",
+                scheduler="pbs",
+                ssh_alias="zstu2",
+                sync_command="rsync -avz",
+            )
+        },
+    )
+    broker = AutoSimLabBroker(config=config, runner=FakeRunner(), state=FakeState())
+    command = broker.build_sync_command("clusterA", "local/", "/remote/")
+    assert command[:2] == ["rsync", "-avz"]
+    assert "-e" in command
+    assert "ProxyCommand=nc -x router-proxy:1080 -X 5 %h %p" in command[command.index("-e") + 1]
+    assert command[-2:] == ["local/", "bob@zstu2:/remote/"]
+
+
 def test_build_fetch_command_reverses_rsync_and_supports_includes() -> None:
     config = AppConfig(
         profiles={

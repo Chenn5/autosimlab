@@ -851,6 +851,33 @@ def test_session_controller_keep_running_mode_consumes_idle_timeout_once_per_ses
     assert controller.consume_timeout(now=110.1) is True
 
 
+def test_session_controller_snapshot_reports_session_state() -> None:
+    controller = DashboardSessionController(
+        heartbeat_interval_seconds=2.0,
+        heartbeat_timeout_seconds=20.0,
+        disconnect_grace_seconds=5.0,
+        startup_timeout_seconds=30.0,
+        stop_server_on_timeout=False,
+        started_at=0.0,
+    )
+
+    snapshot = controller.snapshot(now=10.0)
+    assert snapshot["seen_heartbeat"] is False
+    assert snapshot["timeout_consumed"] is False
+    assert snapshot["timed_out"] is False
+
+    controller.record_heartbeat(now=40.0)
+    snapshot = controller.snapshot(now=41.0)
+    assert snapshot["seen_heartbeat"] is True
+    assert snapshot["timeout_consumed"] is False
+    assert snapshot["heartbeat_age_seconds"] == 1.0
+
+    assert controller.consume_timeout(now=60.1) is True
+    snapshot = controller.snapshot(now=60.1)
+    assert snapshot["seen_heartbeat"] is False
+    assert snapshot["timeout_consumed"] is True
+
+
 def test_dashboard_session_endpoints_update_controller() -> None:
     service = DashboardService(FakeBroker(_config()))
     controller = DashboardSessionController(

@@ -76,6 +76,12 @@ SCHEDULER_MISSING_RETRY_DELAY_SECONDS = 1.0
 FINAL_SYNC_REMOTE_STABILITY_ATTEMPTS = 3
 
 
+def default_runs_db_path() -> Path:
+    if os.environ.get("AUTOSIMLAB_DATA_ROOT") or os.environ.get("AUTOSIMLAB_APP_SUPPORT_ROOT"):
+        return migrated_app_support_file("runs.sqlite3")
+    return DEFAULT_RUNS_DB_PATH
+
+
 @dataclass
 class RunSpec:
     software: str
@@ -208,7 +214,7 @@ class DuplicateRunError(RuntimeError):
 
 class RunRepository:
     def __init__(self, path: Path | None = None) -> None:
-        self.path = path or DEFAULT_RUNS_DB_PATH
+        self.path = path or default_runs_db_path()
         ensure_parent(self.path)
         self._init_schema()
 
@@ -4287,14 +4293,14 @@ def _scheduler_snapshot_for_run(broker: AutoSimLabBroker, target_name: str, *, a
 
 
 def _imported_runs_root(repo: RunRepository | None = None) -> Path:
-    base = Path(repo.path).expanduser().resolve().parent if repo is not None else DEFAULT_RUNS_DB_PATH.parent
+    base = Path(repo.path).expanduser().resolve().parent if repo is not None else default_runs_db_path().parent
     root = base / "imported_runs"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
 def _local_runs_root(repo: RunRepository | None = None) -> Path:
-    base = Path(repo.path).expanduser().resolve().parent if repo is not None else DEFAULT_RUNS_DB_PATH.parent
+    base = Path(repo.path).expanduser().resolve().parent if repo is not None else default_runs_db_path().parent
     root = base / "runs"
     root.mkdir(parents=True, exist_ok=True)
     return root

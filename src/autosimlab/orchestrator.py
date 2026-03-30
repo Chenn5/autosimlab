@@ -12,7 +12,7 @@ from .runtime import StateStore
 from .scheduler import SchedulerSnapshot, build_remote_probe_command, infer_scheduler, parse_snapshot
 from .sshconfig import SSHAliasResolution, resolve_ssh_alias
 from .system import CommandRunner
-from .vpn import build_backend, is_ip_literal
+from .vpn import build_backend, is_ip_literal, proxy_ssh_options
 
 
 class AutoSimLabBroker:
@@ -146,6 +146,7 @@ class AutoSimLabBroker:
         runtime_target = self._runtime_target(target)
         username = self._resolved_username(target, account=account)
         command = ["ssh"]
+        command.extend(self._proxy_ssh_options(target))
         if target.ssh_alias:
             if username:
                 command.extend(["-l", username])
@@ -304,7 +305,9 @@ class AutoSimLabBroker:
         remote_spec = f"{remote_host}:{remote_path}"
         if username:
             remote_spec = f"{username}@{remote_spec}"
-        return shlex.split(target.sync_command) + [
+        command = shlex.split(target.sync_command)
+        command = self._inject_sync_proxy_command(command, target=target, runtime_target=runtime_target)
+        return command + [
             local_path,
             remote_spec,
         ]
@@ -330,6 +333,7 @@ class AutoSimLabBroker:
         if username:
             remote_spec = f"{username}@{remote_spec}"
         command = shlex.split(target.sync_command)
+        command = self._inject_sync_proxy_command(command, target=target, runtime_target=runtime_target)
         if includes:
             if not command or Path(command[0]).name != "rsync":
                 raise RuntimeError("Selective fetch patterns currently require rsync as sync_command")
@@ -339,6 +343,27 @@ class AutoSimLabBroker:
             command.extend(["--exclude", "*"])
         command.extend([remote_spec, local_path])
         return command
+
+    def _proxy_ssh_options(self, target: Target) -> list[str]:
+        profile = self.config.profile(target.vpn_profile)
+        return proxy_ssh_options(profile)
+
+    def _inject_sync_proxy_command(self, command: list[str], *, target: Target, runtime_target: Target) -> list[str]:
+        if not command or Path(command[0]).name != "rsync":
+            return command
+        if any(
+            token == "-e" or token == "--rsh" or token.startswith("--rsh=")
+            for token in command
+        ):
+            return command
+        proxy_options = self._proxy_ssh_options(target)
+        if not proxy_options:
+            return command
+        ssh_command = ["ssh"]
+        if runtime_target.login_port and not target.ssh_alias:
+            ssh_command.extend(["-p", str(runtime_target.login_port)])
+        ssh_command.extend(proxy_options)
+        return [*command, "-e", shlex.join(ssh_command)]
 
     def _repair_routes(self, target: Target, status: ProfileStatus) -> list[str]:
         if not status.candidate_utuns or not target.resource_ips:

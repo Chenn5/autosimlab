@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import shlex
 import shutil
 import subprocess
@@ -12,7 +13,8 @@ from typing import Any, Sequence
 from .models import CommandResult
 
 
-APP_SUPPORT_ROOT = Path.home() / "Library" / "Application Support"
+DEFAULT_APP_SUPPORT_ROOT = Path.home() / "Library" / "Application Support"
+APP_SUPPORT_ROOT = DEFAULT_APP_SUPPORT_ROOT
 CURRENT_APP_SLUG = "autosimlab"
 LEGACY_APP_SLUG = "netbroker"
 
@@ -54,11 +56,27 @@ def ensure_parent(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def app_support_root() -> Path:
+    explicit_root = os.environ.get("AUTOSIMLAB_APP_SUPPORT_ROOT")
+    if explicit_root:
+        return Path(explicit_root).expanduser()
+    return APP_SUPPORT_ROOT
+
+
+def app_data_root(*, current_slug: str = CURRENT_APP_SLUG) -> Path:
+    explicit_root = os.environ.get("AUTOSIMLAB_DATA_ROOT")
+    if explicit_root:
+        return Path(explicit_root).expanduser()
+    return app_support_root() / current_slug
+
+
 def migrated_app_support_file(name: str, *, current_slug: str = CURRENT_APP_SLUG, legacy_slug: str = LEGACY_APP_SLUG) -> Path:
-    current_path = APP_SUPPORT_ROOT / current_slug / name
-    legacy_path = APP_SUPPORT_ROOT / legacy_slug / name
+    current_path = app_data_root(current_slug=current_slug) / name
     if current_path.exists():
         return current_path
+    if os.environ.get("AUTOSIMLAB_DATA_ROOT"):
+        return current_path
+    legacy_path = app_support_root() / legacy_slug / name
     if legacy_path.exists():
         ensure_parent(current_path)
         shutil.copy2(legacy_path, current_path)

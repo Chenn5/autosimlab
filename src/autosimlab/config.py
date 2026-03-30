@@ -18,7 +18,7 @@ DEFAULT_MONITORING_PATH = PROJECT_CONFIG_ROOT / "monitoring.yaml"
 
 
 def app_support_config_root() -> Path:
-    return system.APP_SUPPORT_ROOT / system.CURRENT_APP_SLUG / "config" / "net"
+    return system.app_data_root() / "config" / "net"
 
 
 def default_profiles_path() -> Path:

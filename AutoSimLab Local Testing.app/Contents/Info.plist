@@ -11,7 +11,7 @@
   <key>CFBundleIconFile</key>
   <string>AutoSimLabLocal.icns</string>
   <key>CFBundleIdentifier</key>
-  <string>com.chenn.autosimlab.local-testing</string>
+  <string>io.autosimlab.local-testing</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>

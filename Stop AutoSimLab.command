@@ -4,9 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 VENV_PYTHON="$ROOT/.venv/bin/python"
 NET_CLI_SCRIPT="$ROOT/scripts/autosimlab-net"
-WORKER_LABEL="com.chenn.autosimlab.worker"
+WORKER_LABEL="io.autosimlab.worker"
 LAUNCHD_DOMAIN="gui/$(id -u)"
-WORKER_PLIST="$HOME/Library/LaunchAgents/$WORKER_LABEL.plist"
 STOPPED_ANY=0
 
 say() {
@@ -71,21 +70,42 @@ stop_matching_processes() {
 }
 
 stop_launchd_worker() {
+  local launch_agents_dir="$HOME/Library/LaunchAgents"
+  local candidate=""
+  local label=""
+  local plist_path=""
+
   if ! command -v launchctl >/dev/null 2>&1; then
     return 0
   fi
 
-  if ! launchctl print "$LAUNCHD_DOMAIN/$WORKER_LABEL" >/dev/null 2>&1; then
-    return 0
-  fi
+  for label in "$WORKER_LABEL"; do
+    if ! launchctl print "$LAUNCHD_DOMAIN/$label" >/dev/null 2>&1; then
+      continue
+    fi
 
-  STOPPED_ANY=1
-  say "Stopping launchd worker: $WORKER_LABEL"
-  if [[ -f "$WORKER_PLIST" ]]; then
-    launchctl bootout "$LAUNCHD_DOMAIN" "$WORKER_PLIST" >/dev/null 2>&1 || true
-  else
-    launchctl bootout "$LAUNCHD_DOMAIN/$WORKER_LABEL" >/dev/null 2>&1 || true
-  fi
+    plist_path="$HOME/Library/LaunchAgents/$label.plist"
+    STOPPED_ANY=1
+    say "Stopping launchd worker: $label"
+    if [[ -f "$plist_path" ]]; then
+      launchctl bootout "$LAUNCHD_DOMAIN" "$plist_path" >/dev/null 2>&1 || true
+    else
+      launchctl bootout "$LAUNCHD_DOMAIN/$label" >/dev/null 2>&1 || true
+    fi
+  done
+
+  for candidate in "$launch_agents_dir"/*.autosimlab.worker.plist; do
+    [[ -e "$candidate" ]] || continue
+    label="$(basename "$candidate" .plist)"
+    [[ "$label" != "$WORKER_LABEL" ]] || continue
+    if ! launchctl print "$LAUNCHD_DOMAIN/$label" >/dev/null 2>&1; then
+      continue
+    fi
+
+    STOPPED_ANY=1
+    say "Stopping legacy launchd worker: $label"
+    launchctl bootout "$LAUNCHD_DOMAIN" "$candidate" >/dev/null 2>&1 || true
+  done
 }
 
 stop_pending_network_cleanup() {

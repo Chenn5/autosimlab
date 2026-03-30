@@ -1,0 +1,52 @@
+{
+  "log": {
+    "level": "info"
+  },
+  "inbounds": [
+    {
+      "type": "socks",
+      "tag": "autosimlab-in",
+      "listen": "0.0.0.0",
+      "listen_port": 1080
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "direct",
+      "tag": "direct"
+    },
+    {
+      "type": "socks",
+      "tag": "easyconnect",
+      "server": "host.docker.internal",
+      "server_port": 1080
+    },
+    {
+      "type": "socks",
+      "tag": "hillstone",
+      "server": "host.docker.internal",
+      "server_port": 1081
+    },
+    {
+      "type": "block",
+      "tag": "block"
+    }
+  ],
+  "route": {
+    "final": "direct",
+    "rules": [
+      {
+        "ip_cidr": [
+          "10.11.101.29/32"
+        ],
+        "outbound": "easyconnect"
+      },
+      {
+        "ip_cidr": [
+          "192.168.173.1/32"
+        ],
+        "outbound": "hillstone"
+      }
+    ]
+  }
+}
