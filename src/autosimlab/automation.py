@@ -48,7 +48,13 @@ from .monitoring import (
 from .models import SubmissionResult
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler
-from .system import dumps_json, ensure_parent, migrated_app_support_file
+from .system import (
+    dumps_json,
+    ensure_parent,
+    migrated_app_support_file,
+    remap_persisted_app_data_path,
+    remap_persisted_app_data_payload,
+)
 
 
 DEFAULT_RUNS_DB_PATH = migrated_app_support_file("runs.sqlite3")
@@ -4152,6 +4158,9 @@ def _step_metric_from_row(row: sqlite3.Row) -> RunStepMetric:
 
 
 def _run_from_row(row: sqlite3.Row) -> RunRecord:
+    manifest = remap_persisted_app_data_payload(_load_json(row["manifest_json"]))
+    analysis = remap_persisted_app_data_payload(_load_json(row["analysis_json"]))
+    live_monitor = remap_persisted_app_data_payload(_load_json(row["live_monitor_json"]) if "live_monitor_json" in row.keys() else {})
     return RunRecord(
         run_id=str(row["run_id"]),
         software=str(row["software"]),
@@ -4163,15 +4172,15 @@ def _run_from_row(row: sqlite3.Row) -> RunRecord:
         status=str(row["status"]),
         job_name=str(row["job_name"]),
         account=str(row["account"]),
-        input_dir=str(row["input_dir"]),
-        run_dir=str(row["run_dir"]),
-        inputs_dir=str(row["inputs_dir"]),
-        submit_dir=str(row["submit_dir"]),
-        raw_results_dir=str(row["raw_results_dir"]),
-        parsed_dir=str(row["parsed_dir"]),
-        figures_dir=str(row["figures_dir"]),
-        report_dir=str(row["report_dir"]),
-        input_file=str(row["input_file"]) if row["input_file"] is not None else None,
+        input_dir=remap_persisted_app_data_path(str(row["input_dir"])),
+        run_dir=remap_persisted_app_data_path(str(row["run_dir"])),
+        inputs_dir=remap_persisted_app_data_path(str(row["inputs_dir"])),
+        submit_dir=remap_persisted_app_data_path(str(row["submit_dir"])),
+        raw_results_dir=remap_persisted_app_data_path(str(row["raw_results_dir"])),
+        parsed_dir=remap_persisted_app_data_path(str(row["parsed_dir"])),
+        figures_dir=remap_persisted_app_data_path(str(row["figures_dir"])),
+        report_dir=remap_persisted_app_data_path(str(row["report_dir"])),
+        input_file=remap_persisted_app_data_path(str(row["input_file"])) if row["input_file"] is not None else None,
         recommended_queue=str(row["recommended_queue"]) if row["recommended_queue"] is not None else None,
         recommended_ppn=int(row["recommended_ppn"]) if row["recommended_ppn"] is not None else None,
         recommended_walltime=str(row["recommended_walltime"]) if row["recommended_walltime"] is not None else None,
@@ -4181,9 +4190,9 @@ def _run_from_row(row: sqlite3.Row) -> RunRecord:
         job_id=str(row["job_id"]) if row["job_id"] is not None else None,
         remote_dir=str(row["remote_dir"]) if row["remote_dir"] is not None else None,
         submit_command=str(row["submit_command"]) if row["submit_command"] is not None else None,
-        manifest=_load_json(row["manifest_json"]),
-        analysis=_load_json(row["analysis_json"]),
-        live_monitor=_load_json(row["live_monitor_json"]) if "live_monitor_json" in row.keys() else {},
+        manifest=manifest if isinstance(manifest, dict) else {},
+        analysis=analysis if isinstance(analysis, dict) else {},
+        live_monitor=live_monitor if isinstance(live_monitor, dict) else {},
         last_error=str(row["last_error"]) if row["last_error"] is not None else None,
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),

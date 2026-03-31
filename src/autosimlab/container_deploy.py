@@ -27,6 +27,7 @@ CONTAINER_CONFIG_ROOT = RUNTIME_ROOT / "container-config" / "net"
 CONTAINER_SSH_CONFIG_PATH = RUNTIME_ROOT / "container-ssh" / "config"
 CONTAINER_ROUTER_CONFIG_PATH = RUNTIME_ROOT / "container-router" / "sing-box.json"
 CONTAINER_DATA_ROOT = RUNTIME_ROOT / "container-data"
+CONTAINER_SSH_SOURCE_DIR = Path("/home/autosimlab/.ssh-host")
 DEFAULT_DASHBOARD_PORT = 8878
 DEFAULT_BASE_IMAGE = "ghcr.io/astral-sh/uv:python3.12-trixie-slim"
 DEFAULT_IDLE_TIMEOUT_SECONDS = 600.0
@@ -64,16 +65,61 @@ def _dump_yaml(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(yaml.safe_dump(payload, sort_keys=False, allow_unicode=True), encoding="utf-8")
 
 
+def _rewrite_container_ssh_path(value: str) -> str:
+    expanded = Path(os.path.expanduser(value))
+    home_ssh_dir = (Path.home() / ".ssh").resolve()
+
+    if value.startswith("~/.ssh/"):
+        return str(CONTAINER_SSH_SOURCE_DIR / value[len("~/.ssh/"):])
+    if value == "~/.ssh":
+        return str(CONTAINER_SSH_SOURCE_DIR)
+
+    try:
+        resolved = expanded.resolve()
+    except OSError:
+        resolved = expanded
+
+    try:
+        relative = resolved.relative_to(home_ssh_dir)
+    except ValueError:
+        return value
+    return str(CONTAINER_SSH_SOURCE_DIR / relative)
+
+
 def sanitize_ssh_config(text: str) -> str:
     blocked_directives = ("usekeychain", "proxycommand", "proxyjump", "proxyusefdpass")
     filtered: list[str] = []
+    host_block_has_known_hosts = False
+    in_host_block = False
+
+    def flush_host_block() -> None:
+        nonlocal host_block_has_known_hosts, in_host_block
+        if in_host_block and not host_block_has_known_hosts:
+            filtered.append(f"    UserKnownHostsFile {CONTAINER_SSH_SOURCE_DIR / 'known_hosts'}")
+        host_block_has_known_hosts = False
+        in_host_block = False
+
     for line in text.splitlines():
         stripped = line.lstrip()
         if stripped and not stripped.startswith("#"):
-            directive = stripped.split(None, 1)[0].lower()
+            parts = stripped.split(None, 1)
+            directive = parts[0].lower()
+            if directive == "host":
+                flush_host_block()
+                filtered.append(line)
+                in_host_block = True
+                continue
             if directive in blocked_directives:
                 continue
+            if directive in {"identityfile", "userknownhostsfile", "globalknownhostsfile"} and len(parts) > 1:
+                indent = line[: len(line) - len(stripped)]
+                rendered = _rewrite_container_ssh_path(parts[1].strip())
+                filtered.append(f"{indent}{parts[0]} {rendered}")
+                if directive == "userknownhostsfile":
+                    host_block_has_known_hosts = True
+                continue
         filtered.append(line)
+    flush_host_block()
     return ("\n".join(filtered)).rstrip() + "\n"
 
 
@@ -276,6 +322,7 @@ def prepare_container_assets(
 def _compose_env(*, dashboard_port: int, base_image: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
     env["AUTOSIMLAB_CONTAINER_CONFIG_DIR"] = str(CONTAINER_CONFIG_ROOT.resolve())
+    env["AUTOSIMLAB_CONFIG_ROOT"] = "/etc/autosimlab-config/net"
     env["AUTOSIMLAB_CONTAINER_SSH_CONFIG"] = str(CONTAINER_SSH_CONFIG_PATH.resolve())
     env["AUTOSIMLAB_ROUTER_CONFIG"] = str(CONTAINER_ROUTER_CONFIG_PATH.resolve())
     env["AUTOSIMLAB_HOST_DATA_ROOT"] = str(app_data_root().expanduser().resolve())

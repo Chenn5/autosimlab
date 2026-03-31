@@ -83,6 +83,44 @@ def migrated_app_support_file(name: str, *, current_slug: str = CURRENT_APP_SLUG
     return current_path
 
 
+def remap_persisted_app_data_path(
+    value: str,
+    *,
+    current_slug: str = CURRENT_APP_SLUG,
+    legacy_slug: str = LEGACY_APP_SLUG,
+) -> str:
+    current_root = app_data_root(current_slug=current_slug)
+    markers = (
+        f"/Library/Application Support/{current_slug}",
+        f"/Library/Application Support/{legacy_slug}",
+    )
+    for marker in markers:
+        index = value.find(marker)
+        if index < 0:
+            continue
+        suffix = value[index + len(marker):].lstrip("/")
+        return str(current_root / suffix) if suffix else str(current_root)
+    return value
+
+
+def remap_persisted_app_data_payload(
+    value: object,
+    *,
+    current_slug: str = CURRENT_APP_SLUG,
+    legacy_slug: str = LEGACY_APP_SLUG,
+) -> object:
+    if isinstance(value, str):
+        return remap_persisted_app_data_path(value, current_slug=current_slug, legacy_slug=legacy_slug)
+    if isinstance(value, dict):
+        return {
+            key: remap_persisted_app_data_payload(item, current_slug=current_slug, legacy_slug=legacy_slug)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [remap_persisted_app_data_payload(item, current_slug=current_slug, legacy_slug=legacy_slug) for item in value]
+    return value
+
+
 def dumps_pretty(payload: object) -> str:
     return json.dumps(json_safe_payload(payload), indent=2, ensure_ascii=False, allow_nan=False)
 

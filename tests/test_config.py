@@ -9,7 +9,7 @@ import yaml
 from autosimlab.automation import RunRepository
 from autosimlab.config import load_config
 from autosimlab.runtime import StateStore
-from autosimlab.system import migrated_app_support_file
+from autosimlab.system import migrated_app_support_file, remap_persisted_app_data_path, remap_persisted_app_data_payload
 
 
 def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
@@ -220,6 +220,15 @@ def test_load_config_parses_router_proxy_backend(tmp_path: Path, monkeypatch) ->
     assert profile.connect["socks_proxy_port"] == 1080
 
 
+def test_app_support_config_root_prefers_explicit_config_root(tmp_path: Path, monkeypatch) -> None:
+    explicit_root = tmp_path / "container-config" / "net"
+    monkeypatch.setenv("AUTOSIMLAB_CONFIG_ROOT", str(explicit_root))
+
+    from autosimlab.config import app_support_config_root
+
+    assert app_support_config_root() == explicit_root
+
+
 def test_state_store_migrates_legacy_app_support_file(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr("autosimlab.system.APP_SUPPORT_ROOT", tmp_path)
     legacy_path = tmp_path / "netbroker" / "state.json"
@@ -241,6 +250,44 @@ def test_migrated_app_support_file_uses_autosimlab_data_root_env(tmp_path: Path,
     migrated_path = migrated_app_support_file("runs.sqlite3")
 
     assert migrated_path == data_root / "runs.sqlite3"
+
+
+def test_remap_persisted_app_data_path_maps_host_app_support_into_current_data_root(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "var" / "autosimlab"
+    monkeypatch.setenv("AUTOSIMLAB_DATA_ROOT", str(data_root))
+
+    mapped = remap_persisted_app_data_path(
+        "/Users/chenn/Library/Application Support/autosimlab/runs/run-1/attempts/0000/raw_results"
+    )
+
+    assert mapped == str(data_root / "runs" / "run-1" / "attempts" / "0000" / "raw_results")
+
+
+def test_remap_persisted_app_data_payload_maps_nested_paths(tmp_path: Path, monkeypatch) -> None:
+    data_root = tmp_path / "var" / "autosimlab"
+    monkeypatch.setenv("AUTOSIMLAB_DATA_ROOT", str(data_root))
+
+    payload = {
+        "summary_path": "/Users/chenn/Library/Application Support/autosimlab/runs/run-1/report/summary.json",
+        "attempts": [
+            {
+                "attempt_dir": "/Users/chenn/Library/Application Support/autosimlab/runs/run-1/attempts/0000",
+                "raw_results_dir": "/Users/chenn/Library/Application Support/autosimlab/runs/run-1/attempts/0000/raw_results",
+            }
+        ],
+    }
+
+    mapped = remap_persisted_app_data_payload(payload)
+
+    assert mapped == {
+        "summary_path": str(data_root / "runs" / "run-1" / "report" / "summary.json"),
+        "attempts": [
+            {
+                "attempt_dir": str(data_root / "runs" / "run-1" / "attempts" / "0000"),
+                "raw_results_dir": str(data_root / "runs" / "run-1" / "attempts" / "0000" / "raw_results"),
+            }
+        ],
+    }
 
 
 def test_state_store_recovers_from_corrupt_json(tmp_path: Path, capsys) -> None:

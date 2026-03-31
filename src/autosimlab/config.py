@@ -17,7 +17,17 @@ DEFAULT_TARGETS_PATH = PROJECT_CONFIG_ROOT / "targets.yaml"
 DEFAULT_MONITORING_PATH = PROJECT_CONFIG_ROOT / "monitoring.yaml"
 
 
+def explicit_config_root() -> Path | None:
+    value = os.environ.get("AUTOSIMLAB_CONFIG_ROOT", "").strip()
+    if not value:
+        return None
+    return Path(value).expanduser()
+
+
 def app_support_config_root() -> Path:
+    explicit_root = explicit_config_root()
+    if explicit_root is not None:
+        return explicit_root
     return system.app_data_root() / "config" / "net"
 
 

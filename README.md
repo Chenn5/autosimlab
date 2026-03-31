@@ -640,6 +640,11 @@ bundle 默认不包含：
 - `~/Library/Application Support/autosimlab/runs/`
 - `~/Library/Application Support/autosimlab/imported_runs/`
 - Docker images / containers / volumes
+- `runtime/container-ssh/config`
+- `runtime/container-config/net`
+- `runtime/container-router/sing-box.json`
+
+上面这几个 `runtime/` 下的文件属于容器启动时自动生成的派生物，不是源配置；恢复后重新执行容器入口会自动再生成。
 
 新 Mac：
 
@@ -661,6 +666,15 @@ cd autosimlab
 
 - `./deploy_mac.command --run-doctor`
 - `./AutoSimLab Container Rebuild.command`
+
+恢复完成后，推荐再手动验两条：
+
+```bash
+docker exec autosimlab-core sh -lc 'ssh -G gengzi >/dev/null && echo SSH_CONFIG_OK'
+docker exec autosimlab-core python3 scripts/autosimlab resources zstu_grjin --json | head
+```
+
+如果你看到 `SSH_CONFIG_OK`，且第二条开始输出 JSON，说明容器专用 ssh/config 路径已经按预期工作。
 
 ### 推荐：只迁移项目主体，不迁移配置（从零手填）
 

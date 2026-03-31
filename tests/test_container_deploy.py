@@ -13,8 +13,13 @@ def test_sanitize_ssh_config_removes_host_only_directives() -> None:
         "  ProxyJump jumpbox\n"
         "  ProxyUseFdpass yes\n"
         "  IdentityFile ~/.ssh/key\n"
+        "  UserKnownHostsFile ~/.ssh/known_hosts\n"
     )
-    assert container_deploy.sanitize_ssh_config(text) == "Host zstu\n  IdentityFile ~/.ssh/key\n"
+    assert container_deploy.sanitize_ssh_config(text) == (
+        "Host zstu\n"
+        "  IdentityFile /home/autosimlab/.ssh-host/key\n"
+        "  UserKnownHostsFile /home/autosimlab/.ssh-host/known_hosts\n"
+    )
 
 
 def test_prepare_container_assets_generates_router_proxy_files(tmp_path: Path, monkeypatch) -> None:
@@ -102,10 +107,21 @@ def test_prepare_container_assets_generates_router_proxy_files(tmp_path: Path, m
     assert "UseKeychain" not in sanitized_ssh
     assert "ProxyCommand" not in sanitized_ssh
     assert "ProxyJump" not in sanitized_ssh
+    assert "/home/autosimlab/.ssh-host/known_hosts" in sanitized_ssh
     rules = router["route"]["rules"]
     assert {"ip_cidr": ["10.11.101.29/32", "10.11.0.0/16"], "outbound": "easyconnect"} in rules
     assert {"ip_cidr": ["192.168.173.1/32"], "outbound": "hillstone"} in rules
     assert assets.switched_targets == ["gengzi", "zstu"]
+
+
+def test_sanitize_ssh_config_rewrites_absolute_home_ssh_paths(monkeypatch) -> None:
+    monkeypatch.setenv("HOME", "/Users/tester")
+    text = "Host azure\n  IdentityFile /Users/tester/.ssh/id_rsa.pem\n"
+    assert container_deploy.sanitize_ssh_config(text) == (
+        "Host azure\n"
+        "  IdentityFile /home/autosimlab/.ssh-host/id_rsa.pem\n"
+        "    UserKnownHostsFile /home/autosimlab/.ssh-host/known_hosts\n"
+    )
 
 
 def test_compose_env_uses_default_base_image(monkeypatch) -> None:

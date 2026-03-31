@@ -40,6 +40,9 @@ Notes:
     and ~/.ssh including private keys.
   - The output is encrypted with openssl. You will be prompted for a passphrase.
   - Runtime data such as runs.sqlite3, runs/, and imported_runs/ is not included.
+  - Container-generated files such as runtime/container-ssh/config,
+    runtime/container-config/net, and runtime/container-router/sing-box.json are
+    not included; they will be regenerated on the destination machine.
 EOF
 }
 
@@ -134,6 +137,7 @@ paths:
 notes:
   - "Encrypted with openssl enc -aes-256-cbc -pbkdf2"
   - "Runtime data such as runs.sqlite3, runs/, and imported_runs/ is not included"
+  - "Container-generated files under runtime/ are not included and will be regenerated"
 EOF
 }
 

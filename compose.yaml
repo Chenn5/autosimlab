@@ -10,6 +10,7 @@ services:
     pull_policy: never
     environment:
       AUTOSIMLAB_DATA_ROOT: /var/lib/autosimlab
+      AUTOSIMLAB_CONFIG_ROOT: /etc/autosimlab-config/net
       AUTOSIMLAB_WORKSPACE: /workspace
       PYTHONUNBUFFERED: "1"
     ports:
@@ -22,7 +23,7 @@ services:
           create_host_path: true
       - type: bind
         source: ${HOME}/.ssh
-        target: /home/autosimlab/.ssh
+        target: /home/autosimlab/.ssh-host
         read_only: true
         consistency: cached
       - type: bind
@@ -31,7 +32,7 @@ services:
         read_only: true
       - type: bind
         source: ${AUTOSIMLAB_CONTAINER_CONFIG_DIR:-./runtime/container-config/net}
-        target: /var/lib/autosimlab/config/net
+        target: /etc/autosimlab-config/net
         read_only: true
         bind:
           create_host_path: true
@@ -70,6 +71,7 @@ services:
       - autosimlab-core
     environment:
       AUTOSIMLAB_DATA_ROOT: /var/lib/autosimlab
+      AUTOSIMLAB_CONFIG_ROOT: /etc/autosimlab-config/net
       AUTOSIMLAB_WORKSPACE: /workspace
       PYTHONUNBUFFERED: "1"
     volumes:
@@ -80,7 +82,7 @@ services:
           create_host_path: true
       - type: bind
         source: ${HOME}/.ssh
-        target: /home/autosimlab/.ssh
+        target: /home/autosimlab/.ssh-host
         read_only: true
         consistency: cached
       - type: bind
@@ -89,7 +91,7 @@ services:
         read_only: true
       - type: bind
         source: ${AUTOSIMLAB_CONTAINER_CONFIG_DIR:-./runtime/container-config/net}
-        target: /var/lib/autosimlab/config/net
+        target: /etc/autosimlab-config/net
         read_only: true
         bind:
           create_host_path: true
