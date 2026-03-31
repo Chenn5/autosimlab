@@ -3806,7 +3806,9 @@ DASHBOARD_HTML = """<!doctype html>
       const snapshotMeta = payload?.snapshot_meta || {};
       const refreshedAt = Number(snapshotMeta.refreshed_at_epoch || 0);
       const stamp = refreshedAt > 0 ? new Date(refreshedAt * 1000) : new Date();
-      const mode = snapshotMeta.cached ? (snapshotMeta.refreshing ? "cached, refreshing" : "cached") : "live";
+      const mode = snapshotMeta.pending
+        ? (snapshotMeta.refreshing ? "warming" : "pending")
+        : (snapshotMeta.cached ? (snapshotMeta.refreshing ? "cached, refreshing" : "cached") : "live");
       updateElementText(els.lastUpdated, `Update: ${stamp.toLocaleString()} · ${mode}`);
     }
 
@@ -3872,6 +3874,21 @@ DASHBOARD_HTML = """<!doctype html>
       
       updateElementText(els.overviewTitle, target.name);
       updateElementText(els.overviewMeta, `${target.scheduler.toUpperCase()} • ${target.vpn_profile} • ${target.submit_command || "-"}`);
+
+      if (snapshotMeta.pending) {
+        const pendingMessage = ensure?.message || "Cluster snapshot is loading in the background.";
+        updateElementHTML(
+          els.summaryGrid,
+          `<div class="data-card"><div class="data-label">Cluster Snapshot</div><div class="metric-value">Loading</div><div class="data-caption">${escapeHtml(pendingMessage)}</div></div>`,
+        );
+        updateElementHTML(els.bucketGrid, "");
+        updateElementHTML(els.recommendGrid, "");
+        updateElementHTML(els.queueTable, "");
+        renderSubmissionModule(payload);
+        renderTemplateLibraryModule(payload);
+        setStatus(snapshotMeta.refreshing ? "Loading Snapshot in Background" : "Preparing Snapshot", "");
+        return;
+      }
 
       if (!ensure.ok || !resources) {
         // Render failure state
@@ -4529,7 +4546,10 @@ DASHBOARD_HTML = """<!doctype html>
       const preferredRunId = options.preferredRunId || null;
       const clearSelection = Boolean(options.clearSelection);
       try {
-        const suffix = (options.forceRefresh || options.forceRefreshRuns) ? "?refresh=1" : "";
+        const params = new URLSearchParams();
+        if (targetName) params.set("target", targetName);
+        if (options.forceRefresh || options.forceRefreshRuns) params.set("refresh", "1");
+        const suffix = params.toString() ? `?${params.toString()}` : "";
         const res = await fetch(`/api/runs${suffix}`);
         const payload = await res.json();
         if (!res.ok) throw new Error(payload.error || "Failed to load runs");
@@ -7313,7 +7333,7 @@ DASHBOARD_HTML = """<!doctype html>
       updateURLSearchParam("target", name);
       renderTargetRail();
       syncMobileFocusButtons();
-      loadSnapshot({forceRefresh: true});
+      loadSnapshot();
     };
 
     window.selectRun = (runId) => {
@@ -7709,7 +7729,7 @@ DASHBOARD_HTML = """<!doctype html>
 
     loadTargets().then(() => {
         applyMobileLayoutMode();
-        loadSnapshot({forceRefresh: true});
+        loadSnapshot();
         if(state.autoRefresh) state.timer = setInterval(() => loadSnapshot({forceRefresh: true, forceRefreshRuns: true}), 30000);
     }).catch((err) => {
         setStatus("Fetch Failed", "danger");

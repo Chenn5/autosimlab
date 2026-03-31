@@ -483,6 +483,7 @@ class RunRepository:
         *,
         statuses: list[str] | None = None,
         software: str | None = None,
+        target: str | None = None,
     ) -> list[RunRecord]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -493,6 +494,9 @@ class RunRepository:
         if software:
             clauses.append("software = ?")
             params.append(software)
+        if target:
+            clauses.append("target = ?")
+            params.append(target)
         query = "SELECT * FROM runs"
         if clauses:
             query += " WHERE " + " AND ".join(clauses)
@@ -2717,8 +2721,9 @@ class AutomationService:
         *,
         statuses: list[str] | None = None,
         software: str | None = None,
+        target: str | None = None,
     ) -> list[dict[str, Any]]:
-        runs = self.repo.list_runs(statuses=statuses, software=software)
+        runs = self.repo.list_runs(statuses=statuses, software=software, target=target)
         return [self._serialize_run(run) for run in runs]
 
     def serialize_run(self, run: RunRecord) -> dict[str, Any]:
@@ -3031,14 +3036,17 @@ class AutomationService:
             "deleted_group_id": requested_group_id,
         }
 
-    def refresh_runs(self, run_id: str | None = None) -> dict[str, list[str]]:
-        polled = [run.run_id for run in self.poll_runs(run_id)]
-        monitored = [run.run_id for run in self.monitor_live_runs(run_id)]
-        finalized = [run.run_id for run in self.finalize_terminal_attempts(run_id)]
+    def refresh_runs(self, run_id: str | None = None, *, target_name: str | None = None) -> dict[str, list[str]]:
+        polled = [run.run_id for run in self.poll_runs(run_id, target_name=target_name)]
+        monitored = [run.run_id for run in self.monitor_live_runs(run_id, target_name=target_name)]
+        finalized = [run.run_id for run in self.finalize_terminal_attempts(run_id, target_name=target_name)]
         return {"polled": polled, "monitored": monitored, "finalized": finalized}
 
-    def finalize_terminal_attempts(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs()
+    def finalize_terminal_attempts(self, run_id: str | None = None, *, target_name: str | None = None) -> list[RunRecord]:
+        if run_id:
+            runs = [self.repo.get_run(run_id)]
+        else:
+            runs = self.repo.list_runs(target=target_name)
         finalized: list[RunRecord] = []
         for run in runs:
             entry = _current_attempt_entry(run)
@@ -3578,8 +3586,14 @@ class AutomationService:
         )
         return run
 
-    def poll_runs(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["queued", "running", "submitting", "cancelling"])
+    def poll_runs(self, run_id: str | None = None, *, target_name: str | None = None) -> list[RunRecord]:
+        if run_id:
+            runs = [self.repo.get_run(run_id)]
+        else:
+            runs = self.repo.list_runs(
+                statuses=["queued", "running", "submitting", "cancelling"],
+                target=target_name,
+            )
         updated: list[RunRecord] = []
         for run in runs:
             if not run.job_id:
@@ -3732,8 +3746,11 @@ class AutomationService:
             updated.append(run)
         return updated
 
-    def monitor_live_runs(self, run_id: str | None = None) -> list[RunRecord]:
-        runs = [self.repo.get_run(run_id)] if run_id else self.repo.list_runs(statuses=["running"])
+    def monitor_live_runs(self, run_id: str | None = None, *, target_name: str | None = None) -> list[RunRecord]:
+        if run_id:
+            runs = [self.repo.get_run(run_id)]
+        else:
+            runs = self.repo.list_runs(statuses=["running"], target=target_name)
         updated: list[RunRecord] = []
         for run in runs:
             if run.status != "running":

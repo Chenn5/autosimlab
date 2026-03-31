@@ -278,7 +278,7 @@ def test_dashboard_service_lists_only_hpc_targets() -> None:
 
 def test_dashboard_service_payload_contains_submission_context() -> None:
     service = DashboardService(FakeBroker(_config()))
-    payload = service.target_payload("alpha")
+    payload = service.target_payload("alpha", force_refresh=True)
     assert payload["ensure"]["ok"] is True
     assert payload["resources"]["scheduler"] == "slurm"
     assert payload["submission_context"]["recommended_now"]["queue"] == "cpu"
@@ -296,7 +296,7 @@ def test_dashboard_service_payload_contains_submission_context() -> None:
 
 def test_dashboard_service_returns_no_resources_when_ensure_fails() -> None:
     service = DashboardService(FakeBroker(_config(), ensure_ok=False))
-    payload = service.target_payload("alpha")
+    payload = service.target_payload("alpha", force_refresh=True)
     assert payload["ensure"]["ok"] is False
     assert payload["resources"] is None
 
@@ -310,7 +310,7 @@ def test_dashboard_service_downgrades_ensure_exceptions_into_payload_failure() -
     broker.ensure = broken_ensure
     service = DashboardService(broker)
 
-    payload = service.target_payload("alpha")
+    payload = service.target_payload("alpha", force_refresh=True)
 
     assert payload["ensure"]["ok"] is False
     assert payload["ensure"]["message"] == "compose conflict"
@@ -574,7 +574,7 @@ def test_initial_planner_render_groups_nodes_and_queue_details(tmp_path: Path) -
         ],
     )
     service = _dashboard_service_with_temp_repo(broker, tmp_path)
-    payload = service.target_payload("alpha")
+    payload = service.target_payload("alpha", force_refresh=True)
 
     bucket_html = dashboard_module._render_initial_buckets(payload)
     recommendation_html = dashboard_module._render_initial_recommendations(payload)
@@ -636,7 +636,7 @@ def test_render_dashboard_html_includes_compact_scf_panel_labels(tmp_path: Path)
     assert 'if (ensemble === "npt") {' in html
     assert 'const cellObservableSection = cellOptTask' in html
     assert "window.selectTarget = (name) => {" in html
-    assert "loadSnapshot({forceRefresh: true});" in html
+    assert "loadSnapshot();" in html
     assert "loadTargets().then(() => {" in html
     assert "Diagnostics Summary" in html
     assert 'renderRunDetailSection("diagnostics", "Diagnostics"' not in html
@@ -1034,7 +1034,7 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
         ],
     )
     service = DashboardService(broker)
-    payload = service.target_payload("zstu_grjin")
+    payload = service.target_payload("zstu_grjin", force_refresh=True)
     softwares = {item["software"] for item in payload["generated_templates"]}
     assert softwares == {"cp2k", "vasp"}
     generated = {item["software"]: item for item in payload["generated_templates"]}
@@ -1065,16 +1065,26 @@ def test_dashboard_service_caches_target_payload_until_forced_refresh() -> None:
     broker.scheduler_snapshot = counted_snapshot
     service = DashboardService(broker)
 
-    first = service.target_payload("alpha")
-    second = service.target_payload("alpha")
-    forced = service.target_payload("alpha", force_refresh=True)
+    def schedule_pending_refresh(target_name: str) -> bool:
+        service._target_payload_refreshing.add(target_name)
+        return True
 
-    assert ensure_calls == 2
-    assert snapshot_calls == 2
+    service._schedule_target_payload_refresh = schedule_pending_refresh
+
+    first = service.target_payload("alpha")
+    forced = service.target_payload("alpha", force_refresh=True)
+    second = service.target_payload("alpha")
+
+    assert ensure_calls == 1
+    assert snapshot_calls == 1
     assert first["snapshot_meta"]["cached"] is False
+    assert first["snapshot_meta"]["pending"] is True
+    assert first["snapshot_meta"]["refreshing"] is True
     assert second["snapshot_meta"]["cached"] is True
+    assert second["snapshot_meta"]["pending"] is False
     assert second["snapshot_meta"]["refreshing"] is False
     assert forced["snapshot_meta"]["cached"] is False
+    assert forced["snapshot_meta"]["pending"] is False
 
 
 def test_dashboard_service_submit_generated_task_builds_script_and_submits(tmp_path: Path) -> None:
@@ -2243,6 +2253,8 @@ def test_dashboard_service_reuses_project_id_across_targets(tmp_path: Path) -> N
     assert runs[first.run_id]["project_name"] == "nengliang"
     assert runs[second.run_id]["project_name"] == "nengliang"
     assert {runs[first.run_id]["target"], runs[second.run_id]["target"]} == {"zstu_grjin", "gengzi"}
+    filtered = service.list_runs(target_name="gengzi")["runs"]
+    assert [item["run_id"] for item in filtered] == [second.run_id]
 
 
 def test_dashboard_service_submit_task_batches_subdirectories_into_one_project(tmp_path: Path) -> None:
@@ -2542,8 +2554,8 @@ def test_dashboard_post_delete_run_group_endpoint_removes_group(tmp_path: Path) 
 
 
 class FakeAutomation:
-    def list_runs(self):
-        return [
+    def list_runs(self, *, target=None):
+        runs = [
             {
                 "run_id": "run-1",
                 "status": "queued",
@@ -2551,8 +2563,19 @@ class FakeAutomation:
                 "target": "alpha",
                 "job_name": "sic",
                 "queue": "cpu",
+            },
+            {
+                "run_id": "run-2",
+                "status": "running",
+                "software": "cp2k",
+                "target": "beta",
+                "job_name": "diamond",
+                "queue": "gpu",
             }
         ]
+        if target:
+            return [item for item in runs if item["target"] == target]
+        return runs
 
     def serialize_run(self, run):
         from dataclasses import asdict
@@ -2735,10 +2758,10 @@ class FakeAutomation:
 
 class RefreshAwareAutomation(FakeAutomation):
     def __init__(self) -> None:
-        self.refresh_calls: list[str | None] = []
+        self.refresh_calls: list[tuple[str | None, str | None]] = []
 
-    def refresh_runs(self, run_id: str | None = None):
-        self.refresh_calls.append(run_id)
+    def refresh_runs(self, run_id: str | None = None, *, target_name: str | None = None):
+        self.refresh_calls.append((run_id, target_name))
         return {"polled": [], "monitored": []}
 
 def test_dashboard_run_endpoints_return_payloads() -> None:
@@ -2754,6 +2777,13 @@ def test_dashboard_run_endpoints_return_payloads() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["runs"][0]["run_id"] == "run-1"
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs?target=beta")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert [item["run_id"] for item in payload["runs"]] == ["run-2"]
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request("GET", "/api/runs/run-1")
@@ -2914,9 +2944,12 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
     broker.ensure = counted_ensure
     broker.scheduler_snapshot = counted_snapshot
     service = DashboardService(broker)
-    service.target_payload("alpha", force_refresh=True)
-    ensure_calls = 0
-    snapshot_calls = 0
+
+    def schedule_pending_refresh(target_name: str) -> bool:
+        service._target_payload_refreshing.add(target_name)
+        return True
+
+    service._schedule_target_payload_refresh = schedule_pending_refresh
     automation = RefreshAwareAutomation()
     service.automation = automation
     server = ThreadingHTTPServer(("127.0.0.1", 0), create_dashboard_handler(service))
@@ -2928,7 +2961,8 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
         response = conn.getresponse()
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
-        assert payload["snapshot_meta"]["cached"] is True
+        assert payload["snapshot_meta"]["cached"] is False
+        assert payload["snapshot_meta"]["pending"] is True
         assert ensure_calls == 0
         assert snapshot_calls == 0
 
@@ -2938,8 +2972,17 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["snapshot_meta"]["cached"] is False
+        assert payload["snapshot_meta"]["pending"] is False
         assert ensure_calls == 1
         assert snapshot_calls == 1
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/targets/alpha/snapshot")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert payload["snapshot_meta"]["cached"] is True
+        assert payload["snapshot_meta"]["pending"] is False
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request("GET", "/api/runs")
@@ -2955,7 +2998,15 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["runs"][0]["run_id"] == "run-1"
-        assert automation.refresh_calls == [None]
+        assert automation.refresh_calls == [(None, None)]
+
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/runs?target=beta&refresh=1")
+        response = conn.getresponse()
+        payload = json.loads(response.read().decode("utf-8"))
+        assert response.status == 200
+        assert [item["run_id"] for item in payload["runs"]] == ["run-2"]
+        assert automation.refresh_calls == [(None, None), (None, "beta")]
 
         conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         conn.request("GET", "/api/runs/run-1?refresh=1")
@@ -2963,7 +3014,7 @@ def test_dashboard_refresh_query_controls_target_and_run_refresh() -> None:
         payload = json.loads(response.read().decode("utf-8"))
         assert response.status == 200
         assert payload["run"]["run_id"] == "run-1"
-        assert automation.refresh_calls == [None, "run-1"]
+        assert automation.refresh_calls == [(None, None), (None, "beta"), ("run-1", None)]
     finally:
         server.shutdown()
         server.server_close()

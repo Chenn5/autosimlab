@@ -241,7 +241,12 @@ class DashboardService:
             cached = self._target_payload_cache.get(target_name)
             refreshing = target_name in self._target_payload_refreshing
         if cached is None:
-            return self._refresh_target_payload(target_name)
+            self._schedule_target_payload_refresh(target_name)
+            with self._target_payload_lock:
+                cached = self._target_payload_cache.get(target_name)
+                refreshing = target_name in self._target_payload_refreshing
+            if cached is None:
+                return self._pending_target_payload(target_name, refreshing=refreshing)
         refreshed_at = float(cached.get("refreshed_at") or 0.0)
         age_seconds = max(0.0, time.time() - refreshed_at)
         stale = age_seconds >= self._target_payload_ttl_seconds
@@ -254,10 +259,33 @@ class DashboardService:
             "cached": True,
             "stale": stale,
             "refreshing": refreshing,
+            "pending": False,
             "age_seconds": round(age_seconds, 3),
             "refreshed_at_epoch": refreshed_at,
         }
         return payload
+
+    def _base_target_payload(self, target_name: str) -> dict[str, Any]:
+        target = self.config.target(target_name)
+        if target.kind != "hpc":
+            raise RuntimeError(f"Target {target_name} is not an HPC target")
+        return {
+            "target": self._serialize_target(target),
+            "ensure": None,
+            "resources": None,
+            "submission_context": self._submission_context(target),
+            "generated_templates": [],
+            "cp2k_task_catalog": self._cp2k_task_catalog(target),
+            "monitor_library": monitor_library_payload(
+                [item for item in self.config.targets.values() if item.kind == "hpc"],
+                selected_target_name=target_name,
+            ),
+            "template_library": template_library_payload(
+                [item for item in self.config.targets.values() if item.kind == "hpc"],
+                selected_target_name=target_name,
+                selected_snapshot=None,
+            ),
+        }
 
     def _build_target_payload(self, target_name: str) -> dict[str, Any]:
         target = self.config.target(target_name)
@@ -274,23 +302,8 @@ class DashboardService:
                 actions=["ensure failed"],
                 message=str(exc),
             )
-        payload: dict[str, Any] = {
-            "target": self._serialize_target(target),
-            "ensure": asdict(ensure),
-            "resources": None,
-            "submission_context": self._submission_context(target),
-            "generated_templates": [],
-            "cp2k_task_catalog": self._cp2k_task_catalog(target),
-            "monitor_library": monitor_library_payload(
-                [item for item in self.config.targets.values() if item.kind == "hpc"],
-                selected_target_name=target_name,
-            ),
-            "template_library": template_library_payload(
-                [item for item in self.config.targets.values() if item.kind == "hpc"],
-                selected_target_name=target_name,
-                selected_snapshot=None,
-            ),
-        }
+        payload = self._base_target_payload(target_name)
+        payload["ensure"] = asdict(ensure)
         if not ensure.ok:
             return payload
 
@@ -304,6 +317,28 @@ class DashboardService:
             selected_target_name=target_name,
             selected_snapshot=resources,
         )
+        return payload
+
+    def _pending_target_payload(self, target_name: str, *, refreshing: bool) -> dict[str, Any]:
+        target = self.config.target(target_name)
+        payload = self._base_target_payload(target_name)
+        payload["ensure"] = asdict(
+            EnsureResult(
+                ok=False,
+                target=target_name,
+                profile=target.vpn_profile,
+                actions=["background refresh scheduled"],
+                message="Cluster snapshot is loading in the background.",
+            )
+        )
+        payload["snapshot_meta"] = {
+            "cached": False,
+            "stale": True,
+            "refreshing": refreshing,
+            "pending": True,
+            "age_seconds": 0.0,
+            "refreshed_at_epoch": 0.0,
+        }
         return payload
 
     def monitor_library(self, target_name: str | None = None) -> dict[str, Any]:
@@ -365,6 +400,7 @@ class DashboardService:
             "cached": False,
             "stale": False,
             "refreshing": False,
+            "pending": False,
             "age_seconds": 0.0,
             "refreshed_at_epoch": refreshed_at,
         }
@@ -1428,11 +1464,11 @@ class DashboardService:
         ]
         return context
 
-    def list_runs(self, *, force_refresh: bool = False) -> dict[str, Any]:
+    def list_runs(self, *, force_refresh: bool = False, target_name: str | None = None) -> dict[str, Any]:
         if force_refresh:
-            self._refresh_automation_runs()
+            self._refresh_automation_runs(target_name=target_name)
         return {
-            "runs": self.automation.list_runs(),
+            "runs": self.automation.list_runs(target=target_name),
             **self._runs_local_data_payload(),
         }
 
@@ -1683,13 +1719,18 @@ class DashboardService:
             ) from exc
         return {"ok": True, **payload}
 
-    def _refresh_automation_runs(self, run_id: str | None = None) -> None:
+    def _refresh_automation_runs(self, run_id: str | None = None, *, target_name: str | None = None) -> None:
         refresh = getattr(self.automation, "refresh_runs", None)
         if callable(refresh):
             try:
-                refresh(run_id)
+                refresh(run_id, target_name=target_name)
             except Exception as exc:
-                label = f"run {run_id}" if run_id else "runs"
+                if run_id:
+                    label = f"run {run_id}"
+                elif target_name:
+                    label = f"runs for target {target_name}"
+                else:
+                    label = "runs"
                 _log_terminal_exception(f"automation refresh failed for {label}", exc)
                 return
 
@@ -1784,8 +1825,9 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
 
             if path == "/api/runs":
                 force_refresh = next(iter(query.get("refresh", [])), "").strip().lower() in {"1", "true", "yes"}
+                target_name = next(iter(query.get("target", [])), "").strip() or None
                 try:
-                    self._send_json(service.list_runs(force_refresh=force_refresh))
+                    self._send_json(service.list_runs(force_refresh=force_refresh, target_name=target_name))
                 except DashboardRequestError as exc:
                     self._send_dashboard_request_error(exc, payload=exc.payload)
                 except Exception as exc:  # pragma: no cover - safety net
