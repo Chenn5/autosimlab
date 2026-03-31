@@ -218,3 +218,63 @@ def test_safe_start_host_vpn_profiles_handles_errors(monkeypatch, capsys) -> Non
     assert ok is False
     captured = capsys.readouterr()
     assert "Could not start host VPN profiles" in captured.out
+
+
+def test_start_session_watcher_detaches_stdin(tmp_path: Path, monkeypatch) -> None:
+    launched: dict[str, object] = {}
+
+    class DummyProcess:
+        pid = 4321
+
+    def fake_popen(*args, **kwargs):
+        launched["stdin"] = kwargs.get("stdin")
+        launched["stdout"] = kwargs.get("stdout")
+        launched["stderr"] = kwargs.get("stderr")
+        return DummyProcess()
+
+    monkeypatch.setattr(container_deploy, "SESSION_WATCHER_PID_PATH", tmp_path / "watcher.pid")
+    monkeypatch.setattr(container_deploy, "SESSION_WATCHER_LOG_PATH", tmp_path / "watcher.log")
+    monkeypatch.setattr(container_deploy, "_watcher_alive", lambda: False)
+    monkeypatch.setattr(container_deploy.subprocess, "Popen", fake_popen)
+
+    started = container_deploy.start_session_watcher(dashboard_port=8878)
+
+    assert started is True
+    assert launched["stdin"] is container_deploy.subprocess.DEVNULL
+    assert (tmp_path / "watcher.pid").read_text(encoding="utf-8") == "4321"
+
+
+def test_watch_session_stops_vpn_after_timeout_when_restart_check_recovers_running_state(monkeypatch) -> None:
+    core_states = iter([True, True, False])
+    session_states = iter(
+        [
+            {"seen_heartbeat": True, "timeout_consumed": False},
+            {"seen_heartbeat": False, "timeout_consumed": True},
+        ]
+    )
+    running_states = iter([False, True])
+    events: list[str] = []
+
+    monkeypatch.setattr(container_deploy, "_core_running", lambda: next(core_states))
+    monkeypatch.setattr(
+        container_deploy,
+        "_session_state",
+        lambda **kwargs: next(session_states),
+    )
+    monkeypatch.setattr(container_deploy, "_safe_start_host_vpn_profiles", lambda: False)
+    monkeypatch.setattr(
+        container_deploy,
+        "_safe_host_vpn_profiles_running",
+        lambda **kwargs: next(running_states, False),
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "_safe_stop_host_vpn_profiles",
+        lambda: events.append("stop") or True,
+    )
+    monkeypatch.setattr(container_deploy.time, "sleep", lambda _: None)
+
+    result = container_deploy.watch_session(dashboard_port=8878, poll_interval_seconds=0.01)
+
+    assert result == 0
+    assert events == ["stop"]

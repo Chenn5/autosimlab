@@ -15,10 +15,11 @@ from urllib.request import urlopen
 
 import yaml
 
-from .config import app_support_config_root
+from .config import app_support_config_root, load_config
 from .models import AppConfig, Target
 from .sshconfig import resolve_ssh_alias
 from .system import CommandRunner, app_data_root
+from .vpn import build_backend
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -339,7 +340,7 @@ def _compose_env(*, dashboard_port: int, base_image: str | None = None) -> dict[
 
 
 def _run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(cmd, cwd=REPO_ROOT, env=env, text=True, check=check)
+    return subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL, text=True, check=check)
 
 
 def _safe_start_host_vpn_profiles() -> bool:
@@ -424,6 +425,29 @@ def stop_host_vpn_profiles(*, source_config_root: Path | None = None) -> list[st
     return actions
 
 
+def host_vpn_profiles_running(*, source_config_root: Path | None = None) -> bool:
+    config_root = (source_config_root or app_support_config_root()).expanduser().resolve()
+    config = load_config(
+        profiles_path=config_root / "profiles.yaml",
+        targets_path=config_root / "targets.yaml",
+        monitoring_path=config_root / "monitoring.yaml",
+    )
+    runner = CommandRunner()
+    for profile_name in managed_host_vpn_profiles(source_config_root=source_config_root):
+        profile = config.profile(profile_name)
+        backend = build_backend(config, runner, profile_name)
+        if backend.status(profile).app_running:
+            return True
+    return False
+
+
+def _safe_host_vpn_profiles_running(*, source_config_root: Path | None = None) -> bool:
+    try:
+        return host_vpn_profiles_running(source_config_root=source_config_root)
+    except Exception:
+        return False
+
+
 def _watcher_alive() -> bool:
     if not SESSION_WATCHER_PID_PATH.exists():
         return False
@@ -453,6 +477,7 @@ def start_session_watcher(*, dashboard_port: int) -> bool:
                 str(dashboard_port),
             ],
             cwd=REPO_ROOT,
+            stdin=subprocess.DEVNULL,
             stdout=handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
@@ -500,7 +525,7 @@ def _session_state(*, dashboard_port: int) -> dict[str, Any] | None:
 
 
 def watch_session(*, dashboard_port: int, poll_interval_seconds: float = 5.0) -> int:
-    vpn_running = False
+    vpn_running = _safe_host_vpn_profiles_running()
     while True:
         if not _core_running():
             if vpn_running:
@@ -513,9 +538,10 @@ def watch_session(*, dashboard_port: int, poll_interval_seconds: float = 5.0) ->
         active = bool(state.get("seen_heartbeat")) and not bool(state.get("timeout_consumed"))
         timed_out = bool(state.get("timeout_consumed"))
         if active and not vpn_running:
-            vpn_running = _safe_start_host_vpn_profiles()
-        if timed_out and vpn_running:
-            _safe_stop_host_vpn_profiles()
+            vpn_running = _safe_start_host_vpn_profiles() or _safe_host_vpn_profiles_running()
+        if timed_out:
+            if vpn_running or _safe_host_vpn_profiles_running():
+                _safe_stop_host_vpn_profiles()
             vpn_running = False
         time.sleep(poll_interval_seconds)
 
