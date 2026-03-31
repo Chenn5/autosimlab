@@ -25,6 +25,7 @@
   - containerized core deployment now has a first-pass `Dockerfile` / `compose.yaml` path, plus `external_proxy` and `router_proxy` backends for environments where VPN / route selection is managed outside the AutoSimLab process
   - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container`, and the common helper flow is `prepare -> up -> ps/smoke -> down`
   - `autosimlab-container up` regenerates container-only config / router / SSH assets from the current machine, then starts the compose stack plus a background `watch-session` helper so managed host VPN profiles can close again when the container dashboard session goes idle
+  - the container launcher set now also includes a remote-access `.command` wrapper that starts the compose stack without opening a local browser and prints desktop `/` plus mobile `/mobile` remote URLs
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
@@ -46,6 +47,7 @@
   - `./AutoSimLab Local Testing.app`
 - Container dashboard launcher:
   - `./AutoSimLab Container.command`
+  - `./AutoSimLab Container Remote Access.command`
   - `./AutoSimLab Container Rebuild.command`
 - Remote dashboard launcher:
   - `./AutoSimLab Remote Access.command`

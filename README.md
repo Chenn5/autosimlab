@@ -89,7 +89,11 @@ src/
   netbroker/    # 兼容导入层
 tests/
 AutoSimLab Local Testing.command
+AutoSimLab Container.command
+AutoSimLab Container Remote Access.command
+AutoSimLab Container Rebuild.command
 AutoSimLab Remote Access.command
+Stop AutoSimLab Container.command
 Stop AutoSimLab.command
 AutoSimLab Local Testing.app/
 AutoSimLab Remote Access.app/
@@ -411,6 +415,7 @@ python3 scripts/autosimlab-container down
 
 ```text
 ./AutoSimLab Container.command
+./AutoSimLab Container Remote Access.command
 ./AutoSimLab Container Rebuild.command
 ./Stop AutoSimLab Container.command
 ```
@@ -422,6 +427,9 @@ python3 scripts/autosimlab-container down
 - 日常启动
   - `./AutoSimLab Container.command`
   - 不重新 build，直接复用已有 `autosimlab-core:local`
+- 远程访问启动
+  - `./AutoSimLab Container Remote Access.command`
+  - 启动 docker 版 dashboard，但不在本机自动打开浏览器，并打印桌面版 `/` 与移动版 `/mobile` 远程访问地址
 - 代码或依赖更新后重建
   - `./AutoSimLab Container Rebuild.command`
   - 等价于 `python3 scripts/autosimlab-container up --build`
@@ -463,6 +471,7 @@ python3 scripts/autosimlab-container up --build --base-image <your-image>
   - 再次打开网页、heartbeat 恢复后会再次拉起它们
 
 默认 dashboard 端口是 `8878`，故意与本地开发常用的 `8787` 错开，避免两套入口互相影响。
+如果你希望把容器版 dashboard 暴露给远程设备访问，但不想在当前机器自动弹出浏览器，直接用 `./AutoSimLab Container Remote Access.command` 即可。它会沿用同一个 compose 启动流程，只是额外打印远程访问 URL，并禁用本地 `open`。可通过 `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT` 改端口，通过 `AUTOSIMLAB_TAILSCALE_HOST` 或 `AUTOSIMLAB_CONTAINER_DISPLAY_HOST` 改打印出来的访问主机名。
 
 ### 迁移到另一台电脑的最简步骤
 
