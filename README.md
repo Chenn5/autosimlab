@@ -426,11 +426,23 @@ python3 scripts/autosimlab-container down
   - `./AutoSimLab Container Rebuild.command`
   - 等价于 `python3 scripts/autosimlab-container up --build`
 
-`up --build` 默认会使用已经验证过可构建的 GHCR Python 基底：
+`up --build` 默认会使用一个更通用的官方 Python 基底：
 
 ```text
-ghcr.io/astral-sh/uv:python3.12-trixie-slim
+python:3.12-slim-trixie
 ```
+
+如果构建机访问 Debian / Docker Hub 较慢，可以在执行 `Container Rebuild.command` 前显式透传代理：
+
+```bash
+HTTP_PROXY=http://127.0.0.1:1082 \
+HTTPS_PROXY=http://127.0.0.1:1082 \
+ALL_PROXY=socks5://127.0.0.1:1082 \
+AUTOSIMLAB_CONTAINER_NO_OPEN=1 \
+'./AutoSimLab Container Rebuild.command'
+```
+
+这些变量会传进 Docker build，用于 `apt-get` 和镜像下载阶段。
 
 如果你以后想切回别的基础镜像，仍然可以显式覆盖：
 
@@ -666,6 +678,38 @@ cd autosimlab
 
 - `./deploy_mac.command --run-doctor`
 - `./AutoSimLab Container Rebuild.command`
+
+### 推荐：分发预构建 `autosimlab-core`
+
+如果你希望新机恢复时不再本地 build `autosimlab-core`，而是直接导入开发机打好的镜像，可以在开发机上额外导出一份镜像包：
+
+```bash
+./export_autosimlab_core_image.command
+```
+
+默认会生成类似：
+
+```text
+~/Desktop/autosimlab-core-local-<timestamp>.tar.gz
+```
+
+新机恢复时可以直接一起带上：
+
+```bash
+git clone <your-repo-url>
+cd autosimlab
+./restore_machine_bundle.command \
+  --bundle ~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc \
+  --image-archive ~/Desktop/autosimlab-core-local-<timestamp>.tar.gz
+```
+
+这条路径会：
+
+- 恢复 machine bundle 里的宿主机配置和密钥
+- `docker load` 导入预构建的 `autosimlab-core:local`
+- 启动 `./AutoSimLab Container.command`
+
+这样新机启动容器时就不需要本地 build `autosimlab-core`，也就不需要在新机上额外拉取构建基础镜像来完成本地构建。
 
 恢复完成后，推荐再手动验两条：
 
@@ -907,6 +951,23 @@ git pull --ff-only
 - 本机真实配置、`~/.ssh`、VPN compose 目录都不需要变化
 - 只想把最新代码和容器镜像更新到位
 
+如果你也一起分发了预构建镜像，那么部署机更新还可以走：
+
+开发机：
+
+```bash
+git pull --ff-only
+./AutoSimLab Container Rebuild.command
+./export_autosimlab_core_image.command
+```
+
+部署机：
+
+```bash
+git pull --ff-only
+./restore_machine_bundle.command --bundle <bundle.tar.gz.enc> --image-archive <autosimlab-core-local.tar.gz>
+```
+
 如果代码没变，只是机器本地配置变了：
 
 - 更新 `~/Library/Application Support/autosimlab/config/net/*.yaml`
@@ -985,11 +1046,11 @@ git pull --ff-only
 
 ### EasyConnect CLI 迁移方案
 
-如果你当前还在用旧的 VNC 版 EasyConnect compose，可以按下面顺序切到 CLI 版：
+如果你当前还在用旧的 GUI/VNC 版 EasyConnect compose，可以按下面顺序切到 CLI 版：
 
 1. 备份旧目录：
    - `~/easyconnect-docker`
-   - `~/.ecdata`
+   - 任何旧的 EasyConnect GUI/VNC 状态目录或脚本
 2. 用仓库里的示例替换或新建 CLI compose 工程：
    - [docker/easyconnect-cli/compose.yaml.example](docker/easyconnect-cli/compose.yaml.example)
    - [docker/easyconnect-cli/.env.example](docker/easyconnect-cli/.env.example)
@@ -1025,7 +1086,7 @@ python3 scripts/autosimlab-net doctor
 python3 scripts/autosimlab-net ensure <target>
 ```
 
-6. 如果 CLI 登录不适配你的 portal，再回退到单独的 GUI/VNC compose/profile。
+6. 如果 CLI 登录不适配你的 portal，再回退到单独的 GUI/VNC compose/profile。对当前仓库和当前机器，CLI 应当是默认主路径，GUI/VNC 只作为极少数 portal 的 fallback。
 
 首次验证：
 

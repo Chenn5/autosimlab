@@ -29,7 +29,7 @@ CONTAINER_ROUTER_CONFIG_PATH = RUNTIME_ROOT / "container-router" / "sing-box.jso
 CONTAINER_DATA_ROOT = RUNTIME_ROOT / "container-data"
 CONTAINER_SSH_SOURCE_DIR = Path("/home/autosimlab/.ssh-host")
 DEFAULT_DASHBOARD_PORT = 8878
-DEFAULT_BASE_IMAGE = "ghcr.io/astral-sh/uv:python3.12-trixie-slim"
+DEFAULT_BASE_IMAGE = "python:3.12-slim-trixie"
 DEFAULT_IDLE_TIMEOUT_SECONDS = 600.0
 SESSION_WATCHER_PID_PATH = RUNTIME_ROOT / "container-session-watcher.pid"
 SESSION_WATCHER_LOG_PATH = RUNTIME_ROOT / "container-session-watcher.log"
@@ -332,6 +332,9 @@ def _compose_env(*, dashboard_port: int, base_image: str | None = None) -> dict[
         str(int(DEFAULT_IDLE_TIMEOUT_SECONDS)),
     )
     env["AUTOSIMLAB_BASE_IMAGE"] = base_image or env.get("AUTOSIMLAB_BASE_IMAGE") or DEFAULT_BASE_IMAGE
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        if key in os.environ:
+            env[key] = os.environ[key]
     return env
 
 

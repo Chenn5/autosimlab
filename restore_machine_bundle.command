@@ -12,6 +12,7 @@ EASYCONNECT_STATE_FILE="$HOME/.easyconn"
 SSH_DIR="$HOME/.ssh"
 
 BUNDLE_PATH=""
+IMAGE_ARCHIVE=""
 SKIP_DOCTOR=0
 SKIP_REBUILD=0
 STAGE_DIR=""
@@ -38,6 +39,11 @@ Usage: ./restore_machine_bundle.command --bundle <path> [options]
 Options:
   --bundle <path>
       Encrypted machine bundle created by export_machine_bundle.command.
+
+  --image-archive <path>
+      Optional autosimlab-core image archive created by
+      export_autosimlab_core_image.command. When provided, restore will load
+      the image and start the container stack without rebuilding.
 
   --skip-doctor
       Restore files and refresh the local environment, but skip autosimlab-net doctor.
@@ -109,6 +115,11 @@ parse_args() {
       --bundle)
         [[ $# -ge 2 ]] || die "--bundle requires a value"
         BUNDLE_PATH="$2"
+        shift 2
+        ;;
+      --image-archive)
+        [[ $# -ge 2 ]] || die "--image-archive requires a value"
+        IMAGE_ARCHIVE="$2"
         shift 2
         ;;
       --skip-doctor)
@@ -197,6 +208,16 @@ restore_bundle_contents() {
   fi
 }
 
+load_image_archive_if_requested() {
+  [[ -n "$IMAGE_ARCHIVE" ]] || return 0
+  [[ -f "$IMAGE_ARCHIVE" ]] || die "Image archive not found: $IMAGE_ARCHIVE"
+  command_exists docker || die "docker is required to load the image archive."
+  command_exists gzip || die "gzip is required to load the image archive."
+
+  say "Loading autosimlab-core image archive"
+  gzip -dc "$IMAGE_ARCHIVE" | docker load
+}
+
 refresh_local_environment() {
   local -a deploy_args=()
   if [[ "$SKIP_DOCTOR" -eq 0 ]]; then
@@ -213,8 +234,13 @@ rebuild_container_stack() {
     return 0
   fi
 
-  say "Rebuilding AutoSimLab container stack"
-  AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container Rebuild.command"
+  if [[ -n "$IMAGE_ARCHIVE" ]]; then
+    say "Starting AutoSimLab container stack from the loaded image archive"
+    AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container.command"
+  else
+    say "Rebuilding AutoSimLab container stack"
+    AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container Rebuild.command"
+  fi
 }
 
 main() {
@@ -227,12 +253,16 @@ main() {
 
   decrypt_bundle
   restore_bundle_contents
+  load_image_archive_if_requested
   refresh_local_environment
   rebuild_container_stack
 
   printf '\n'
   say "Machine bundle restore complete."
   printf '  Bundle: %s\n' "$BUNDLE_PATH"
+  if [[ -n "$IMAGE_ARCHIVE" ]]; then
+    printf '  Image archive: %s\n' "$IMAGE_ARCHIVE"
+  fi
   printf '  App data root: %s\n' "$APP_DATA_ROOT"
   printf '  EasyConnect dir: %s\n' "$EASYCONNECT_DIR"
   printf '  Hillstone dir: %s\n' "$HILLSTONE_DIR"
@@ -247,6 +277,8 @@ main() {
   fi
   if [[ "$SKIP_REBUILD" -eq 1 ]]; then
     printf '  Container rebuild: skipped\n'
+  elif [[ -n "$IMAGE_ARCHIVE" ]]; then
+    printf '  Container start: completed from prebuilt image archive\n'
   else
     printf '  Container rebuild: completed\n'
   fi
