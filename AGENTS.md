@@ -23,7 +23,8 @@
   - machine bundles carry only host-side source state; container-generated files under `runtime/` such as `container-ssh/config`, `container-config/net`, and router config are regenerated after restore by the container rebuild path
   - repo-only bootstrap remains supported: a new machine can clone the repo, run `deploy_mac.command`, copy sample YAML into `~/Library/Application Support/autosimlab/config/net`, and then hand-fill VPN / target / SSH settings until `autosimlab-net doctor`, `ensure`, and `resources` all pass for at least one target
   - containerized core deployment now has a first-pass `Dockerfile` / `compose.yaml` path, plus `external_proxy` and `router_proxy` backends for environments where VPN / route selection is managed outside the AutoSimLab process
-  - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container` to generate container-only config / router / SSH assets from the current machine and keep host-side config unchanged
+  - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container`, and the common helper flow is `prepare -> up -> ps/smoke -> down`
+  - `autosimlab-container up` regenerates container-only config / router / SSH assets from the current machine, then starts the compose stack plus a background `watch-session` helper so managed host VPN profiles can close again when the container dashboard session goes idle
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
@@ -34,6 +35,8 @@
   - `python3 scripts/autosimlab ...`
 - Network / VPN CLI:
   - `python3 scripts/autosimlab-net ...`
+- Container deployment helper:
+  - `python3 scripts/autosimlab-container ...`
 - EasyConnect helper:
   - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py ...`
 - Hillstone helper:
@@ -109,10 +112,17 @@ Useful commands:
 - `python3 scripts/autosimlab run poll [run_id]`
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`
+- `python3 scripts/autosimlab-container prepare`
+- `python3 scripts/autosimlab-container up`
+- `python3 scripts/autosimlab-container up --build --dashboard-port <port>`
+- `python3 scripts/autosimlab-container ps`
+- `python3 scripts/autosimlab-container smoke [target ...]`
+- `python3 scripts/autosimlab-container down`
 - `./export_app_support_config.command`
 - `./export_machine_bundle.command`
 - `./export_autosimlab_core_image.command`
 - `./restore_machine_bundle.command --bundle <archive.tar.gz.enc>`
+- `./restore_machine_bundle.command --bundle <archive.tar.gz.enc> --image-archive <autosimlab-core-local.tar.gz>`
 - `./deploy_mac.command --config-archive <archive.tar.gz> --install-worker --worker-interval <seconds> --run-doctor`
 - `./deploy_mac.command --install-worker --run-doctor`
 - `./update_mac.command --config-archive <archive.tar.gz> --skip-pull --run-doctor --restart-worker`
@@ -135,6 +145,8 @@ Useful commands:
   - run repository, approvals, worker loop, live monitoring
 - `src/autosimlab/monitoring.py`
   - monitor schema registry, override persistence, target coverage, and task auto-detection helpers
+- `src/autosimlab/container_deploy.py`
+  - container asset generation, compose orchestration, smoke tests, and session watcher helpers
 - `src/autosimlab/cp2k/`
   - spec-driven CP2K pack loading, render/preparation, launcher, monitor, restart, and analysis
 - `src/autosimlab/cli.py`

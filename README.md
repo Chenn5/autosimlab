@@ -624,6 +624,60 @@ git remote set-url origin git@github.com:<your-user>/<your-repo>.git
 
 ### 推荐：完整机器迁移（加密 machine bundle）
 
+#### 最短 SOP（给自己看）
+
+如果目标是“把旧 Mac 的机器侧配置迁到新 Mac，并尽量少折腾”，直接按这版走：
+
+1. 旧 Mac 导出 machine bundle：
+
+```bash
+./export_machine_bundle.command
+```
+
+2. 如果希望新 Mac 不本地 build `autosimlab-core`，旧 Mac 再额外导出镜像：
+
+```bash
+./export_autosimlab_core_image.command
+```
+
+3. 新 Mac clone 仓库：
+
+```bash
+git clone <your-repo-url>
+cd autosimlab
+```
+
+4. 新 Mac 恢复：
+
+- 有预构建镜像时，优先用：
+
+```bash
+./restore_machine_bundle.command \
+  --bundle ~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc \
+  --image-archive ~/Desktop/autosimlab-core-local-<timestamp>.tar.gz
+```
+
+- 没有预构建镜像时，用：
+
+```bash
+./restore_machine_bundle.command \
+  --bundle ~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc
+```
+
+5. 恢复后手动验两条：
+
+```bash
+docker exec autosimlab-core sh -lc 'ssh -G gengzi >/dev/null && echo SSH_CONFIG_OK'
+docker exec autosimlab-core python3 scripts/autosimlab resources zstu_grjin --json | head
+```
+
+记忆点：
+
+- `machine bundle` 负责恢复宿主机侧配置、VPN compose 目录、`.easyconn`、`~/.ssh`
+- 带 `--image-archive` 时会 `docker load` 预构建的 `autosimlab-core:local`，然后直接启动容器
+- 不带 `--image-archive` 时会走容器 rebuild
+- `runtime/container-ssh/config`、`runtime/container-config/net`、`runtime/container-router/sing-box.json` 都是启动时自动再生成的派生文件，不需要手工迁
+
 如果你想把一台旧 Mac 的“代码外机器状态”整体迁到新 Mac，推荐直接用：
 
 旧 Mac：
