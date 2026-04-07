@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from autosimlab.automation import RunRepository
-from autosimlab.config import load_config
+from autosimlab.config import load_config, rewrite_machine_local_config_file
 from autosimlab.runtime import StateStore
 from autosimlab.system import migrated_app_support_file, remap_persisted_app_data_path, remap_persisted_app_data_payload
 
@@ -181,6 +181,88 @@ def test_load_config_parses_hillstone_socks_compose_backend(tmp_path: Path, monk
     assert profile.compose_service == "scvpn"
     assert profile.connect["socks_proxy_host"] == "127.0.0.1"
     assert profile.connect["socks_proxy_port"] == 1080
+
+
+def test_load_config_remaps_restored_absolute_vpn_compose_paths_into_current_home(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    profiles_path = tmp_path / "profiles.yaml"
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "compose_project_dir": "/Users/chenn/easyconnect-docker",
+                        "compose_file": "/Users/chenn/easyconnect-docker/compose.yaml",
+                        "compose_env_file": "/Users/chenn/easyconnect-docker/.env",
+                        "compose_service": "easyconnect",
+                    },
+                    "hillstone": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "compose_project_dir": "/Users/chenn/hillstone-docker",
+                        "compose_file": "/Users/chenn/hillstone-docker/compose.yaml",
+                        "compose_env_file": "/Users/chenn/hillstone-docker/.env",
+                        "compose_service": "scvpn",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    targets_path = tmp_path / "targets.yaml"
+    targets_path.write_text(yaml.safe_dump({"targets": {}}), encoding="utf-8")
+    monitoring_path = tmp_path / "monitoring.yaml"
+    monitoring_path.write_text(yaml.safe_dump({"profiles": {}}), encoding="utf-8")
+
+    config = load_config(profiles_path=profiles_path, targets_path=targets_path, monitoring_path=monitoring_path)
+
+    easyconnect = config.profile("easyconnect")
+    hillstone = config.profile("hillstone")
+    assert easyconnect.compose_project_dir == home / "easyconnect-docker"
+    assert easyconnect.compose_file == home / "easyconnect-docker" / "compose.yaml"
+    assert easyconnect.compose_env_file == home / "easyconnect-docker" / ".env"
+    assert hillstone.compose_project_dir == home / "hillstone-docker"
+    assert hillstone.compose_file == home / "hillstone-docker" / "compose.yaml"
+    assert hillstone.compose_env_file == home / "hillstone-docker" / ".env"
+
+
+def test_rewrite_machine_local_config_file_updates_restored_vpn_compose_paths(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    profiles_path = tmp_path / "profiles.yaml"
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "compose_project_dir": "/Users/chenn/easyconnect-docker",
+                        "compose_file": "/Users/chenn/easyconnect-docker/compose.yaml",
+                        "compose_env_file": "/Users/chenn/easyconnect-docker/.env",
+                    }
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    changed = rewrite_machine_local_config_file(profiles_path)
+
+    assert changed is True
+    payload = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
+    assert payload["profiles"]["easyconnect"]["compose_project_dir"] == str(home / "easyconnect-docker")
+    assert payload["profiles"]["easyconnect"]["compose_file"] == str(home / "easyconnect-docker" / "compose.yaml")
+    assert payload["profiles"]["easyconnect"]["compose_env_file"] == str(home / "easyconnect-docker" / ".env")
 
 
 def test_load_config_parses_router_proxy_backend(tmp_path: Path, monkeypatch) -> None:

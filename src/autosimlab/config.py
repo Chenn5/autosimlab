@@ -15,6 +15,8 @@ PROJECT_CONFIG_ROOT = PROJECT_ROOT / "config" / "net"
 DEFAULT_PROFILES_PATH = PROJECT_CONFIG_ROOT / "profiles.yaml"
 DEFAULT_TARGETS_PATH = PROJECT_CONFIG_ROOT / "targets.yaml"
 DEFAULT_MONITORING_PATH = PROJECT_CONFIG_ROOT / "monitoring.yaml"
+RELOCATABLE_PROFILE_PATH_KEYS = frozenset({"compose_project_dir", "compose_file", "compose_env_file"})
+RELOCATABLE_HOME_DIRS = frozenset({"easyconnect-docker", "hillstone-docker"})
 
 
 def explicit_config_root() -> Path | None:
@@ -70,6 +72,54 @@ def _load_yaml(path: Path, *, preserve_keys: set[str] | None = None) -> dict[str
     return _expand_value(data, preserve_keys=preserve_keys)
 
 
+def _remap_machine_local_profile_path(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+    path = Path(value)
+    parts = path.parts
+    if len(parts) < 4 or parts[0] != "/" or parts[1] != "Users":
+        return value
+    home_local_dir = parts[3]
+    if home_local_dir not in RELOCATABLE_HOME_DIRS:
+        return value
+    relocated = Path.home() / home_local_dir
+    if len(parts) > 4:
+        relocated = relocated / Path(*parts[4:])
+    return str(relocated)
+
+
+def remap_machine_local_profile_paths(raw: dict[str, Any]) -> dict[str, Any]:
+    remapped = dict(raw)
+    for key in RELOCATABLE_PROFILE_PATH_KEYS:
+        if key in remapped:
+            remapped[key] = _remap_machine_local_profile_path(remapped[key])
+    return remapped
+
+
+def remap_machine_local_config_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    remapped = dict(payload)
+    profiles = payload.get("profiles")
+    if not isinstance(profiles, dict):
+        return remapped
+    remapped_profiles: dict[str, Any] = {}
+    for name, raw in profiles.items():
+        if isinstance(raw, dict):
+            remapped_profiles[name] = remap_machine_local_profile_paths(raw)
+        else:
+            remapped_profiles[name] = raw
+    remapped["profiles"] = remapped_profiles
+    return remapped
+
+
+def rewrite_machine_local_config_file(path: Path) -> bool:
+    payload = _load_yaml(path)
+    remapped = remap_machine_local_config_payload(payload)
+    if remapped == payload:
+        return False
+    path.write_text(yaml.safe_dump(remapped, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    return True
+
+
 def _parse_probes(raw: list[dict[str, Any]] | None) -> list[Probe]:
     probes = []
     for item in raw or []:
@@ -89,7 +139,7 @@ def load_config(
     targets_path: Path | None = None,
     monitoring_path: Path | None = None,
 ) -> AppConfig:
-    profiles_yaml = _load_yaml(profiles_path or default_profiles_path())
+    profiles_yaml = remap_machine_local_config_payload(_load_yaml(profiles_path or default_profiles_path()))
     targets_yaml = _load_yaml(targets_path or default_targets_path(), preserve_keys={"submit_root"})
     monitoring_yaml = _load_yaml(monitoring_path or default_monitoring_path())
 

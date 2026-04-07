@@ -237,6 +237,29 @@ refresh_local_environment() {
   "$ROOT/deploy_mac.command" "${deploy_args[@]}"
 }
 
+rewrite_restored_machine_local_config() {
+  local python_bin="$ROOT/.venv/bin/python"
+  if [[ ! -x "$python_bin" ]]; then
+    python_bin="$(command -v python3 || true)"
+  fi
+  [[ -n "$python_bin" ]] || die "python3 is required to rewrite restored config paths."
+
+  say "Rewriting restored VPN compose paths for the current home directory"
+  if ! PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" - <<'PY'
+from pathlib import Path
+
+from autosimlab.config import rewrite_machine_local_config_file
+
+path = Path.home() / "Library" / "Application Support" / "autosimlab" / "config" / "net" / "profiles.yaml"
+changed = rewrite_machine_local_config_file(path)
+message = "Updated" if changed else "No changes needed in"
+print(f"[autosimlab-machine-restore] {message} {path}")
+PY
+  then
+    die "Unable to rewrite restored VPN compose paths."
+  fi
+}
+
 print_container_rebuild_help() {
   printf '\n' >&2
   warn "AutoSimLab container startup did not complete."
@@ -292,6 +315,7 @@ main() {
   restore_bundle_contents
   load_image_archive_if_requested
   refresh_local_environment
+  rewrite_restored_machine_local_config
   rebuild_container_stack
 
   printf '\n'
