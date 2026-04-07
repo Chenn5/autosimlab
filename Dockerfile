@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=python:3.12-slim-trixie
+ARG BASE_IMAGE=ghcr.io/astral-sh/uv:python3.12-trixie-slim
 ARG HTTP_PROXY=
 ARG HTTPS_PROXY=
 ARG ALL_PROXY=

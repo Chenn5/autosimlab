@@ -434,10 +434,10 @@ python3 scripts/autosimlab-container down
   - `./AutoSimLab Container Rebuild.command`
   - 等价于 `python3 scripts/autosimlab-container up --build`
 
-`up --build` 默认会使用一个更通用的官方 Python 基底：
+`up --build` 默认会使用已经验证过可构建的 GHCR Python 基底：
 
 ```text
-python:3.12-slim-trixie
+ghcr.io/astral-sh/uv:python3.12-trixie-slim
 ```
 
 如果构建机访问 Debian / Docker Hub 较慢，可以在执行 `Container Rebuild.command` 前显式透传代理：
@@ -684,7 +684,8 @@ docker exec autosimlab-core python3 scripts/autosimlab resources zstu_grjin --js
 
 - `machine bundle` 负责恢复宿主机侧配置、VPN compose 目录、`.easyconn`、`~/.ssh`
 - 带 `--image-archive` 时会 `docker load` 预构建的 `autosimlab-core:local`，然后直接启动容器
-- 不带 `--image-archive` 时会走容器 rebuild
+- 不带 `--image-archive` 时会优先复用本机已存在的 `autosimlab-core:local`；如果本机没有该镜像，则会走容器 rebuild
+- 如果新机访问 `docker.io` / Debian 源不稳定，优先导出并携带 `--image-archive`；否则给 restore 命令本身透传代理环境变量
 - `runtime/container-ssh/config`、`runtime/container-config/net`、`runtime/container-router/sing-box.json` 都是启动时自动再生成的派生文件，不需要手工迁
 
 如果你想把一台旧 Mac 的“代码外机器状态”整体迁到新 Mac，推荐直接用：
@@ -773,6 +774,16 @@ cd autosimlab
 - 启动 `./AutoSimLab Container.command`
 
 这样新机启动容器时就不需要本地 build `autosimlab-core`，也就不需要在新机上额外拉取构建基础镜像来完成本地构建。
+
+如果你这台新机不带 `--image-archive`，恢复流程里会触发和 `./AutoSimLab Container Rebuild.command` 等价的在线 build。此时如果拉 `ghcr.io/astral-sh/uv` 之类基础镜像失败，通常就是新机访问 GHCR / Docker Hub 不通；可以直接把代理变量加在 restore 命令前面，例如：
+
+```bash
+HTTP_PROXY=http://127.0.0.1:1082 \
+HTTPS_PROXY=http://127.0.0.1:1082 \
+ALL_PROXY=socks5://127.0.0.1:1082 \
+./restore_machine_bundle.command \
+  --bundle ~/Desktop/autosimlab-machine-<hostname>-<timestamp>.tar.gz.enc
+```
 
 恢复完成后，推荐再手动验两条：
 

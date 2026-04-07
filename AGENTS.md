@@ -9,7 +9,7 @@
   - make live monitoring robust across different simulation task types
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path, but `geo_opt`/`cell_opt`/`band`/`pdos`/`vibrational` specs now also surface structured progress and health diagnostics
   - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
-  - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`
+  - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`; CLI-side `run create` / `run import-remote` also support explicit `--input-file` and `--job-name`, and `--input-file` becomes required when a CP2K input dir contains multiple `.inp` files
   - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, including dashboard-side queue/ppn/walltime edits, retry mode changes, restart/WFN selection, and manually confirmed `input.inp` overrides, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - run detail and retry workflows are attempt-aware: the CLI can target a specific attempt via `--attempt-index`, and the dashboard run detail can analyze, delete, and restore local attempts while preserving per-attempt restart/final-sync history
   - direct CLI operator flow outside the dashboard is often `autosimlab-net ensure -> autosimlab resources/login/submit/sync`; multi-account and `--dry-run` variants exist on the main CLI for command inspection before execution
@@ -19,12 +19,14 @@
   - repo-local EasyConnect helper flow is available under `skills/autosimlab-easyconnect/`; `easyconnect_ctl.py up` starts the shared `easyconnect` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
   - repo-local Hillstone helper flow is available under `skills/autosimlab-hillstone/`; `hillstone_ctl.py up` starts the shared `hillstone` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
   - Docker EasyConnect / Hillstone migration now also has an encrypted `machine bundle` path via `export_machine_bundle.command -> restore_machine_bundle.command`; that bundle includes machine-local `config/net`, VPN compose directories, `~/.easyconn`, and `~/.ssh` including private keys, but still does not include `runs.sqlite3` or local run workspaces
-  - prebuilt container distribution is now also supported via `export_autosimlab_core_image.command`; restore can accept `--image-archive` so a new machine can load `autosimlab-core:local` instead of building it locally
+  - prebuilt container distribution is now also supported via `export_autosimlab_core_image.command`; restore can accept `--image-archive` so a new machine can load `autosimlab-core:local` instead of building it locally, otherwise restore first reuses any existing local `autosimlab-core:local` image before falling back to a rebuild
+  - when a new machine cannot reach Docker base-image sources, the practical restore fallback is `restore_machine_bundle.command --skip-rebuild` first, then rebuild later or rerun restore with proxy env vars / `--image-archive`
   - machine bundles carry only host-side source state; container-generated files under `runtime/` such as `container-ssh/config`, `container-config/net`, and router config are regenerated after restore by the container rebuild path
   - repo-only bootstrap remains supported: a new machine can clone the repo, run `deploy_mac.command`, copy sample YAML into `~/Library/Application Support/autosimlab/config/net`, and then hand-fill VPN / target / SSH settings until `autosimlab-net doctor`, `ensure`, and `resources` all pass for at least one target
   - containerized core deployment now has a first-pass `Dockerfile` / `compose.yaml` path, plus `external_proxy` and `router_proxy` backends for environments where VPN / route selection is managed outside the AutoSimLab process
   - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container`, and the common helper flow is `prepare -> up -> ps/smoke -> down`
   - `autosimlab-container up` regenerates container-only config / router / SSH assets from the current machine, then starts the compose stack plus a background `watch-session` helper so managed host VPN profiles can close again when the container dashboard session goes idle
+  - `autosimlab-container up --build` now defaults to the verified `ghcr.io/astral-sh/uv:python3.12-trixie-slim` base image, while `--base-image <image>` remains the escape hatch for explicit overrides
   - the container launcher set now also includes a remote-access `.command` wrapper that starts the compose stack without opening a local browser and prints desktop `/` plus mobile `/mobile` remote URLs
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
@@ -95,6 +97,7 @@ Useful commands:
 - `python3 scripts/autosimlab prepare-submit <target> --open --timeout <seconds>`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --task-profile <task_profile> --recipe <recipe> --report-mode markdown --account <account>`
+- `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --input-file <relative.inp> --job-name <job_name>`
 - `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir>`
 - `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir> --queue <queue> --ppn <ppn> --walltime <walltime> --account <account>`
 - `python3 scripts/autosimlab run list`
@@ -117,14 +120,18 @@ Useful commands:
 - `python3 scripts/autosimlab-container prepare`
 - `python3 scripts/autosimlab-container up`
 - `python3 scripts/autosimlab-container up --build --dashboard-port <port>`
+- `python3 scripts/autosimlab-container up --build --base-image <image>`
 - `python3 scripts/autosimlab-container ps`
 - `python3 scripts/autosimlab-container smoke [target ...]`
+- `python3 scripts/autosimlab-container watch-session --dashboard-port <port> --poll-interval <seconds>`
 - `python3 scripts/autosimlab-container down`
 - `./export_app_support_config.command`
 - `./export_machine_bundle.command`
 - `./export_autosimlab_core_image.command`
 - `./restore_machine_bundle.command --bundle <archive.tar.gz.enc>`
 - `./restore_machine_bundle.command --bundle <archive.tar.gz.enc> --image-archive <autosimlab-core-local.tar.gz>`
+- `./restore_machine_bundle.command --bundle <archive.tar.gz.enc> --skip-rebuild`
+- `HTTP_PROXY=<http_proxy> HTTPS_PROXY=<https_proxy> ALL_PROXY=<all_proxy> ./restore_machine_bundle.command --bundle <archive.tar.gz.enc>`
 - `./deploy_mac.command --config-archive <archive.tar.gz> --install-worker --worker-interval <seconds> --run-doctor`
 - `./deploy_mac.command --install-worker --run-doctor`
 - `./update_mac.command --config-archive <archive.tar.gz> --skip-pull --run-doctor --restart-worker`
