@@ -471,7 +471,7 @@ python3 scripts/autosimlab-container up --build --base-image <your-image>
   - 再次打开网页、heartbeat 恢复后会再次拉起它们
 
 默认 dashboard 端口是 `8878`，故意与本地开发常用的 `8787` 错开，避免两套入口互相影响。
-如果你希望把容器版 dashboard 暴露给远程设备访问，但不想在当前机器自动弹出浏览器，直接用 `./AutoSimLab Container Remote Access.command` 即可。它会沿用同一个 compose 启动流程，只是额外打印远程访问 URL，并禁用本地 `open`。可通过 `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT` 改端口，通过 `AUTOSIMLAB_TAILSCALE_HOST` 或 `AUTOSIMLAB_CONTAINER_DISPLAY_HOST` 改打印出来的访问主机名。
+如果你希望把容器版 dashboard 暴露给远程设备访问，但不想在当前机器自动弹出浏览器，直接用 `./AutoSimLab Container Remote Access.command` 即可。它会沿用同一个 compose 启动流程，只是额外打印本机 `127.0.0.1` 与当前主机局域网 IPv4 的访问 URL，并禁用本地 `open`。可通过 `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT` 改端口，通过 `AUTOSIMLAB_CONTAINER_DISPLAY_HOST` 改打印出来的访问主机名。
 
 ### 迁移到另一台电脑的最简步骤
 
@@ -559,7 +559,7 @@ python3 scripts/autosimlab dashboard-session --open
 这个 launcher 默认会在网页空闲约 10 分钟后关闭 VPN，但保留 dashboard 服务常驻；如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。对于 compose-backed VPN backend，这一步会停止容器，但不会删除 Docker image。可通过 `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
 
 远程访问时，可以双击 `AutoSimLab Remote Access.app` 或 `AutoSimLab Remote Access.command`。
-它会绑定到 Tailscale 地址，并同时提供桌面版 `/` 和移动版 `/mobile` 页面；空闲约 10 分钟后会关闭 VPN，但保留服务常驻。如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。对于 compose-backed VPN backend，这一步会停止容器，但不会删除 Docker image。可通过 `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
+它默认会绑定到 `0.0.0.0`，并打印本机 `127.0.0.1` 与当前主机局域网 IPv4 的桌面版 `/` 和移动版 `/mobile` 页面地址；空闲约 10 分钟后会关闭 VPN，但保留服务常驻。如果直接关闭 Terminal 窗口，则会在约 5 秒后关闭 VPN。对于 compose-backed VPN backend，这一步会停止容器，但不会删除 Docker image。可通过 `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=<秒数>` 和 `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<秒数>` 调整。
 如果要把 `.app` 拖到“应用程序”，建议先在该机器上运行一次 `./deploy_mac.command`，它会把当前 checkout 路径写入 launcher app；如果之后仓库路径变了，重新跑一次 deploy 再重新拖拽即可。
 
 如果你想把当前 checkout 启动的 dashboard / worker / launcher 一次性全部停掉，可以直接双击 `Stop AutoSimLab.command`。

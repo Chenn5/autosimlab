@@ -1,26 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 
-# AutoSimLab remote-access dashboard launcher (Tailscale edition)
+# AutoSimLab remote-access dashboard launcher (local/LAN edition)
 #
 # Default:
 #   ./AutoSimLab\ Remote\ Access.command
 #
-# This starts one dashboard service for Tailscale access and prints URLs like:
-#   http://autosimlab-home:8787/mobile
+# This starts one dashboard service for local/LAN access and prints URLs like:
+#   http://127.0.0.1:8787/mobile
 # The service stays resident; if the page stops heartbeating for a while,
 # AutoSimLab will close the VPN but keep the dashboard server running.
 #
 # Optional environment variables for one-off overrides:
 #   AUTOSIMLAB_MOBILE_PORT=8899 ./AutoSimLab\ Remote\ Access.command
-#   AUTOSIMLAB_TAILSCALE_HOST=autosimlab-home ./AutoSimLab\ Remote\ Access.command
-#   AUTOSIMLAB_MOBILE_BIND_HOST=100.118.102.54 ./AutoSimLab\ Remote\ Access.command
-#   AUTOSIMLAB_MOBILE_DISPLAY_HOST=autosimlab-home.ts.net ./AutoSimLab\ Remote\ Access.command
+#   AUTOSIMLAB_MOBILE_BIND_HOST=0.0.0.0 ./AutoSimLab\ Remote\ Access.command
+#   AUTOSIMLAB_MOBILE_DISPLAY_HOST=192.168.1.8 ./AutoSimLab\ Remote\ Access.command
 #   AUTOSIMLAB_MOBILE_IDLE_TIMEOUT=600 ./AutoSimLab\ Remote\ Access.command
 #   AUTOSIMLAB_MOBILE_PRINT_ONLY=1 ./AutoSimLab\ Remote\ Access.command
 #
 # Notes:
-# - By default the server binds to 100.118.102.54.
+# - By default the server binds to 0.0.0.0 so both localhost and LAN IP can reach it.
 # - DISPLAY_HOST only changes the printed URL hint.
 # - PRINT_ONLY=1 prints detected URLs without starting the server.
 
@@ -31,9 +30,7 @@ VENV_PYTHON="$ROOT/.venv/bin/python"
 CLI_SCRIPT="$ROOT/scripts/autosimlab"
 NET_CLI_SCRIPT="$ROOT/scripts/autosimlab-net"
 PORT="${AUTOSIMLAB_MOBILE_PORT:-8787}"
-TAILSCALE_HOST="${AUTOSIMLAB_TAILSCALE_HOST:-autosimlab-home}"
-DEFAULT_TAILSCALE_IP="100.118.102.54"
-BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-$DEFAULT_TAILSCALE_IP}"
+BIND_HOST="${AUTOSIMLAB_MOBILE_BIND_HOST:-0.0.0.0}"
 PRINT_ONLY="${AUTOSIMLAB_MOBILE_PRINT_ONLY:-0}"
 DISPLAY_HOST="${AUTOSIMLAB_MOBILE_DISPLAY_HOST:-}"
 IDLE_TIMEOUT="${AUTOSIMLAB_MOBILE_IDLE_TIMEOUT:-600}"
@@ -51,66 +48,50 @@ command_exists() {
   command -v "$1" >/dev/null 2>&1
 }
 
-detect_tailscale_ipv4() {
-  if ! command_exists tailscale; then
-    return 1
-  fi
-  tailscale ip -4 2>/dev/null | awk 'NF { print; exit }'
+detect_default_interface() {
+  route -n get default 2>/dev/null | awk '/interface:/{print $2; exit}'
 }
 
-detect_tailscale_dns_name() {
-  if ! command_exists tailscale; then
-    return 1
+detect_lan_ipv4() {
+  local iface=""
+  iface="$(detect_default_interface)"
+  if [[ -n "$iface" ]] && command_exists ipconfig; then
+    ipconfig getifaddr "$iface" 2>/dev/null | awk 'NF { print; exit }'
+    return 0
   fi
-  tailscale status --json 2>/dev/null | "$VENV_PYTHON" -c '
-import json
-import sys
+  "$VENV_PYTHON" - <<'PY' 2>/dev/null || true
+import socket
 
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 try:
-    payload = json.load(sys.stdin)
-except Exception:
-    raise SystemExit(1)
-
-name = (payload.get("Self", {}) or {}).get("DNSName", "").rstrip(".")
-if not name:
-    raise SystemExit(1)
-print(name)
-' 2>/dev/null
+    sock.connect(("8.8.8.8", 80))
+    print(sock.getsockname()[0])
+finally:
+    sock.close()
+PY
 }
 
 if [[ -z "$DISPLAY_HOST" ]]; then
-  DISPLAY_HOST="$TAILSCALE_HOST"
+  DISPLAY_HOST="127.0.0.1"
 fi
 
-TAILSCALE_IP="$(detect_tailscale_ipv4 || true)"
-TAILSCALE_DNS_NAME="$(detect_tailscale_dns_name || true)"
+LAN_IP="$(detect_lan_ipv4 || true)"
 
 echo "AutoSimLab remote access"
 echo "Bind host: $BIND_HOST"
 echo "Port: $PORT"
-echo "Tailscale host: $DISPLAY_HOST"
 echo "VPN idle timeout: ${IDLE_TIMEOUT}s"
 echo "Terminal-close VPN delay: ${TERMINAL_EXIT_VPN_DELAY}s"
-if [[ -n "$TAILSCALE_DNS_NAME" && "$TAILSCALE_DNS_NAME" != "$DISPLAY_HOST" ]]; then
-  echo "MagicDNS host: $TAILSCALE_DNS_NAME"
-fi
-if [[ -n "$TAILSCALE_IP" ]]; then
-  echo "Tailscale IPv4: $TAILSCALE_IP"
-fi
-if [[ -n "$TAILSCALE_IP" && "$TAILSCALE_IP" != "$BIND_HOST" ]]; then
-  echo "Warning: current Tailscale IPv4 differs from bind host."
-fi
+echo "Local URL: http://127.0.0.1:$PORT/"
 echo "Dashboard URL: http://$DISPLAY_HOST:$PORT/"
 echo "Mobile URL: http://$DISPLAY_HOST:$PORT/mobile"
 echo "Runs URL: http://$DISPLAY_HOST:$PORT/mobile?tab=runs"
 echo "Submit URL: http://$DISPLAY_HOST:$PORT/mobile?tab=submit"
-if [[ -n "$TAILSCALE_DNS_NAME" && "$TAILSCALE_DNS_NAME" != "$DISPLAY_HOST" ]]; then
-  echo "MagicDNS URL: http://$TAILSCALE_DNS_NAME:$PORT/mobile"
+if [[ -n "$LAN_IP" && "$LAN_IP" != "127.0.0.1" ]]; then
+  echo "LAN URL: http://$LAN_IP:$PORT/"
+  echo "LAN Mobile URL: http://$LAN_IP:$PORT/mobile"
 fi
-if [[ -n "$TAILSCALE_IP" && "$TAILSCALE_IP" != "$DISPLAY_HOST" ]]; then
-  echo "IP URL: http://$TAILSCALE_IP:$PORT/mobile"
-fi
-echo "Security: this launcher is intended for trusted Tailscale access."
+echo "Security: this launcher is intended for trusted local or LAN access."
 
 if [[ "$PRINT_ONLY" == "1" ]]; then
   exit 0

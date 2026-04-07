@@ -29,7 +29,7 @@
   - `autosimlab-container up --build` now defaults to the verified `ghcr.io/astral-sh/uv:python3.12-trixie-slim` base image, while `--base-image <image>` remains the escape hatch for explicit overrides
   - the container launcher set now also includes a remote-access `.command` wrapper that starts the compose stack without opening a local browser and prints desktop `/` plus mobile `/mobile` remote URLs
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
-  - the remote access launcher is Tailscale-oriented and exposes both desktop `/` and mobile `/mobile` dashboard routes
+  - the remote access launcher now prints local `127.0.0.1` plus current LAN IPv4 URLs by default, and exposes both desktop `/` and mobile `/mobile` dashboard routes
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
 
 ## Primary Entry Points
