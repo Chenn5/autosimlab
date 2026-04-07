@@ -97,6 +97,43 @@ stage_file_if_exists() {
   return 0
 }
 
+canonicalize_staged_machine_local_paths() {
+  local python_bin="$ROOT/.venv/bin/python"
+  if [[ ! -x "$python_bin" ]]; then
+    python_bin="$(command -v python3 || true)"
+  fi
+  [[ -n "$python_bin" ]] || die "python3 is required to canonicalize staged machine-local paths."
+
+  if ! AUTOSIMLAB_EXPORT_STAGE_ROOT="$1" \
+    PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" - <<'PY'
+import os
+from pathlib import Path
+
+from autosimlab.config import rewrite_machine_local_config_file
+from autosimlab.system import rewrite_machine_local_text_file
+
+stage_root = Path(os.environ["AUTOSIMLAB_EXPORT_STAGE_ROOT"])
+updated: list[Path] = []
+
+profiles_path = stage_root / "app_support" / "config" / "net" / "profiles.yaml"
+if profiles_path.exists() and rewrite_machine_local_config_file(profiles_path, prefer_tilde=True):
+    updated.append(profiles_path)
+
+for project_name in ("easyconnect-docker", "hillstone-docker"):
+    project_dir = stage_root / "vpn" / project_name
+    for relative_name in (".env", "compose.yaml", "compose.yml"):
+        candidate = project_dir / relative_name
+        if candidate.exists() and rewrite_machine_local_text_file(candidate, prefer_tilde=True):
+            updated.append(candidate)
+
+for path in updated:
+    print(f"[autosimlab-machine-export] Canonicalized {path}")
+PY
+  then
+    die "Unable to canonicalize staged machine-local paths."
+  fi
+}
+
 write_manifest() {
   local bundle_root="$1"
   local config_present="$2"
@@ -241,6 +278,8 @@ main() {
   if stage_dir_if_exists "$SSH_DIR" "$bundle_root/ssh" --exclude 'control*' --exclude '*.sock' --exclude '.DS_Store'; then
     ssh_present=true
   fi
+
+  canonicalize_staged_machine_local_paths "$bundle_root"
 
   write_manifest "$bundle_root" "$config_present" "$easyconnect_present" "$hillstone_present" "$easyconn_present" "$ssh_present"
   write_meta_files "$bundle_root"

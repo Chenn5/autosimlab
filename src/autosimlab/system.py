@@ -121,6 +121,43 @@ def remap_persisted_app_data_payload(
     return value
 
 
+def remap_machine_local_text(
+    text: str,
+    *,
+    source_home: str | Path | None = None,
+    prefer_tilde: bool = False,
+) -> str:
+    current_home_path = str(Path.home())
+    home_candidates: list[str] = []
+    if source_home is not None:
+        source_home_path = str(Path(source_home).expanduser())
+        home_candidates.append(source_home_path)
+    if current_home_path not in home_candidates:
+        home_candidates.append(current_home_path)
+
+    updated = text
+    replacement = "~/" if prefer_tilde else f"{current_home_path}/"
+    for home_path in home_candidates:
+        updated = updated.replace(f"{home_path}/", replacement)
+        if updated == home_path:
+            return "~" if prefer_tilde else current_home_path
+    return updated
+
+
+def rewrite_machine_local_text_file(
+    path: Path,
+    *,
+    source_home: str | Path | None = None,
+    prefer_tilde: bool = False,
+) -> bool:
+    original = path.read_text(encoding="utf-8")
+    updated = remap_machine_local_text(original, source_home=source_home, prefer_tilde=prefer_tilde)
+    if updated == original:
+        return False
+    path.write_text(updated, encoding="utf-8")
+    return True
+
+
 def dumps_pretty(payload: object) -> str:
     return json.dumps(json_safe_payload(payload), indent=2, ensure_ascii=False, allow_nan=False)
 

@@ -237,26 +237,67 @@ refresh_local_environment() {
   "$ROOT/deploy_mac.command" "${deploy_args[@]}"
 }
 
-rewrite_restored_machine_local_config() {
+rewrite_restored_machine_local_paths() {
   local python_bin="$ROOT/.venv/bin/python"
   if [[ ! -x "$python_bin" ]]; then
     python_bin="$(command -v python3 || true)"
   fi
-  [[ -n "$python_bin" ]] || die "python3 is required to rewrite restored config paths."
+  [[ -n "$python_bin" ]] || die "python3 is required to rewrite restored machine-local paths."
 
-  say "Rewriting restored VPN compose paths for the current home directory"
-  if ! PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" - <<'PY'
+  say "Rewriting restored machine-local paths for the current home directory"
+  if ! AUTOSIMLAB_RESTORE_BUNDLE_ROOT="$(bundle_root)" \
+    AUTOSIMLAB_RESTORE_CONFIG_DIR="$CONFIG_DIR" \
+    AUTOSIMLAB_RESTORE_EASYCONNECT_DIR="$EASYCONNECT_DIR" \
+    AUTOSIMLAB_RESTORE_HILLSTONE_DIR="$HILLSTONE_DIR" \
+    PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" "$python_bin" - <<'PY'
+import os
 from pathlib import Path
 
 from autosimlab.config import rewrite_machine_local_config_file
+from autosimlab.system import rewrite_machine_local_text_file
+import yaml
 
-path = Path.home() / "Library" / "Application Support" / "autosimlab" / "config" / "net" / "profiles.yaml"
-changed = rewrite_machine_local_config_file(path)
-message = "Updated" if changed else "No changes needed in"
-print(f"[autosimlab-machine-restore] {message} {path}")
+bundle_root = Path(os.environ["AUTOSIMLAB_RESTORE_BUNDLE_ROOT"])
+manifest_path = bundle_root / "manifest.yaml"
+manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+manifest_paths = manifest.get("paths", {}) if isinstance(manifest, dict) else {}
+
+
+def infer_source_home() -> str | None:
+    for key in ("easyconnect_dir", "hillstone_dir", "easyconnect_state_file", "ssh_dir", "app_data_root"):
+        value = str(manifest_paths.get(key) or "").strip()
+        path = Path(value)
+        parts = path.parts
+        if len(parts) >= 3 and parts[0] == "/" and parts[1] == "Users":
+            return str(Path("/Users") / parts[2])
+    return None
+
+
+updated: list[Path] = []
+profiles_path = Path(os.environ["AUTOSIMLAB_RESTORE_CONFIG_DIR"]) / "profiles.yaml"
+if profiles_path.exists() and rewrite_machine_local_config_file(profiles_path, prefer_tilde=True):
+    updated.append(profiles_path)
+
+source_home = infer_source_home()
+for env_name in ("AUTOSIMLAB_RESTORE_EASYCONNECT_DIR", "AUTOSIMLAB_RESTORE_HILLSTONE_DIR"):
+    project_dir = Path(os.environ[env_name])
+    for relative_name in (".env", "compose.yaml", "compose.yml"):
+        candidate = project_dir / relative_name
+        if candidate.exists() and rewrite_machine_local_text_file(
+            candidate,
+            source_home=source_home,
+            prefer_tilde=True,
+        ):
+            updated.append(candidate)
+
+if updated:
+    for path in updated:
+        print(f"[autosimlab-machine-restore] Updated {path}")
+else:
+    print("[autosimlab-machine-restore] No machine-local path changes were needed")
 PY
   then
-    die "Unable to rewrite restored VPN compose paths."
+    die "Unable to rewrite restored machine-local paths."
   fi
 }
 
@@ -315,7 +356,7 @@ main() {
   restore_bundle_contents
   load_image_archive_if_requested
   refresh_local_environment
-  rewrite_restored_machine_local_config
+  rewrite_restored_machine_local_paths
   rebuild_container_stack
 
   printf '\n'

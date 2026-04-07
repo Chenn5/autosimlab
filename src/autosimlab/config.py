@@ -72,31 +72,43 @@ def _load_yaml(path: Path, *, preserve_keys: set[str] | None = None) -> dict[str
     return _expand_value(data, preserve_keys=preserve_keys)
 
 
-def _remap_machine_local_profile_path(value: Any) -> Any:
+def _remap_machine_local_profile_path(value: Any, *, prefer_tilde: bool = False) -> Any:
     if not isinstance(value, str):
         return value
     path = Path(value)
+    current_home = Path.home()
+
+    try:
+        relative_to_current_home = path.relative_to(current_home)
+    except ValueError:
+        relative_to_current_home = None
+    if relative_to_current_home is not None and relative_to_current_home.parts:
+        home_local_dir = relative_to_current_home.parts[0]
+        if home_local_dir in RELOCATABLE_HOME_DIRS:
+            relocated = Path("~") / relative_to_current_home if prefer_tilde else current_home / relative_to_current_home
+            return str(relocated)
+
     parts = path.parts
     if len(parts) < 4 or parts[0] != "/" or parts[1] != "Users":
         return value
     home_local_dir = parts[3]
     if home_local_dir not in RELOCATABLE_HOME_DIRS:
         return value
-    relocated = Path.home() / home_local_dir
+    relocated = Path("~") / home_local_dir if prefer_tilde else current_home / home_local_dir
     if len(parts) > 4:
         relocated = relocated / Path(*parts[4:])
     return str(relocated)
 
 
-def remap_machine_local_profile_paths(raw: dict[str, Any]) -> dict[str, Any]:
+def remap_machine_local_profile_paths(raw: dict[str, Any], *, prefer_tilde: bool = False) -> dict[str, Any]:
     remapped = dict(raw)
     for key in RELOCATABLE_PROFILE_PATH_KEYS:
         if key in remapped:
-            remapped[key] = _remap_machine_local_profile_path(remapped[key])
+            remapped[key] = _remap_machine_local_profile_path(remapped[key], prefer_tilde=prefer_tilde)
     return remapped
 
 
-def remap_machine_local_config_payload(payload: dict[str, Any]) -> dict[str, Any]:
+def remap_machine_local_config_payload(payload: dict[str, Any], *, prefer_tilde: bool = False) -> dict[str, Any]:
     remapped = dict(payload)
     profiles = payload.get("profiles")
     if not isinstance(profiles, dict):
@@ -104,16 +116,16 @@ def remap_machine_local_config_payload(payload: dict[str, Any]) -> dict[str, Any
     remapped_profiles: dict[str, Any] = {}
     for name, raw in profiles.items():
         if isinstance(raw, dict):
-            remapped_profiles[name] = remap_machine_local_profile_paths(raw)
+            remapped_profiles[name] = remap_machine_local_profile_paths(raw, prefer_tilde=prefer_tilde)
         else:
             remapped_profiles[name] = raw
     remapped["profiles"] = remapped_profiles
     return remapped
 
 
-def rewrite_machine_local_config_file(path: Path) -> bool:
+def rewrite_machine_local_config_file(path: Path, *, prefer_tilde: bool = False) -> bool:
     payload = _load_yaml(path)
-    remapped = remap_machine_local_config_payload(payload)
+    remapped = remap_machine_local_config_payload(payload, prefer_tilde=prefer_tilde)
     if remapped == payload:
         return False
     path.write_text(yaml.safe_dump(remapped, sort_keys=False, allow_unicode=True), encoding="utf-8")

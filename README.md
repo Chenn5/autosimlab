@@ -211,7 +211,7 @@ EC_VER=7.6.3
 EC_SERVER=vpn.example.edu
 EC_USER=your-username
 EC_PASS=your-password
-EC_STATE_FILE=/Users/yourname/.easyconn
+EC_STATE_FILE=~/.easyconn
 EC_SOCKS_PORT=1080
 EC_HTTP_PORT=8888
 ```

@@ -9,7 +9,13 @@ import yaml
 from autosimlab.automation import RunRepository
 from autosimlab.config import load_config, rewrite_machine_local_config_file
 from autosimlab.runtime import StateStore
-from autosimlab.system import migrated_app_support_file, remap_persisted_app_data_path, remap_persisted_app_data_payload
+from autosimlab.system import (
+    migrated_app_support_file,
+    remap_machine_local_text,
+    remap_persisted_app_data_path,
+    remap_persisted_app_data_payload,
+    rewrite_machine_local_text_file,
+)
 
 
 def test_load_config_expands_home(tmp_path: Path, monkeypatch) -> None:
@@ -263,6 +269,110 @@ def test_rewrite_machine_local_config_file_updates_restored_vpn_compose_paths(tm
     assert payload["profiles"]["easyconnect"]["compose_project_dir"] == str(home / "easyconnect-docker")
     assert payload["profiles"]["easyconnect"]["compose_file"] == str(home / "easyconnect-docker" / "compose.yaml")
     assert payload["profiles"]["easyconnect"]["compose_env_file"] == str(home / "easyconnect-docker" / ".env")
+
+
+def test_rewrite_machine_local_config_file_can_canonicalize_paths_to_tilde(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    profiles_path = tmp_path / "profiles.yaml"
+    profiles_path.write_text(
+        yaml.safe_dump(
+            {
+                "profiles": {
+                    "easyconnect": {
+                        "kind": "vpn",
+                        "backend": "docker_compose",
+                        "compose_project_dir": str(home / "easyconnect-docker"),
+                        "compose_file": str(home / "easyconnect-docker" / "compose.yaml"),
+                        "compose_env_file": str(home / "easyconnect-docker" / ".env"),
+                    }
+                }
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+
+    changed = rewrite_machine_local_config_file(profiles_path, prefer_tilde=True)
+
+    assert changed is True
+    payload = yaml.safe_load(profiles_path.read_text(encoding="utf-8"))
+    assert payload["profiles"]["easyconnect"]["compose_project_dir"] == "~/easyconnect-docker"
+    assert payload["profiles"]["easyconnect"]["compose_file"] == "~/easyconnect-docker/compose.yaml"
+    assert payload["profiles"]["easyconnect"]["compose_env_file"] == "~/easyconnect-docker/.env"
+
+
+def test_remap_machine_local_text_rewrites_old_home_prefix_into_current_home(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    rendered = remap_machine_local_text(
+        "EC_STATE_FILE=/Users/chenn/.easyconn\nCOMPOSE_DIR=/Users/chenn/easyconnect-docker\n",
+        source_home="/Users/chenn",
+    )
+
+    assert rendered == (
+        f"EC_STATE_FILE={home / '.easyconn'}\n"
+        f"COMPOSE_DIR={home / 'easyconnect-docker'}\n"
+    )
+
+
+def test_remap_machine_local_text_can_canonicalize_home_prefix_to_tilde(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    rendered = remap_machine_local_text(
+        f"EC_STATE_FILE={home / '.easyconn'}\nCOMPOSE_DIR={home / 'easyconnect-docker'}\n",
+        prefer_tilde=True,
+    )
+
+    assert rendered == "EC_STATE_FILE=~/.easyconn\nCOMPOSE_DIR=~/easyconnect-docker\n"
+
+
+def test_rewrite_machine_local_text_file_updates_restored_compose_env_paths(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "EC_STATE_FILE=/Users/chenn/.easyconn\n"
+        "EXTRA_STATE=/Users/chenn/.easyconn-test\n",
+        encoding="utf-8",
+    )
+
+    changed = rewrite_machine_local_text_file(env_path, source_home="/Users/chenn")
+
+    assert changed is True
+    assert env_path.read_text(encoding="utf-8") == (
+        f"EC_STATE_FILE={home / '.easyconn'}\n"
+        f"EXTRA_STATE={home / '.easyconn-test'}\n"
+    )
+
+
+def test_rewrite_machine_local_text_file_can_canonicalize_paths_to_tilde(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "restored-home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        f"EC_STATE_FILE={home / '.easyconn'}\n"
+        f"EXTRA_STATE={home / '.easyconn-test'}\n",
+        encoding="utf-8",
+    )
+
+    changed = rewrite_machine_local_text_file(env_path, prefer_tilde=True)
+
+    assert changed is True
+    assert env_path.read_text(encoding="utf-8") == (
+        "EC_STATE_FILE=~/.easyconn\n"
+        "EXTRA_STATE=~/.easyconn-test\n"
+    )
 
 
 def test_load_config_parses_router_proxy_backend(tmp_path: Path, monkeypatch) -> None:
