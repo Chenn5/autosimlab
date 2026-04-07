@@ -1,0 +1,160 @@
+#!/bin/bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+INSTALLER_DEFAULT="$HOME/Downloads/MotionPro_Linux_CentOS_x64.sh"
+IMAGE_TAG="${MOTIONPRO_IMAGE_TAG:-motionpro-client:local}"
+CONTAINER_NAME="${MOTIONPRO_CONTAINER_NAME:-motionpro-client}"
+BUILD_CONTEXT="$ROOT/runtime/motionpro-build"
+INSTALLER_NAME="MotionPro_Linux_CentOS_x64.sh"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  ./scripts/motionpro-container build [--installer <path>] [--tag <image>]
+  ./scripts/motionpro-container run [--name <container>] [--tag <image>] [--detach]
+  ./scripts/motionpro-container shell [--name <container>]
+  ./scripts/motionpro-container rm [--name <container>]
+
+Notes:
+  - The MotionPro installer is staged into runtime/motionpro-build at build time.
+  - The container runs as linux/amd64 and needs --privileged for /dev/net/tun.
+EOF
+}
+
+die() {
+  printf '[motionpro-container] %s\n' "$*" >&2
+  exit 1
+}
+
+command_exists() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+ensure_docker() {
+  command_exists docker || die "docker is required"
+}
+
+stage_installer() {
+  local installer_path="$1"
+  [[ -f "$installer_path" ]] || die "Installer not found: $installer_path"
+  mkdir -p "$BUILD_CONTEXT/docker/motionpro-client"
+  cp "$installer_path" "$BUILD_CONTEXT/$INSTALLER_NAME"
+  cp "$ROOT/docker/motionpro-client/Dockerfile" "$BUILD_CONTEXT/docker/motionpro-client/Dockerfile"
+  cp "$ROOT/docker/motionpro-client/entrypoint.sh" "$BUILD_CONTEXT/docker/motionpro-client/entrypoint.sh"
+}
+
+build_image() {
+  local installer_path="$1"
+  local tag="$2"
+  stage_installer "$installer_path"
+  docker build --platform linux/amd64 -t "$tag" -f "$BUILD_CONTEXT/docker/motionpro-client/Dockerfile" "$BUILD_CONTEXT"
+}
+
+run_container() {
+  local tag="$1"
+  local name="$2"
+  local mode="$3"
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  if [[ "$mode" == "detach" ]]; then
+    docker run -dit --platform linux/amd64 --hostname "$name" --name "$name" --privileged "$tag" /bin/bash
+  else
+    docker run -it --platform linux/amd64 --hostname "$name" --name "$name" --privileged "$tag" /bin/bash
+  fi
+}
+
+subcommand="${1:-}"
+[[ -n "$subcommand" ]] || { usage; exit 1; }
+shift || true
+
+ensure_docker
+
+case "$subcommand" in
+  build)
+    installer_path="$INSTALLER_DEFAULT"
+    tag="$IMAGE_TAG"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --installer)
+          [[ $# -ge 2 ]] || die "--installer requires a value"
+          installer_path="$2"
+          shift 2
+          ;;
+        --tag)
+          [[ $# -ge 2 ]] || die "--tag requires a value"
+          tag="$2"
+          shift 2
+          ;;
+        *)
+          die "Unknown option for build: $1"
+          ;;
+      esac
+    done
+    build_image "$installer_path" "$tag"
+    ;;
+  run)
+    tag="$IMAGE_TAG"
+    name="$CONTAINER_NAME"
+    mode="interactive"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --name)
+          [[ $# -ge 2 ]] || die "--name requires a value"
+          name="$2"
+          shift 2
+          ;;
+        --tag)
+          [[ $# -ge 2 ]] || die "--tag requires a value"
+          tag="$2"
+          shift 2
+          ;;
+        --detach)
+          mode="detach"
+          shift
+          ;;
+        *)
+          die "Unknown option for run: $1"
+          ;;
+      esac
+    done
+    run_container "$tag" "$name" "$mode"
+    ;;
+  shell)
+    name="$CONTAINER_NAME"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --name)
+          [[ $# -ge 2 ]] || die "--name requires a value"
+          name="$2"
+          shift 2
+          ;;
+        *)
+          die "Unknown option for shell: $1"
+          ;;
+      esac
+    done
+    docker exec -it "$name" /bin/bash
+    ;;
+  rm)
+    name="$CONTAINER_NAME"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --name)
+          [[ $# -ge 2 ]] || die "--name requires a value"
+          name="$2"
+          shift 2
+          ;;
+        *)
+          die "Unknown option for rm: $1"
+          ;;
+      esac
+    done
+    docker rm -f "$name"
+    ;;
+  *)
+    usage
+    die "Unknown subcommand: $subcommand"
+    ;;
+esac

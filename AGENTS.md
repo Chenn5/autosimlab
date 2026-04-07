@@ -18,6 +18,7 @@
   - a practical Hillstone rollback pattern is to keep both `hillstone` (compose-backed SCVPN) and `hillstone_app` (native macOS app) in machine-local config, then switch a target's `vpn_profile` between them without renaming the target or SSH alias
   - repo-local EasyConnect helper flow is available under `skills/autosimlab-easyconnect/`; `easyconnect_ctl.py up` starts the shared `easyconnect` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
   - repo-local Hillstone helper flow is available under `skills/autosimlab-hillstone/`; `hillstone_ctl.py up` starts the shared `hillstone` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
+  - repo-local MotionPro container helper flow is available under `scripts/motionpro-container`; it stages a local `MotionPro_Linux_CentOS_x64.sh` installer, builds a fresh `linux/amd64` MotionPro client image, and can start an isolated privileged test container for VPN bring-up experiments
   - repo sample VPN compose files now default to binding EasyConnect / Hillstone proxy ports on all host interfaces so remote devices can reuse them through the service machine IP (preferably a WireGuard IP); local AutoSimLab profiles may still keep `connect.socks_proxy_host: 127.0.0.1` when they consume the proxy on the same machine
   - Docker EasyConnect / Hillstone migration now also has an encrypted `machine bundle` path via `export_machine_bundle.command -> restore_machine_bundle.command`; that bundle includes machine-local `config/net`, VPN compose directories, `~/.easyconn`, and `~/.ssh` including private keys, but still does not include `runs.sqlite3` or local run workspaces
   - if a host-side VPN compose directory such as `~/easyconnect-docker` or `~/hillstone-docker` changes and you want another machine restored from bundle to receive the same change, re-export the machine bundle; those compose directories are not part of the `autosimlab-core` image
@@ -44,6 +45,8 @@
   - `python3 scripts/autosimlab-net ...`
 - Container deployment helper:
   - `python3 scripts/autosimlab-container ...`
+- MotionPro container helper:
+  - `./scripts/motionpro-container ...`
 - EasyConnect helper:
   - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py ...`
 - Hillstone helper:
@@ -131,6 +134,10 @@ Useful commands:
 - `python3 scripts/autosimlab-container smoke [target ...]`
 - `python3 scripts/autosimlab-container watch-session --dashboard-port <port> --poll-interval <seconds>`
 - `python3 scripts/autosimlab-container down`
+- `./scripts/motionpro-container build --installer ~/Downloads/MotionPro_Linux_CentOS_x64.sh`
+- `./scripts/motionpro-container run --name motionpro-test --detach`
+- `./scripts/motionpro-container shell --name motionpro-test`
+- `./scripts/motionpro-container rm --name motionpro-test`
 - `./export_app_support_config.command`
 - `./export_machine_bundle.command`
 - `./export_autosimlab_core_image.command`
