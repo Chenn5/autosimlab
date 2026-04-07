@@ -457,6 +457,8 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
 
     assert 'id="mobileNav"' in html
     assert 'id="mobileRunsButton"' in html
+    assert 'id="railToggleButton"' in html
+    assert 'id="railBackdrop"' in html
     assert 'data-mobile-focus="submit"' in html
     assert 'id="runsWorkspace"' in html
     assert 'data-mobile-run-view="list"' in html
@@ -476,6 +478,7 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="targetRail"><button type="button" class="target-card active"' in html
     assert ">alpha<" in html
     assert "{{INITIAL_TARGET_RAIL}}" not in html
+    assert 'window.matchMedia("(max-width: 860px)")' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
 

@@ -262,10 +262,13 @@ DASHBOARD_HTML = """<!doctype html>
 
     /* macOS TitleBar */
     .titlebar {
-      height: 38px;
+      min-height: 38px;
       flex-shrink: 0;
-      display: flex;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+      grid-template-areas: "left center actions right";
       align-items: center;
+      gap: 8px;
       padding: 0 12px;
       background: var(--mac-bg-toolbar);
       backdrop-filter: blur(20px);
@@ -275,6 +278,7 @@ DASHBOARD_HTML = """<!doctype html>
       position: relative;
     }
     .titlebar-left {
+      grid-area: left;
       display: flex;
       align-items: center;
       gap: 8px;
@@ -308,8 +312,12 @@ DASHBOARD_HTML = """<!doctype html>
       background: var(--mac-bg-hover);
       color: var(--text-main);
     }
+    .titlebar-toggle.active {
+      background: var(--mac-bg-active);
+      color: var(--text-main);
+    }
     .titlebar-center {
-      flex-shrink: 1;
+      grid-area: center;
       min-width: 0;
       font-size: 13px;
       font-weight: 600;
@@ -317,31 +325,30 @@ DASHBOARD_HTML = """<!doctype html>
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      margin-right: 4px;
     }
     .titlebar-right {
-      position: absolute;
-      right: 12px;
-      top: 0;
-      height: 100%;
+      grid-area: right;
       display: flex;
       align-items: center;
+      justify-content: flex-end;
+      flex-wrap: wrap;
       gap: 8px;
+      min-width: 0;
       font-size: 11px;
       color: var(--text-muted);
-      pointer-events: none;
-    }
-    .titlebar-right > * {
-      pointer-events: auto;
     }
     .titlebar-right .status-pill {
       font-size: 11px;
       padding: 2px 8px;
     }
     .titlebar-right .titlebar-meta {
+      max-width: min(24vw, 18ch);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+    .titlebar-right .titlebar-meta:empty {
+      display: none;
     }
 
     /* Content scroll + statusbar */
@@ -422,10 +429,10 @@ DASHBOARD_HTML = """<!doctype html>
 
     /* Titlebar inline action buttons */
     .titlebar-actions {
+      grid-area: actions;
       display: flex;
       align-items: center;
       gap: 2px;
-      margin-left: 4px;
     }
     .titlebar-btn {
       width: 26px;
@@ -684,7 +691,22 @@ DASHBOARD_HTML = """<!doctype html>
     .layout {
       display: flex;
       flex: 1;
+      position: relative;
       overflow: hidden;
+    }
+
+    .rail-backdrop {
+      position: absolute;
+      inset: 0;
+      border: none;
+      padding: 0;
+      margin: 0;
+      background: rgba(15, 23, 42, 0.34);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity var(--mac-transition-normal);
+      z-index: 40;
+      cursor: pointer;
     }
 
     /* Sidebar */
@@ -1819,13 +1841,108 @@ DASHBOARD_HTML = """<!doctype html>
     body.mobile-focus-mode .runs-workspace[data-mobile-run-view="list"] .run-detail-pane { display: none; }
     body.mobile-focus-mode .runs-workspace[data-mobile-run-view="detail"] .run-list-pane { display: none; }
 
+    body.mobile-focus-mode .titlebar {
+      min-height: 72px;
+      padding: 8px 12px;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas:
+        "left center actions"
+        "right right right";
+      row-gap: 8px;
+    }
+
+    body.mobile-focus-mode .titlebar-right {
+      justify-self: stretch;
+      justify-content: space-between;
+      gap: 6px 10px;
+    }
+
+    body.mobile-focus-mode .titlebar-right .titlebar-meta {
+      max-width: 100%;
+    }
+
+    body.mobile-focus-mode #clientErrorTb:not(:empty) {
+      flex-basis: 100%;
+      text-align: left;
+    }
+
+    body.mobile-focus-mode .layout {
+      flex-direction: row;
+    }
+
+    body.mobile-focus-mode .rail {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: min(320px, calc(100vw - 48px));
+      max-width: calc(100vw - 48px);
+      height: auto;
+      max-height: none;
+      border-right: 0.5px solid var(--mac-divider);
+      border-bottom: none;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.28);
+      transform: translateX(calc(-100% - 18px));
+      transition: transform var(--mac-transition-sidebar), box-shadow var(--mac-transition-normal);
+      z-index: 60;
+    }
+
+    body.mobile-focus-mode .rail-inner {
+      width: 100%;
+      height: 100%;
+      align-items: stretch;
+      flex-direction: column;
+      flex-wrap: nowrap;
+      padding: 12px;
+    }
+
+    body.mobile-focus-mode .rail-section {
+      align-items: stretch;
+    }
+
+    body.mobile-focus-mode .rail-section-title {
+      justify-content: flex-start;
+      padding: 4px;
+    }
+
+    body.mobile-focus-mode .rail-section-title span {
+      display: inline;
+    }
+
+    body.mobile-focus-mode .rail-header {
+      opacity: 1;
+      height: auto;
+      overflow: visible;
+      margin: 0;
+      padding: 0;
+    }
+
+    body.mobile-focus-mode .target-card,
+    body.mobile-focus-mode .rail-run-pane {
+      display: block;
+    }
+
+    body.mobile-focus-mode .target-card {
+      min-width: 0;
+    }
+
+    body.mobile-focus-mode .rail-run-pane {
+      padding: 6px 0 0;
+    }
+
+    body.mobile-focus-mode[data-mobile-rail-open="true"] .rail {
+      transform: translateX(0);
+    }
+
+    body.mobile-focus-mode[data-mobile-rail-open="true"] .rail-backdrop {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
     /* Responsive */
     @media (max-width: 1024px) {
-      .layout { flex-direction: column; }
-      .rail { width: 100%; border-right: none; border-bottom: 0.5px solid var(--mac-divider); height: auto; max-height: 200px; }
-      .rail-inner { width: 100%; height: auto; flex-direction: row; flex-wrap: wrap; }
-      body[data-rail-state="collapsed"] .rail { width: 100%; height: 0; overflow: hidden; }
-      body[data-rail-state="collapsed"] .target-card { display: flex; }
+      .rail { width: 240px; }
+      .rail-inner { width: 240px; }
       .submit-grid { grid-template-columns: 1fr; }
       .bucket-grid { grid-template-columns: repeat(2, 1fr); }
       .run-import-grid { grid-template-columns: 1fr; }
@@ -1834,31 +1951,10 @@ DASHBOARD_HTML = """<!doctype html>
       .run-key-grid-technical { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 860px) {
-      body.mobile-focus-mode .mobile-nav {
-        display: block;
-        position: sticky;
-        top: 0;
-        z-index: 15;
-      }
-      body.mobile-focus-mode .rail {
-        flex-direction: row;
-        overflow-x: auto;
-        padding: 12px;
-        gap: 10px;
-        scroll-snap-type: x proximity;
-        max-height: none;
-      }
-      body.mobile-focus-mode .target-card {
-        min-width: 220px;
-        flex: 0 0 220px;
-        scroll-snap-align: start;
-      }
       body.mobile-focus-mode .toolbar { padding: 8px 12px; }
       body.mobile-focus-mode .panel { padding: 18px; }
       body.mobile-focus-mode .data-card { padding: 16px; }
       body.mobile-focus-mode .toolbar-row.mass-actions { display: none; }
-      body.mobile-focus-mode .titlebar { display: none; }
-      body.mobile-focus-mode .content-statusbar { display: none; }
     }
     @media (max-width: 640px) {
       .content-scroll { padding: 16px; }
@@ -1869,6 +1965,37 @@ DASHBOARD_HTML = """<!doctype html>
       .run-key-grid,
       .run-detail-columns { grid-template-columns: 1fr; }
       .run-detail-action-group { justify-content: flex-start; }
+      body.mobile-focus-mode .titlebar {
+        padding: 8px 10px;
+      }
+      body.mobile-focus-mode .titlebar-center {
+        font-size: 12px;
+      }
+      body.mobile-focus-mode .titlebar-actions {
+        gap: 0;
+      }
+      body.mobile-focus-mode .titlebar-btn,
+      body.mobile-focus-mode .titlebar-toggle {
+        width: 24px;
+        height: 24px;
+      }
+      body.mobile-focus-mode #lastUpdatedTb {
+        display: none;
+      }
+    }
+    @media (max-width: 420px) {
+      body.mobile-focus-mode .titlebar {
+        grid-template-columns: auto 1fr;
+        grid-template-areas:
+          "left actions"
+          "right right";
+      }
+      body.mobile-focus-mode .titlebar-center {
+        display: none;
+      }
+      body.mobile-focus-mode .titlebar-actions {
+        justify-self: end;
+      }
     }
   </style>
 </head>
@@ -1906,7 +2033,7 @@ DASHBOARD_HTML = """<!doctype html>
             <rect x="102" y="102" width="820" height="820" rx="180" fill="none" stroke="rgba(255,255,255,0.3)" stroke-width="4"/>
           </svg>
         </div>
-        <button class="titlebar-toggle" onclick="toggleRail()" title="折叠/展开侧边栏">
+        <button id="railToggleButton" class="titlebar-toggle" onclick="toggleRail()" title="折叠/展开侧边栏" aria-controls="targetRailDrawer" aria-expanded="true">
           <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="2" width="14" height="12" rx="2"/><line x1="5.5" y1="2" x2="5.5" y2="14"/></svg>
         </button>
       </div>
@@ -1939,7 +2066,8 @@ DASHBOARD_HTML = """<!doctype html>
     </section>
 
     <section class="layout">
-      <aside class="rail">
+      <button type="button" id="railBackdrop" class="rail-backdrop" hidden aria-label="关闭侧边栏"></button>
+      <aside id="targetRailDrawer" class="rail">
         <div class="rail-inner">
         <div class="rail-section">
           <div class="rail-section-title">
@@ -2472,6 +2600,7 @@ DASHBOARD_HTML = """<!doctype html>
       runDiagnosticsTab: null,
       snapshotRetryTimer: null,
       mobileMode: false,
+      mobileRailOpen: false,
       mobileFocus: "runs",
       forceMobileMode: false,
     };
@@ -2490,6 +2619,8 @@ DASHBOARD_HTML = """<!doctype html>
       mobileSubmitButton: document.getElementById("mobileSubmitButton"),
       mobileInfoButton: document.getElementById("mobileInfoButton"),
       mobileFocusMeta: document.getElementById("mobileFocusMeta"),
+      railToggleButton: document.getElementById("railToggleButton"),
+      railBackdrop: document.getElementById("railBackdrop"),
       targetRail: document.getElementById("targetRail"),
       refreshButton: document.getElementById("refreshButton"),
       autoButton: document.getElementById("autoButton"),
@@ -2612,9 +2743,37 @@ DASHBOARD_HTML = """<!doctype html>
       try {
         localStorage.setItem(railStateStorageKey, normalized);
       } catch (err) {}
+      syncRailControls();
+    }
+
+    function syncRailControls() {
+      const mobileOpen = state.mobileMode && state.mobileRailOpen;
+      document.body.dataset.mobileRailOpen = mobileOpen ? "true" : "false";
+      if (els.railBackdrop) {
+        els.railBackdrop.hidden = !state.mobileMode;
+        els.railBackdrop.setAttribute("aria-hidden", String(!mobileOpen));
+      }
+      if (!els.railToggleButton) return;
+      els.railToggleButton.classList.toggle("active", mobileOpen);
+      els.railToggleButton.setAttribute("aria-expanded", String(state.mobileMode ? mobileOpen : state.railState !== "collapsed"));
+      els.railToggleButton.setAttribute(
+        "title",
+        state.mobileMode
+          ? (mobileOpen ? "收起侧边栏" : "打开侧边栏")
+          : (state.railState === "collapsed" ? "展开侧边栏" : "折叠侧边栏"),
+      );
+    }
+
+    function setMobileRailOpen(open) {
+      state.mobileRailOpen = Boolean(open) && state.mobileMode;
+      syncRailControls();
     }
 
     window.toggleRail = () => {
+      if (state.mobileMode) {
+        setMobileRailOpen(!state.mobileRailOpen);
+        return;
+      }
       const newMode = state.railState === "expanded" ? "collapsed" : "expanded";
       applyRailState(newMode);
     };
@@ -2769,6 +2928,7 @@ DASHBOARD_HTML = """<!doctype html>
       MAX_CELL_ITER: /&CELL_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
     };
     const mobileRunViews = new Set(["list", "detail"]);
+    const mobileViewportQuery = window.matchMedia ? window.matchMedia("(max-width: 860px)") : null;
     const normalizeThemeMode = (value) => {
       const mode = String(value || "").trim().toLowerCase();
       return themeModes.has(mode) ? mode : "light";
@@ -2868,19 +3028,23 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementText(els.mobileFocusMeta, bits.join(" · "));
     };
     const applyMobileLayoutMode = () => {
-      const mobile = state.forceMobileMode;
+      const mobileViewport = mobileViewportQuery ? mobileViewportQuery.matches : window.innerWidth <= 860;
+      const mobile = state.forceMobileMode || mobileViewport;
       state.mobileMode = mobile;
       document.body.classList.toggle("mobile-focus-mode", mobile);
       document.body.dataset.mobileFocus = state.mobileFocus;
+      if (!mobile) state.mobileRailOpen = false;
       if (mobile) ensureMobileFocusPanelsExpanded(state.mobileFocus);
       syncRunsWorkspaceMode();
       syncMobileFocusButtons();
+      syncRailControls();
     };
     window.selectMobileFocus = (focus) => {
       state.mobileFocus = normalizeMobileFocus(focus);
       ensureVisibleMobileFocus();
       document.body.dataset.mobileFocus = state.mobileFocus;
       ensureMobileFocusPanelsExpanded(state.mobileFocus);
+      if (state.mobileMode) setMobileRailOpen(false);
       syncRunsWorkspaceMode();
       syncMobileFocusButtons();
       updateURLSearchParam("tab", state.mobileFocus);
@@ -7331,6 +7495,7 @@ DASHBOARD_HTML = """<!doctype html>
       setRunImportResult("", "");
       renderRunLocalDataMeta();
       updateURLSearchParam("target", name);
+      if (state.mobileMode) setMobileRailOpen(false);
       renderTargetRail();
       syncMobileFocusButtons();
       loadSnapshot();
@@ -7411,6 +7576,12 @@ DASHBOARD_HTML = """<!doctype html>
     document.addEventListener("click", () => {
       if (!state.moduleMenuOpen) return;
       setModuleMenuOpen(false);
+    });
+    els.railBackdrop.addEventListener("click", () => setMobileRailOpen(false));
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && state.mobileMode && state.mobileRailOpen) {
+        setMobileRailOpen(false);
+      }
     });
     els.runImportResult.addEventListener("click", (event) => {
       const target = event.target.closest("[data-run-result-action]");
