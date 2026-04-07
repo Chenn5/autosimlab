@@ -1,0 +1,14 @@
+services:
+  scvpn:
+    image: caobei2013/docker-hillstone-scvpn-client:latest
+    container_name: scvpn
+    privileged: true
+    restart: always
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    ports:
+      - "${HS_SOCKS_BIND_HOST:-0.0.0.0}:${HS_SOCKS_PORT:-1081}:1080"
+    env_file:
+      - .env

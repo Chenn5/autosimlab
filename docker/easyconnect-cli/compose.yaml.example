@@ -14,5 +14,5 @@ services:
     volumes:
       - ${EC_STATE_FILE}:/root/.easyconn
     ports:
-      - "127.0.0.1:${EC_SOCKS_PORT}:1080"
-      - "127.0.0.1:${EC_HTTP_PORT}:8888"
+      - "${EC_SOCKS_BIND_HOST:-0.0.0.0}:${EC_SOCKS_PORT}:1080"
+      - "${EC_HTTP_BIND_HOST:-0.0.0.0}:${EC_HTTP_PORT}:8888"

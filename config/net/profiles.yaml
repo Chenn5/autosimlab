@@ -18,6 +18,11 @@ profiles:
     resource_cidrs: []
     keychain_service: null
     keychain_account: null
+    # Keep 127.0.0.1 when AutoSimLab itself runs on the same machine as the
+    # compose-backed EasyConnect proxy. If another device needs to reuse this
+    # SOCKS5 endpoint, point that remote client at the service machine's
+    # reachable IP instead (preferably a WireGuard IP) rather than changing
+    # this local machine profile.
     connect:
       socks_proxy_host: 127.0.0.1
       socks_proxy_port: 1080
@@ -38,6 +43,10 @@ profiles:
     resource_cidrs: []
     keychain_service: null
     keychain_account: null
+    # Keep 127.0.0.1 when AutoSimLab itself runs on the same machine as the
+    # compose-backed Hillstone proxy. Remote clients should use the service
+    # machine's reachable IP (preferably a WireGuard IP) instead of rewriting
+    # this local machine profile.
     connect:
       socks_proxy_host: 127.0.0.1
       socks_proxy_port: 1081

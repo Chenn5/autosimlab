@@ -175,7 +175,7 @@ python3 scripts/autosimlab-net ensure <target>
 
 如果 `easyconnect` 或 `hillstone` 配成 docker compose backend，`ensure` 会负责执行 `docker compose up -d`。
 
-对于 `easyconnect`，现在更推荐用 CLI image `hagb/docker-easyconnect:cli`，把连接参数放在 `.env` 里，由容器自己完成登录并对宿主机暴露本地 socks5 代理。推荐把 compose 工程放在 `~/easyconnect-docker`，并至少保留：
+对于 `easyconnect`，现在更推荐用 CLI image `hagb/docker-easyconnect:cli`，把连接参数放在 `.env` 里，由容器自己完成登录并对宿主机暴露 socks5 代理。项目里的示例现在默认把端口绑定到所有网卡，方便另一台设备通过服务机 IP（更推荐 WireGuard IP）复用这个代理；如果你只想本机使用，也可以把 bind host 改回 `127.0.0.1`。推荐把 compose 工程放在 `~/easyconnect-docker`，并至少保留：
 
 - `compose.yaml`
 - `.env`
@@ -200,8 +200,8 @@ services:
     volumes:
       - ${EC_STATE_FILE}:/root/.easyconn
     ports:
-      - "127.0.0.1:${EC_SOCKS_PORT}:1080"
-      - "127.0.0.1:${EC_HTTP_PORT}:8888"
+      - "${EC_SOCKS_BIND_HOST:-0.0.0.0}:${EC_SOCKS_PORT}:1080"
+      - "${EC_HTTP_BIND_HOST:-0.0.0.0}:${EC_HTTP_PORT}:8888"
 ```
 
 对应的 `.env` 至少需要：
@@ -212,11 +212,13 @@ EC_SERVER=vpn.example.edu
 EC_USER=your-username
 EC_PASS=your-password
 EC_STATE_FILE=~/.easyconn
+EC_SOCKS_BIND_HOST=0.0.0.0
+EC_HTTP_BIND_HOST=0.0.0.0
 EC_SOCKS_PORT=1080
 EC_HTTP_PORT=8888
 ```
 
-如果 target 走的是这个 socks5-backed EasyConnect profile，请把对应的 `ssh_alias` 配成通过本地 socks5 出站，例如：
+如果 AutoSimLab 和 `ssh` 都跑在这台服务机本机上，仍然建议让对应的 `ssh_alias` 继续通过本地 socks5 出站，例如：
 
 ```sshconfig
 Host cluster-pbs-a
@@ -235,7 +237,7 @@ python3 scripts/autosimlab-net down easyconnect
 
 这里的 `down` 对 compose-backed EasyConnect 会执行“停容器”语义，不会删除 Docker image，也不会拆掉 compose 工程；下次 `ensure` 仍可直接复用。
 
-对于 `hillstone`，仓库 sample profile 现在按 Docker 镜像 `caobei2013/docker-hillstone-scvpn-client:latest` 的 `scvpn` compose 服务来约定，默认通过本地 `127.0.0.1:1081` 的 socks5 代理做 target 可达性探测。这里特意让它避开常见的 EasyConnect `1080`。推荐把 compose 工程放在 `~/hillstone-docker`，并至少保留：
+对于 `hillstone`，仓库 sample profile 现在按 Docker 镜像 `caobei2013/docker-hillstone-scvpn-client:latest` 的 `scvpn` compose 服务来约定。项目里的示例默认也会把 socks5 端口绑定到所有网卡，方便另一台设备通过服务机 IP（更推荐 WireGuard IP）复用；这里特意让它避开常见的 EasyConnect `1080`。推荐把 compose 工程放在 `~/hillstone-docker`，并至少保留：
 
 - `compose.yaml`
 - `.env`
@@ -254,7 +256,7 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     ports:
-      - "127.0.0.1:1081:1080"
+      - "${HS_SOCKS_BIND_HOST:-0.0.0.0}:${HS_SOCKS_PORT:-1081}:1080"
     env_file:
       - .env
 ```
@@ -266,9 +268,11 @@ VPN_SERVER=your-vpn-host-or-ip
 VPN_PORT=443
 VPN_USER=your-username
 VPN_PASS=your-password
+HS_SOCKS_BIND_HOST=0.0.0.0
+HS_SOCKS_PORT=1081
 ```
 
-如果 target 走的是这个 socks5-backed Hillstone profile，请把对应的 `ssh_alias` 配成通过本地 socks5 出站，例如：
+如果 AutoSimLab 和 `ssh` 都跑在这台服务机本机上，请让对应的 `ssh_alias` 继续通过本地 socks5 出站，例如：
 
 ```sshconfig
 Host cluster-slurm-gpu
@@ -295,6 +299,8 @@ python3 scripts/autosimlab-net down hillstone
   - 目标流量最终走直连 / EasyConnect / Hillstone，由路由代理按规则决定
 
 如果 target 使用的是 `external_proxy` 或 `router_proxy`，CLI 在执行 `ssh` / `rsync` 时会自动附带 SOCKS5 `ProxyCommand`，所以不再要求宿主机本地 `127.0.0.1:108x` 代理约定。
+
+如果是另一台设备复用这台服务机上的 EasyConnect / Hillstone socks5，客户端不要填 `127.0.0.1`，而要填服务机对该客户端可达的地址；优先推荐服务机的 WireGuard IP，其次再考虑局域网 IPv4。
 
 如果你想把 EasyConnect 的开关动作单独交给 Codex 处理，仓库里提供了独立 skill：
 
@@ -688,6 +694,7 @@ docker exec autosimlab-core python3 scripts/autosimlab resources zstu_grjin --js
 - 带 `--image-archive` 时会 `docker load` 预构建的 `autosimlab-core:local`，然后直接启动容器
 - 不带 `--image-archive` 时会优先复用本机已存在的 `autosimlab-core:local`；如果本机没有该镜像，则会走容器 rebuild
 - 如果新机访问 `docker.io` / Debian 源不稳定，优先导出并携带 `--image-archive`；否则给 restore 命令本身透传代理环境变量
+- 只改宿主机侧 EasyConnect / Hillstone compose 目录时，不需要重新构建 `autosimlab-core` 镜像；重启对应 VPN compose 服务即可
 - `runtime/container-ssh/config`、`runtime/container-config/net`、`runtime/container-router/sing-box.json` 都是启动时自动再生成的派生文件，不需要手工迁
 
 如果你想把一台旧 Mac 的“代码外机器状态”整体迁到新 Mac，推荐直接用：
@@ -711,6 +718,8 @@ bundle 默认包含：
 - `~/hillstone-docker`
 - `~/.easyconn`
 - `~/.ssh`（包含私钥）
+
+如果你修改了 `~/easyconnect-docker` 或 `~/hillstone-docker` 里的 `compose.yaml` / `.env`，并希望另一台机器通过 `restore_machine_bundle.command` 拿到同样的变更，那么需要重新导出 machine bundle；因为这些文件属于机器侧状态，不在 repo 内，也不在 `autosimlab-core` 镜像里。
 
 bundle 默认不包含：
 
@@ -865,6 +874,7 @@ touch ~/.easyconn
 - `EC_USER`
 - `EC_PASS`
 - `EC_STATE_FILE`
+- 如果要让别的设备复用这个代理，再确认 `EC_SOCKS_BIND_HOST=0.0.0.0`
 
 3. 编辑 `~/Library/Application Support/autosimlab/config/net/profiles.yaml`，确认 `easyconnect` 指向：
 
@@ -873,6 +883,8 @@ touch ~/.easyconn
 - `compose_env_file: ~/easyconnect-docker/.env`
 - `connect.socks_proxy_host: 127.0.0.1`
 - `connect.socks_proxy_port: 1080`
+
+这里的 `connect.socks_proxy_host` 仍然是 AutoSimLab 本机访问这个代理时使用的地址，不是 compose 对外监听地址。示例 compose 现在默认监听所有网卡；如果远端设备要复用它，请在远端填写服务机的可达 IP，优先推荐 WireGuard IP。
 
 如果先配 Hillstone：
 
@@ -883,6 +895,9 @@ mkdir -p ~/hillstone-docker
 ```
 
 2. 在 `~/hillstone-docker` 下写 `compose.yaml` 和 `.env`
+   - 推荐直接从仓库示例复制：
+   - `cp docker/hillstone-scvpn/compose.yaml.example ~/hillstone-docker/compose.yaml`
+   - `cp docker/hillstone-scvpn/.env.example ~/hillstone-docker/.env`
 3. 编辑 `profiles.yaml`，确认 `hillstone` 指向：
 
 - `compose_project_dir: ~/hillstone-docker`
@@ -890,6 +905,8 @@ mkdir -p ~/hillstone-docker
 - `compose_env_file: ~/hillstone-docker/.env`
 - `connect.socks_proxy_host: 127.0.0.1`
 - `connect.socks_proxy_port: 1081`
+
+同样，`connect.socks_proxy_host` 是本机 AutoSimLab 用来连代理的地址；如果你想让别的设备通过 WireGuard / 局域网复用这个 socks5，远端客户端应该填服务机的可达 IP，而不是把这里改成 `0.0.0.0`。
 
 #### 第 5 步：补 SSH alias
 
@@ -1154,6 +1171,8 @@ easyconnect:
     socks_proxy_host: 127.0.0.1
     socks_proxy_port: 1080
 ```
+
+这里的 `connect.socks_proxy_host: 127.0.0.1` 仍然是“本机 AutoSimLab 自己连本机代理”的地址；示例 compose 的监听地址已经改成默认绑定所有网卡。如果另一台设备要复用这个代理，请让远端客户端直接填服务机的可达 IP，优先推荐 WireGuard IP。
 
 4. 把相关 target 使用的 `ssh_alias` 改成通过本地 `127.0.0.1:1080` 的 socks5 出站。
 5. 运行：
