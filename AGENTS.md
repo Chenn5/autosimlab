@@ -24,9 +24,11 @@
   - machine bundles carry only host-side source state; container-generated files under `runtime/` such as `container-ssh/config`, `container-config/net`, and router config are regenerated after restore by the container rebuild path
   - repo-only bootstrap remains supported: a new machine can clone the repo, run `deploy_mac.command`, copy sample YAML into `~/Library/Application Support/autosimlab/config/net`, and then hand-fill VPN / target / SSH settings until `autosimlab-net doctor`, `ensure`, and `resources` all pass for at least one target
   - containerized core deployment now has a first-pass `Dockerfile` / `compose.yaml` path, plus `external_proxy` and `router_proxy` backends for environments where VPN / route selection is managed outside the AutoSimLab process
-  - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container`, and the common helper flow is `prepare -> up -> ps/smoke -> down`
+  - container deployment is intended to live alongside the original local-dev flow, not replace it; the repo now also includes `scripts/autosimlab-container`, and the common helper flow is `prepare -> build -> up -> ps/smoke -> down`
+  - `autosimlab-container build` regenerates container-only config / router / SSH assets from the current machine, then rebuilds the `autosimlab-core` image without starting the compose stack
   - `autosimlab-container up` regenerates container-only config / router / SSH assets from the current machine, then starts the compose stack plus a background `watch-session` helper so managed host VPN profiles can close again when the container dashboard session goes idle
   - `autosimlab-container up --build` now defaults to the verified `ghcr.io/astral-sh/uv:python3.12-trixie-slim` base image, while `--base-image <image>` remains the escape hatch for explicit overrides
+  - `AutoSimLab Container Rebuild.command` now wraps the rebuild-only `autosimlab-container build` path; `AutoSimLab Container.command` and `AutoSimLab Container Remote Access.command` own container startup
   - the container launcher set now also includes a remote-access `.command` wrapper that starts the compose stack without opening a local browser and prints desktop `/` plus mobile `/mobile` remote URLs
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher now prints local `127.0.0.1` plus current LAN IPv4 URLs by default, and exposes both desktop `/` and mobile `/mobile` dashboard routes
@@ -118,6 +120,8 @@ Useful commands:
 - `python3 scripts/autosimlab worker --once`
 - `python3 scripts/autosimlab worker --interval <seconds>`
 - `python3 scripts/autosimlab-container prepare`
+- `python3 scripts/autosimlab-container build`
+- `python3 scripts/autosimlab-container build --base-image <image>`
 - `python3 scripts/autosimlab-container up`
 - `python3 scripts/autosimlab-container up --build --dashboard-port <port>`
 - `python3 scripts/autosimlab-container up --build --base-image <image>`

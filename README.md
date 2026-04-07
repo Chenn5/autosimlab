@@ -405,6 +405,7 @@ docker compose --profile router up -d
 
 ```bash
 python3 scripts/autosimlab-container prepare
+python3 scripts/autosimlab-container build
 python3 scripts/autosimlab-container up
 python3 scripts/autosimlab-container ps
 python3 scripts/autosimlab-container smoke zstu_grjin zstu_zqjiang gengzi
@@ -420,7 +421,7 @@ python3 scripts/autosimlab-container down
 ./Stop AutoSimLab Container.command
 ```
 
-这两个 launcher 会优先复用仓库里的 `.venv`；如果没有合适的开发虚拟环境，会自动在仓库根目录创建一个独立的 `.container-venv`，只安装容器部署入口需要的最小 Python 依赖，不影响你原来的开发环境。
+这三个 launcher 会优先复用仓库里的 `.venv`；如果没有合适的开发虚拟环境，会自动在仓库根目录创建一个独立的 `.container-venv`，只安装容器部署入口需要的最小 Python 依赖，不影响你原来的开发环境。
 
 推荐用法是：
 
@@ -432,9 +433,11 @@ python3 scripts/autosimlab-container down
   - 启动 docker 版 dashboard，但不在本机自动打开浏览器，并打印桌面版 `/` 与移动版 `/mobile` 远程访问地址
 - 代码或依赖更新后重建
   - `./AutoSimLab Container Rebuild.command`
-  - 等价于 `python3 scripts/autosimlab-container up --build`
+  - 等价于 `python3 scripts/autosimlab-container build`
+  - 只重建 `autosimlab-core`，不启动容器，也不打开网页
+  - 重建完成后，再按需运行 `./AutoSimLab Container.command` 或 `./AutoSimLab Container Remote Access.command`
 
-`up --build` 默认会使用已经验证过可构建的 GHCR Python 基底：
+`build` 与 `up --build` 默认都会使用已经验证过可构建的 GHCR Python 基底：
 
 ```text
 ghcr.io/astral-sh/uv:python3.12-trixie-slim
@@ -446,7 +449,6 @@ ghcr.io/astral-sh/uv:python3.12-trixie-slim
 HTTP_PROXY=http://127.0.0.1:1082 \
 HTTPS_PROXY=http://127.0.0.1:1082 \
 ALL_PROXY=socks5://127.0.0.1:1082 \
-AUTOSIMLAB_CONTAINER_NO_OPEN=1 \
 './AutoSimLab Container Rebuild.command'
 ```
 
@@ -455,17 +457,17 @@ AUTOSIMLAB_CONTAINER_NO_OPEN=1 \
 如果你以后想切回别的基础镜像，仍然可以显式覆盖：
 
 ```bash
-python3 scripts/autosimlab-container up --build --base-image <your-image>
+python3 scripts/autosimlab-container build --base-image <your-image>
 ```
 
-这些命令会做几件事：
+容器 build / up 流程会做几件事：
 
 - 从本机 `~/Library/Application Support/autosimlab/config/net/` 生成容器专用配置
 - 自动去掉容器里不兼容的 SSH 选项
 - 自动生成 router 规则
 - 把 `easyconnect` / `hillstone` 相关 HPC target 切到容器专用的 `router_proxy`
 - 保持宿主机原来的 AutoSimLab 配置不变
-- 在主机侧启动一个 session watcher
+- `up` 时会在主机侧启动一个 session watcher
   - 容器项目启动时会先自动拉起 `easyconnect` / `hillstone`
   - 网页关闭并空闲约 10 分钟后自动关闭这两个 VPN 容器
   - 再次打开网页、heartbeat 恢复后会再次拉起它们
@@ -495,7 +497,7 @@ python3 scripts/autosimlab-container up --build --base-image <your-image>
 并自动执行：
 
 - `./deploy_mac.command --run-doctor`
-- `./AutoSimLab Container Rebuild.command`
+- 按需重建 `autosimlab-core` 并启动 `./AutoSimLab Container.command`
 
 这条迁移路径不会替换你的本地开发方式；它只是把容器部署相关的 config、router、VPN compose 和 SSH 环境一起恢复出来。
 
@@ -741,7 +743,7 @@ cd autosimlab
 并自动执行：
 
 - `./deploy_mac.command --run-doctor`
-- `./AutoSimLab Container Rebuild.command`
+- 按需重建 `autosimlab-core` 并启动 `./AutoSimLab Container.command`
 
 ### 推荐：分发预构建 `autosimlab-core`
 
@@ -958,12 +960,11 @@ python3 scripts/autosimlab dashboard-session --open
 容器版：
 
 ```bash
-./AutoSimLab Container Rebuild.command
+./AutoSimLab Container.command
 ```
 
 打开：
 
-- [http://localhost:8787](http://localhost:8787) 或
 - [http://localhost:8878](http://localhost:8878)
 
 #### 第 9 步：补第二个 target / 第二个 VPN
@@ -1017,6 +1018,7 @@ python3 scripts/autosimlab dashboard-session --open
 ```bash
 git pull --ff-only
 ./AutoSimLab Container Rebuild.command
+./AutoSimLab Container.command
 ```
 
 适用场景：
@@ -1047,6 +1049,7 @@ git pull --ff-only
 - 更新 `~/Library/Application Support/autosimlab/config/net/*.yaml`
 - 或恢复新的 machine bundle / config archive
 - 然后运行 `./AutoSimLab Container Rebuild.command`
+- 如果要把服务重新拉起来，再运行 `./AutoSimLab Container.command`
 
 如果你还想顺手跑一遍网络检查并重启后台 worker：
 

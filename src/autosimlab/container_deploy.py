@@ -549,7 +549,7 @@ def watch_session(*, dashboard_port: int, poll_interval_seconds: float = 5.0) ->
 def compose_up(*, build: bool, dashboard_port: int, include_worker: bool, include_router: bool, base_image: str | None = None) -> None:
     env = _compose_env(dashboard_port=dashboard_port, base_image=base_image)
     if build:
-        _run(["docker", "compose", "build", "autosimlab-core"], env=env)
+        compose_build(dashboard_port=dashboard_port, base_image=base_image)
     cmd = ["docker", "compose"]
     if include_router:
         cmd.extend(["--profile", "router"])
@@ -561,6 +561,11 @@ def compose_up(*, build: bool, dashboard_port: int, include_worker: bool, includ
     _run(cmd, env=env)
     start_host_vpn_profiles()
     start_session_watcher(dashboard_port=dashboard_port)
+
+
+def compose_build(*, dashboard_port: int, base_image: str | None = None) -> None:
+    env = _compose_env(dashboard_port=dashboard_port, base_image=base_image)
+    _run(["docker", "compose", "build", "autosimlab-core"], env=env)
 
 
 def compose_down(*, dashboard_port: int) -> None:
@@ -659,6 +664,12 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--source-config-root", type=Path, default=None)
     prepare.add_argument("--source-ssh-config", type=Path, default=None)
 
+    build = subparsers.add_parser("build")
+    build.add_argument("--source-config-root", type=Path, default=None)
+    build.add_argument("--source-ssh-config", type=Path, default=None)
+    build.add_argument("--dashboard-port", type=int, default=DEFAULT_DASHBOARD_PORT)
+    build.add_argument("--base-image", default=None)
+
     up = subparsers.add_parser("up")
     up.add_argument("--source-config-root", type=Path, default=None)
     up.add_argument("--source-ssh-config", type=Path, default=None)
@@ -712,6 +723,18 @@ def main(argv: list[str] | None = None) -> int:
             dashboard_port=args.dashboard_port,
             include_worker=not args.no_worker,
             include_router=not args.no_router,
+            base_image=args.base_image,
+        )
+        return 0
+
+    if args.command == "build":
+        assets = prepare_container_assets(
+            source_config_root=args.source_config_root,
+            source_ssh_config=args.source_ssh_config,
+        )
+        print(f"Prepared container deployment assets for: {', '.join(assets.switched_targets) or '-'}")
+        compose_build(
+            dashboard_port=args.dashboard_port,
             base_image=args.base_image,
         )
         return 0

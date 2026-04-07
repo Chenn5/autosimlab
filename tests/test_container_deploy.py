@@ -206,6 +206,41 @@ def test_compose_up_starts_host_vpn_profiles(monkeypatch) -> None:
     assert ("watcher", 8878) in events
 
 
+def test_compose_build_only_runs_docker_build(monkeypatch) -> None:
+    events: list[tuple[str, object]] = []
+
+    monkeypatch.setattr(container_deploy, "_compose_env", lambda **kwargs: {"TEST": "1"})
+    monkeypatch.setattr(
+        container_deploy,
+        "_run",
+        lambda cmd, **kwargs: events.append(("run", tuple(cmd))),
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "start_host_vpn_profiles",
+        lambda **kwargs: events.append(("start-vpn", None)) or [],
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "start_session_watcher",
+        lambda **kwargs: events.append(("watcher", kwargs.get("dashboard_port"))) or True,
+    )
+
+    container_deploy.compose_build(dashboard_port=8878, base_image="custom-image")
+
+    assert events == [("run", ("docker", "compose", "build", "autosimlab-core"))]
+
+
+def test_build_parser_accepts_build_command() -> None:
+    parser = container_deploy.build_parser()
+
+    args = parser.parse_args(["build", "--dashboard-port", "9999", "--base-image", "custom-image"])
+
+    assert args.command == "build"
+    assert args.dashboard_port == 9999
+    assert args.base_image == "custom-image"
+
+
 def test_safe_start_host_vpn_profiles_handles_errors(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         container_deploy,

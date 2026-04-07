@@ -303,7 +303,7 @@ PY
 
 print_container_rebuild_help() {
   printf '\n' >&2
-  warn "AutoSimLab container startup did not complete."
+  warn "AutoSimLab container rebuild did not complete."
   warn "If the failure above is a Docker Hub / base-image pull problem, use one of these recovery paths:"
   printf '  1. On the source machine, export a prebuilt image:\n' >&2
   printf '     ./export_autosimlab_core_image.command\n' >&2
@@ -317,6 +317,10 @@ print_container_rebuild_help() {
 
 start_container_stack_without_rebuild() {
   AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container.command"
+}
+
+rebuild_container_image() {
+  AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container Rebuild.command"
 }
 
 rebuild_container_stack() {
@@ -337,10 +341,14 @@ rebuild_container_stack() {
     return 0
   fi
 
-  say "Rebuilding AutoSimLab container stack"
-  if ! AUTOSIMLAB_CONTAINER_NO_OPEN=1 "$ROOT/AutoSimLab Container Rebuild.command"; then
+  say "Rebuilding AutoSimLab container image"
+  if ! rebuild_container_image; then
     print_container_rebuild_help
-    die "Unable to rebuild the AutoSimLab container stack."
+    die "Unable to rebuild the AutoSimLab container image."
+  fi
+  say "Starting AutoSimLab container stack from the rebuilt image"
+  if ! start_container_stack_without_rebuild; then
+    die "Unable to start the AutoSimLab container stack from the rebuilt image."
   fi
 }
 
@@ -383,6 +391,7 @@ main() {
     printf '  Container start: completed from prebuilt image archive\n'
   else
     printf '  Container rebuild: completed\n'
+    printf '  Container start: completed from rebuilt image\n'
   fi
   printf '\nPost-restore container verification:\n'
   printf "  docker exec autosimlab-core sh -lc 'ssh -G gengzi >/dev/null && echo SSH_CONFIG_OK'\n"
