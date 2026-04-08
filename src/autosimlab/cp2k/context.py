@@ -6,6 +6,24 @@ from .models import PreparedStructure, RenderContext, RestartRenderOptions, Task
 
 
 _AIMD_TASK_IDS = {"aimd_nvt_gamma", "aimd_npt_i_gamma"}
+_EXPLICIT_KPOINT_TASK_IDS = {
+    "sp_periodic_kpoints_smearing",
+    "geo_opt_slab_xy",
+    "band_structure_kpath",
+    "geo_opt_crystal_kpoints",
+    "cell_opt_crystal_kpoints",
+}
+
+
+def default_qs_extrapolation_settings(
+    task_id: str,
+    *,
+    structure: PreparedStructure | None = None,
+) -> tuple[str, int | str]:
+    uses_explicit_kpoints = bool(structure and structure.needs_kpoints) or str(task_id or "").strip() in _EXPLICIT_KPOINT_TASK_IDS
+    if uses_explicit_kpoints:
+        return "USE_GUESS", ""
+    return "ASPC", 3
 
 
 def build_render_context(
@@ -18,6 +36,12 @@ def build_render_context(
 ) -> RenderContext:
     normalized_params = {str(key).upper(): _normalize_template_value(value) for key, value in (params or {}).items()}
     normalized_extra = {str(key).upper(): _normalize_template_value(value) for key, value in (extra_context or {}).items()}
+    default_qs_extrapolation, _ = default_qs_extrapolation_settings(task_spec.task_id, structure=structure)
+    resolved_qs_extrapolation = normalized_params.get("QS_EXTRAPOLATION", default_qs_extrapolation)
+    resolved_qs_extrapolation_order = normalized_params.get(
+        "QS_EXTRAPOLATION_ORDER",
+        3 if str(resolved_qs_extrapolation or "").strip().upper() in {"ASPC", "PS"} else "",
+    )
 
     project = _normalize_project_name(normalized_params.get("PROJECT"), default=task_spec.task_id)
     periodicity = str(
@@ -36,8 +60,8 @@ def build_render_context(
         "PERIODICITY": periodicity,
         "POISSON_SOLVER": normalized_params.get("POISSON_SOLVER", default_poisson_solver_for_periodicity(periodicity)),
         "EPS_DEFAULT": normalized_params.get("EPS_DEFAULT", "1.0E-10"),
-        "QS_EXTRAPOLATION": normalized_params.get("QS_EXTRAPOLATION", "ASPC"),
-        "QS_EXTRAPOLATION_ORDER": normalized_params.get("QS_EXTRAPOLATION_ORDER", 3),
+        "QS_EXTRAPOLATION": resolved_qs_extrapolation,
+        "QS_EXTRAPOLATION_ORDER": resolved_qs_extrapolation_order,
         "WFN_RESTART_FILE_NAME": normalized_params.get("WFN_RESTART_FILE_NAME", f"{project}.wfn"),
         "WFN_RESTART_LINE_OPTIONAL": normalized_params.get(
             "WFN_RESTART_LINE_OPTIONAL",

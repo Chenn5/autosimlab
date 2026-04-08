@@ -219,6 +219,8 @@ def test_preview_from_cif_builds_band_path_block(tmp_path: Path) -> None:
 
     assert "&KPOINT_SET" in preview.rendered_input
     assert "SPECIAL_POINT" in preview.rendered_input
+    assert "EXTRAPOLATION USE_GUESS" in preview.rendered_input
+    assert "EXTRAPOLATION_ORDER" not in preview.rendered_input
     assert preview.structure_summary["band_segments"] >= 1
     assert preview.structure_summary["suggested_k_mesh"]
 
@@ -313,6 +315,12 @@ def test_preview_from_cif_uses_task_tiered_kmesh_recommendations(tmp_path: Path)
     assert relax_preview.structure_summary["suggested_k_mesh"] == "4 x 4 x 4"
     assert smearing_preview.structure_summary["suggested_k_mesh"] == "5 x 5 x 5"
     assert band_preview.structure_summary["suggested_k_mesh"] == "6 x 6 x 6"
+    assert "EXTRAPOLATION USE_GUESS" in relax_preview.rendered_input
+    assert "EXTRAPOLATION_ORDER" not in relax_preview.rendered_input
+    assert "EXTRAPOLATION USE_GUESS" in smearing_preview.rendered_input
+    assert "EXTRAPOLATION_ORDER" not in smearing_preview.rendered_input
+    assert "EXTRAPOLATION USE_GUESS" in band_preview.rendered_input
+    assert "EXTRAPOLATION_ORDER" not in band_preview.rendered_input
 
 
 def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: Path) -> None:
@@ -333,6 +341,7 @@ def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: 
     assert preview.parameter_values["OT_MINIMIZER"] == "DIIS"
     assert preview.parameter_values["OT_LINESEARCH"] == "2PNT"
     assert "EPS_DEFAULT 1.0E-12" in preview.rendered_input
+    assert "EXTRAPOLATION ASPC" in preview.rendered_input
     assert "TYPE CSVR" in preview.rendered_input
     assert "&CSVR" in preview.rendered_input
 

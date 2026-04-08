@@ -443,13 +443,15 @@ python3 scripts/autosimlab-container down
   - 只重建 `autosimlab-core`，不启动容器，也不打开网页
   - 重建完成后，再按需运行 `./AutoSimLab Container.command` 或 `./AutoSimLab Container Remote Access.command`
 
-`build` 与 `up --build` 默认都会使用已经验证过可构建的 GHCR Python 基底：
+`build` 与 `up --build` 默认都会优先使用已经验证过可构建的 GHCR Python 基底：
 
 ```text
 ghcr.io/astral-sh/uv:python3.12-trixie-slim
 ```
 
-如果构建机访问 Debian / Docker Hub 较慢，可以在执行 `Container Rebuild.command` 前显式透传代理：
+如果这台机器临时拉不到 GHCR manifest，构建流程现在会自动回退到兼容的 `python:3.12-slim-bookworm`；如果你想固定使用别的基底，仍然可以显式传 `--base-image`。
+
+如果构建机访问 GHCR / Debian / Docker Hub 较慢，可以在执行 `Container Rebuild.command` 前显式透传代理：
 
 ```bash
 HTTP_PROXY=http://127.0.0.1:1082 \

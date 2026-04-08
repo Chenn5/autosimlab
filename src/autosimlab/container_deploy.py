@@ -31,6 +31,7 @@ CONTAINER_DATA_ROOT = RUNTIME_ROOT / "container-data"
 CONTAINER_SSH_SOURCE_DIR = Path("/home/autosimlab/.ssh-host")
 DEFAULT_DASHBOARD_PORT = 8878
 DEFAULT_BASE_IMAGE = "ghcr.io/astral-sh/uv:python3.12-trixie-slim"
+FALLBACK_BASE_IMAGES = ("python:3.12-slim-bookworm",)
 DEFAULT_IDLE_TIMEOUT_SECONDS = 600.0
 SESSION_WATCHER_PID_PATH = RUNTIME_ROOT / "container-session-watcher.pid"
 SESSION_WATCHER_LOG_PATH = RUNTIME_ROOT / "container-session-watcher.log"
@@ -343,6 +344,53 @@ def _run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = Tru
     return subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL, text=True, check=check)
 
 
+def _docker_manifest_available(image: str, *, env: dict[str, str] | None = None, attempts: int = 3) -> tuple[bool, str]:
+    last_error = ""
+    for attempt in range(1, attempts + 1):
+        result = subprocess.run(
+            ["docker", "manifest", "inspect", image],
+            cwd=REPO_ROOT,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode == 0:
+            return True, ""
+        last_error = (result.stderr or result.stdout or f"docker manifest inspect exited {result.returncode}").strip()
+        if attempt < attempts:
+            time.sleep(float(attempt))
+    return False, last_error
+
+
+def _resolve_build_base_image(*, requested_base_image: str | None, env: dict[str, str]) -> str:
+    explicit_request = str(requested_base_image or "").strip()
+    candidates = [explicit_request] if explicit_request else [DEFAULT_BASE_IMAGE, *FALLBACK_BASE_IMAGES]
+    failures: list[str] = []
+    for index, image in enumerate(candidates):
+        ok, reason = _docker_manifest_available(image, env=env)
+        if ok:
+            if not explicit_request and index > 0:
+                print(
+                    f"[autosimlab-container] Default base image {DEFAULT_BASE_IMAGE} is currently unavailable; "
+                    f"falling back to {image}.",
+                    flush=True,
+                )
+            return image
+        failures.append(f"{image}: {reason or 'unavailable'}")
+    if explicit_request:
+        raise RuntimeError(
+            "Could not reach the requested container base image "
+            f"{explicit_request}. Try again, set HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, or choose a different --base-image."
+        )
+    tried = "; ".join(failures)
+    raise RuntimeError(
+        "Could not reach any supported container base image. "
+        f"Tried {tried}. Set HTTP_PROXY/HTTPS_PROXY/ALL_PROXY or pass --base-image <image>."
+    )
+
+
 def _safe_start_host_vpn_profiles() -> bool:
     try:
         actions = start_host_vpn_profiles()
@@ -564,7 +612,12 @@ def compose_up(*, build: bool, dashboard_port: int, include_worker: bool, includ
 
 
 def compose_build(*, dashboard_port: int, base_image: str | None = None) -> None:
-    env = _compose_env(dashboard_port=dashboard_port, base_image=base_image)
+    explicit_base_image = str(base_image or os.environ.get("AUTOSIMLAB_BASE_IMAGE") or "").strip() or None
+    env = _compose_env(dashboard_port=dashboard_port, base_image=explicit_base_image)
+    env["AUTOSIMLAB_BASE_IMAGE"] = _resolve_build_base_image(
+        requested_base_image=explicit_base_image,
+        env=env,
+    )
     _run(["docker", "compose", "build", "autosimlab-core"], env=env)
 
 

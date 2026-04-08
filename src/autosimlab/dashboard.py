@@ -59,6 +59,7 @@ from .monitoring import (
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
 from .system import app_data_root, dumps_json
+from .cp2k.context import default_qs_extrapolation_settings
 import yaml
 
 
@@ -849,6 +850,7 @@ class DashboardService:
         spec = self._cp2k_repo.get_task_spec(task_id)
         template_path = self._cp2k_repo.get_template_path(task_id)
         placeholders = sorted(set(re.findall(r"\{\{\s*([A-Z0-9_]+)\s*\}\}", template_path.read_text(encoding="utf-8"))))
+        qs_extrapolation, qs_extrapolation_order = default_qs_extrapolation_settings(task_id)
         defaults = {
             "PROJECT": task_id,
             "PRINT_LEVEL": "LOW",
@@ -858,8 +860,6 @@ class DashboardService:
             "SCF_GUESS": "RESTART",
             "PERIODICITY": "XYZ",
             "POISSON_SOLVER": "PERIODIC",
-            "QS_EXTRAPOLATION": "ASPC",
-            "QS_EXTRAPOLATION_ORDER": 3,
             "WFN_RESTART_FILE_NAME": f"{task_id}.wfn",
             "OT_MINIMIZER": "DIIS",
             "OT_PRECONDITIONER": "FULL_ALL",
@@ -869,6 +869,10 @@ class DashboardService:
             "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {task_id}.wfn",
             "VDW_BLOCK_OPTIONAL": '""',
         }
+        if qs_extrapolation:
+            defaults["QS_EXTRAPOLATION"] = qs_extrapolation
+        if qs_extrapolation_order != "":
+            defaults["QS_EXTRAPOLATION_ORDER"] = qs_extrapolation_order
         block_defaults = {
             "CELL_BLOCK_FROM_CIF": "|\n  ABC 10.0 10.0 10.0",
             "CELL_BLOCK_FROM_CIF_WITH_VACUUM": "|\n  ABC 10.0 10.0 25.0",
@@ -881,6 +885,8 @@ class DashboardService:
         }
         lines: list[str] = []
         for name in placeholders:
+            if name in {"QS_EXTRAPOLATION", "QS_EXTRAPOLATION_ORDER"} and name not in defaults:
+                continue
             if name in defaults:
                 lines.append(f"{name}: {defaults[name]}")
             elif name in block_defaults:
@@ -927,6 +933,7 @@ class DashboardService:
             )
             return context.as_template_context()
         normalized = dict(payload)
+        qs_extrapolation, _ = default_qs_extrapolation_settings(task_id)
         project = str(normalized.get("PROJECT") or task_id).strip() or task_id
         periodicity = str(normalized.get("PERIODICITY") or "XYZ").strip().upper() or "XYZ"
         normalized.setdefault("PROJECT", project)
@@ -935,8 +942,11 @@ class DashboardService:
         normalized.setdefault("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS")
         normalized.setdefault("PERIODICITY", periodicity)
         normalized.setdefault("POISSON_SOLVER", default_poisson_solver_for_periodicity(periodicity))
-        normalized.setdefault("QS_EXTRAPOLATION", "ASPC")
-        normalized.setdefault("QS_EXTRAPOLATION_ORDER", 3)
+        normalized.setdefault("QS_EXTRAPOLATION", qs_extrapolation)
+        normalized.setdefault(
+            "QS_EXTRAPOLATION_ORDER",
+            3 if str(normalized.get("QS_EXTRAPOLATION") or "").strip().upper() in {"ASPC", "PS"} else "",
+        )
         normalized.setdefault("WFN_RESTART_FILE_NAME", f"{project}.wfn")
         if not str(normalized.get("WFN_RESTART_LINE_OPTIONAL") or "").strip():
             normalized["WFN_RESTART_LINE_OPTIONAL"] = f"WFN_RESTART_FILE_NAME {normalized['WFN_RESTART_FILE_NAME']}"

@@ -137,6 +137,38 @@ def test_compose_env_keeps_explicit_base_image(monkeypatch) -> None:
     assert env["AUTOSIMLAB_BASE_IMAGE"] == "arg-image"
 
 
+def test_resolve_build_base_image_prefers_default_when_available(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fake_manifest(image: str, *, env, attempts: int = 3) -> tuple[bool, str]:
+        calls.append(image)
+        return True, ""
+
+    monkeypatch.setattr(container_deploy, "_docker_manifest_available", fake_manifest)
+
+    resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
+
+    assert resolved == container_deploy.DEFAULT_BASE_IMAGE
+    assert calls == [container_deploy.DEFAULT_BASE_IMAGE]
+
+
+def test_resolve_build_base_image_falls_back_when_default_unavailable(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fake_manifest(image: str, *, env, attempts: int = 3) -> tuple[bool, str]:
+        calls.append(image)
+        if image == container_deploy.DEFAULT_BASE_IMAGE:
+            return False, "EOF"
+        return True, ""
+
+    monkeypatch.setattr(container_deploy, "_docker_manifest_available", fake_manifest)
+
+    resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
+
+    assert resolved == container_deploy.FALLBACK_BASE_IMAGES[0]
+    assert calls == [container_deploy.DEFAULT_BASE_IMAGE, container_deploy.FALLBACK_BASE_IMAGES[0]]
+
+
 def test_managed_host_vpn_profiles_reads_only_supported_hpc_profiles(tmp_path: Path) -> None:
     source_root = tmp_path / "source"
     source_root.mkdir(parents=True, exist_ok=True)
@@ -212,8 +244,13 @@ def test_compose_build_only_runs_docker_build(monkeypatch) -> None:
     monkeypatch.setattr(container_deploy, "_compose_env", lambda **kwargs: {"TEST": "1"})
     monkeypatch.setattr(
         container_deploy,
+        "_resolve_build_base_image",
+        lambda **kwargs: "resolved-image",
+    )
+    monkeypatch.setattr(
+        container_deploy,
         "_run",
-        lambda cmd, **kwargs: events.append(("run", tuple(cmd))),
+        lambda cmd, **kwargs: events.append(("run", tuple(cmd), kwargs.get("env", {}).get("AUTOSIMLAB_BASE_IMAGE"))),
     )
     monkeypatch.setattr(
         container_deploy,
@@ -228,7 +265,7 @@ def test_compose_build_only_runs_docker_build(monkeypatch) -> None:
 
     container_deploy.compose_build(dashboard_port=8878, base_image="custom-image")
 
-    assert events == [("run", ("docker", "compose", "build", "autosimlab-core"))]
+    assert events == [("run", ("docker", "compose", "build", "autosimlab-core"), "resolved-image")]
 
 
 def test_build_parser_accepts_build_command() -> None:

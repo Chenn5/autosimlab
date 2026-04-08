@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from ..job_templates import render_generated_script
-from .context import build_render_context, default_poisson_solver_for_periodicity
+from .context import build_render_context, default_poisson_solver_for_periodicity, default_qs_extrapolation_settings
 from .models import PreparedStructure
 from .rendering import Cp2kRenderService
 from .repository import Cp2kTaskRepository
@@ -543,6 +543,7 @@ def _recommended_parameters_for_task(
 ) -> dict[str, Any]:
     natoms = len(upload.positions)
     periodicity = str(structure_summary.get("periodicity") or "XYZ").strip().upper() or "XYZ"
+    qs_extrapolation, qs_extrapolation_order = default_qs_extrapolation_settings(task_id)
     params: dict[str, Any] = {
         "PROJECT": project,
         "PRINT_LEVEL": "LOW",
@@ -553,12 +554,14 @@ def _recommended_parameters_for_task(
         "POTENTIAL_FILE_LINES": _potential_file_lines(structure_summary.get("potential_files")),
         "VDW_BLOCK_OPTIONAL": "",
         "EPS_DEFAULT": precision_policy["eps_default"],
-        "QS_EXTRAPOLATION": "ASPC",
-        "QS_EXTRAPOLATION_ORDER": 3,
         "WFN_RESTART_FILE_NAME": f"{project}.wfn",
         "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {project}.wfn",
         "POISSON_SOLVER": default_poisson_solver_for_periodicity(periodicity),
     }
+    if qs_extrapolation:
+        params["QS_EXTRAPOLATION"] = qs_extrapolation
+    if qs_extrapolation_order != "":
+        params["QS_EXTRAPOLATION_ORDER"] = qs_extrapolation_order
     params.update(
         _scf_defaults(
             cutoff=precision_policy["cutoff_ry"],
