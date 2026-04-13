@@ -277,6 +277,7 @@ class DashboardService:
             "submission_context": self._submission_context(target),
             "generated_templates": [],
             "cp2k_task_catalog": self._cp2k_task_catalog(target),
+            "cp2k_input_builder": self._cp2k_input_builder(target),
             "monitor_library": monitor_library_payload(
                 [item for item in self.config.targets.values() if item.kind == "hpc"],
                 selected_target_name=target_name,
@@ -313,6 +314,7 @@ class DashboardService:
         payload["submission_context"] = self._submission_context(target, resources)
         payload["generated_templates"] = template_defaults(target, resources)
         payload["cp2k_task_catalog"] = self._cp2k_task_catalog(target)
+        payload["cp2k_input_builder"] = self._cp2k_input_builder(target)
         payload["template_library"] = template_library_payload(
             [item for item in self.config.targets.values() if item.kind == "hpc"],
             selected_target_name=target_name,
@@ -742,6 +744,11 @@ class DashboardService:
             )
         return items
 
+    def _cp2k_input_builder(self, target: Target) -> dict[str, Any]:
+        if "cp2k" not in supported_templates(target.name):
+            return {}
+        return self._cp2k_prepare.builder_catalog()
+
     def preview_cp2k_spec_task(
         self,
         target_name: str,
@@ -756,6 +763,12 @@ class DashboardService:
         walltime: str | None,
         project_name: str | None,
         material_profile: str | None = None,
+        system_profile: str | None = None,
+        task_blueprint: str | None = None,
+        patch_ids: list[str] | None = None,
+        recipe_id: str | None = None,
+        previous_task_blueprint: str | None = None,
+        downstream_goal: str | None = None,
     ) -> dict[str, Any]:
         target = self._submission_target(target_name)
         if "cp2k" not in supported_templates(target_name):
@@ -800,19 +813,45 @@ class DashboardService:
         with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-cp2k-preview-") as (local_dir, _folder_name):
             cif_path = _find_single_upload_with_suffix(local_dir, suffixes=(".cif",))
             try:
-                preview = self._cp2k_prepare.preview_from_cif(
-                    selected_task_id,
-                    cif_path=cif_path,
-                    target_name=target_name,
-                    queue=selected_queue,
-                    ppn=selected_ppn,
-                    walltime=selected_walltime,
-                    project_name=project_name,
-                    job_name=job_name,
-                    material_profile_override=material_profile,
-                    task_intent_override=task_intent,
-                    parameter_overrides=parameter_overrides,
-                )
+                builder_active = any(
+                    str(value or "").strip()
+                    for value in (system_profile, task_blueprint, recipe_id)
+                ) or bool(patch_ids)
+                if builder_active:
+                    preview = self._cp2k_prepare.preview_from_builder(
+                        cif_path=cif_path,
+                        target_name=target_name,
+                        queue=selected_queue,
+                        ppn=selected_ppn,
+                        walltime=selected_walltime,
+                        project_name=project_name,
+                        job_name=job_name,
+                        material_profile_override=material_profile,
+                        task_intent_override=task_intent,
+                        parameter_overrides=parameter_overrides,
+                        system_profile=system_profile,
+                        task_blueprint=task_blueprint,
+                        patch_ids=patch_ids or [],
+                        recipe_id=recipe_id,
+                        previous_task_blueprint=previous_task_blueprint,
+                        downstream_goal=downstream_goal,
+                    )
+                else:
+                    preview = self._cp2k_prepare.preview_from_cif(
+                        selected_task_id,
+                        cif_path=cif_path,
+                        target_name=target_name,
+                        queue=selected_queue,
+                        ppn=selected_ppn,
+                        walltime=selected_walltime,
+                        project_name=project_name,
+                        job_name=job_name,
+                        material_profile_override=material_profile,
+                        task_intent_override=task_intent,
+                        parameter_overrides=parameter_overrides,
+                        previous_task_blueprint=previous_task_blueprint,
+                        downstream_goal=downstream_goal,
+                    )
             except RuntimeError as exc:
                 raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
         try:
@@ -844,6 +883,12 @@ class DashboardService:
             "required_confirmation": preview.required_confirmation,
             "applicability": preview.applicability,
             "parameter_references": preview.parameter_references,
+            "assembly": preview.assembly,
+            "parameter_provenance": preview.parameter_provenance,
+            "derived_profile_summary": preview.derived_profile_summary,
+            "workflow_plan": preview.workflow_plan,
+            "output_bundles": preview.output_bundles,
+            "recommended_params_summary": preview.recommended_params_summary,
         }
 
     def _cp2k_context_template(self, task_id: str) -> str:
@@ -864,10 +909,23 @@ class DashboardService:
             "OT_MINIMIZER": "DIIS",
             "OT_PRECONDITIONER": "FULL_ALL",
             "OT_LINESEARCH": "2PNT",
+            "OPTIMIZER": "LBFGS",
+            "SCF_SMEAR_METHOD": "FERMI_DIRAC",
+            "MIXING_METHOD": "BROYDEN_MIXING",
+            "MIXING_ALPHA": "0.20",
+            "MIXING_BETA": "1.50",
+            "MIXING_NBROYDEN": 8,
+            "OUTER_EPS_SCF": "1.0E-6",
+            "OUTER_MAX_SCF": 10,
             "THERMOSTAT_TYPE": "CSVR",
+            "NOSE_LENGTH": 3,
+            "NOSE_MTS": 2,
+            "NOSE_YOSHIDA": 3,
             "EXT_RESTART_BLOCK_OPTIONAL": '""',
             "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {task_id}.wfn",
             "VDW_BLOCK_OPTIONAL": '""',
+            "SURFACE_DIPOLE_BLOCK_OPTIONAL": '""',
+            "MOTION_CONSTRAINT_BLOCK_OPTIONAL": '""',
         }
         if qs_extrapolation:
             defaults["QS_EXTRAPOLATION"] = qs_extrapolation
@@ -2009,6 +2067,12 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                         task_intent=_first_field(fields, "task_intent"),
                         parameter_overrides=_collect_cp2k_parameter_overrides(fields),
                         material_profile=_first_field(fields, "material_profile"),
+                        system_profile=_first_field(fields, "system_profile"),
+                        task_blueprint=_first_field(fields, "task_blueprint"),
+                        patch_ids=list(fields.get("patch_id") or []),
+                        recipe_id=_first_field(fields, "recipe_id"),
+                        previous_task_blueprint=_first_field(fields, "previous_task_blueprint"),
+                        downstream_goal=_first_field(fields, "downstream_goal"),
                         queue=_first_field(fields, "queue"),
                         job_name=_first_field(fields, "job_name"),
                         ppn=_first_field(fields, "ppn"),

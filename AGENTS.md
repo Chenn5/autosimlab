@@ -10,6 +10,7 @@
   - today the strongest built-out path is the `CP2K` spec-driven chain; `AIMD` is still the most mature live-monitor path, but `geo_opt`/`cell_opt`/`band`/`pdos`/`vibrational` specs now also surface structured progress and health diagnostics
   - CP2K AIMD coverage now includes `aimd_nve_gamma` alongside `aimd_nvt_gamma` and `aimd_npt_i_gamma`
   - CP2K preparation/dashboard defaults now distinguish explicit k-point workflows from gamma-style ones: `sp_periodic_kpoints_smearing` / `geo_opt_slab_xy` / `band_structure_kpath` / `geo_opt_crystal_kpoints` / `cell_opt_crystal_kpoints` default `QS_EXTRAPOLATION` to `USE_GUESS` without `QS_EXTRAPOLATION_ORDER`, while gamma-only and AIMD paths keep `ASPC`
+  - dashboard CP2K spec preview now also has a builder-first route driven by `recipe` / `system_profile` / `task_blueprint` / `patch_ids`, with optional `previous_task_blueprint` and `downstream_goal`; preview resolves the canonical `task_id` and surfaces builder assembly, parameter provenance, derived-profile, workflow-plan, and output-bundle metadata before export/submit
   - current CP2K operator flow is often `prepare-submit -> run create/import-remote -> approve -> poll/worker -> live monitor -> restart/analysis`; CLI-side `run create` / `run import-remote` also support explicit `--input-file` and `--job-name`, and `--input-file` becomes required when a CP2K input dir contains multiple `.inp` files
   - stalled CP2K runs now commonly follow `run retry -> approve --action retry -> poll/worker`; queued retry requests can be revised or withdrawn before approval, including dashboard-side queue/ppn/walltime edits, retry mode changes, restart/WFN selection, and manually confirmed `input.inp` overrides, and submit/retry attempts append `manifest.submission_history` with restart generation and source remote-dir provenance
   - run detail and retry workflows are attempt-aware: the CLI can target a specific attempt via `--attempt-index`, and the dashboard run detail can analyze, delete, and restore local attempts while preserving per-attempt restart/final-sync history
@@ -32,10 +33,13 @@
   - `autosimlab-container build` regenerates container-only config / router / SSH assets from the current machine, then rebuilds the `autosimlab-core` image without starting the compose stack
   - `autosimlab-container up` regenerates container-only config / router / SSH assets from the current machine, then starts the compose stack plus a background `watch-session` helper so managed host VPN profiles can close again when the container dashboard session goes idle
   - `autosimlab-container up --build` now prefers the verified `ghcr.io/astral-sh/uv:python3.12-trixie-slim` base image, but can automatically fall back to `python:3.12-slim-bookworm` when GHCR manifest lookup fails; `--base-image <image>` remains the escape hatch for explicit overrides
+  - container rebuilds now also prefer any locally cached candidate base image before remote manifest probes, and forward standard `PIP_*` mirror/index settings into `AUTOSIMLAB_PIP_*` Docker build args; `AUTOSIMLAB_MANIFEST_INSPECT_TIMEOUT` can stretch the manifest probe timeout on slow networks
   - `AutoSimLab Container Rebuild.command` now wraps the rebuild-only `autosimlab-container build` path; `AutoSimLab Container.command` and `AutoSimLab Container Remote Access.command` own container startup
   - the container launcher set now also includes a remote-access `.command` wrapper that starts the compose stack without opening a local browser and prints desktop `/` plus mobile `/mobile` remote URLs
   - launcher-driven dashboard usage is session-based via `dashboard-session`; the local/remote `.command` wrappers keep the server resident and can close VPN on idle
   - the remote access launcher now prints local `127.0.0.1` plus current LAN IPv4 URLs by default, and exposes both desktop `/` and mobile `/mobile` dashboard routes
+  - launcher wrappers also expose one-off env-var overrides: local testing respects `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT` / `AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY`, while remote access supports `AUTOSIMLAB_MOBILE_PORT` / `AUTOSIMLAB_MOBILE_BIND_HOST` / `AUTOSIMLAB_MOBILE_DISPLAY_HOST` / `AUTOSIMLAB_MOBILE_IDLE_TIMEOUT`
+  - `AutoSimLab Remote Access.command` can run in URL-preview mode via `AUTOSIMLAB_MOBILE_PRINT_ONLY=1`, and container remote access launchers honor `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT` / `AUTOSIMLAB_CONTAINER_DISPLAY_HOST`
   - the dashboard resource-planning panel now centers on a current recommendation plus fallback card, alongside grouped `CPU`/`GPU`/`Mixed` node buckets and per-queue load/member detail for fast dispatch checks
 
 ## Primary Entry Points
@@ -100,6 +104,8 @@ Useful commands:
 - `python3 scripts/autosimlab dashboard-session --open --focus-target <target>`
 - `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-exit`
 - `python3 scripts/autosimlab dashboard-session --open --close-vpn-on-idle --keep-running-on-idle`
+- `AUTOSIMLAB_DASHBOARD_IDLE_TIMEOUT=<seconds> AUTOSIMLAB_TERMINAL_EXIT_VPN_DELAY=<seconds> ./AutoSimLab Local Testing.command`
+- `AUTOSIMLAB_MOBILE_PRINT_ONLY=1 AUTOSIMLAB_MOBILE_PORT=<port> AUTOSIMLAB_MOBILE_DISPLAY_HOST=<host> ./AutoSimLab Remote Access.command`
 - `python3 scripts/autosimlab prepare-submit <target> --open`
 - `python3 scripts/autosimlab prepare-submit <target> --json`
 - `python3 scripts/autosimlab prepare-submit <target> --open --timeout <seconds>`
@@ -128,10 +134,13 @@ Useful commands:
 - `python3 scripts/autosimlab-container prepare`
 - `python3 scripts/autosimlab-container build`
 - `python3 scripts/autosimlab-container build --base-image <image>`
+- `AUTOSIMLAB_MANIFEST_INSPECT_TIMEOUT=<seconds> python3 scripts/autosimlab-container build`
 - `python3 scripts/autosimlab-container up`
 - `python3 scripts/autosimlab-container up --build --dashboard-port <port>`
 - `python3 scripts/autosimlab-container up --build --base-image <image>`
+- `PIP_INDEX_URL=<index_url> PIP_EXTRA_INDEX_URL=<extra_index_url> PIP_TRUSTED_HOST=<host> python3 scripts/autosimlab-container up --build`
 - `python3 scripts/autosimlab-container ps`
+- `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT=<port> AUTOSIMLAB_CONTAINER_DISPLAY_HOST=<host> ./AutoSimLab Container Remote Access.command`
 - `python3 scripts/autosimlab-container smoke [target ...]`
 - `python3 scripts/autosimlab-container watch-session --dashboard-port <port> --poll-interval <seconds>`
 - `python3 scripts/autosimlab-container down`
@@ -179,6 +188,10 @@ Useful commands:
 - `autosimlab_cp2k_codex_pack/`
   - in-repo CP2K task contract pack
   - catalog, task specs, templates, parser contracts, and developer docs live here
+- `autosimlab_cp2k_codex_pack/catalog/input_builder_matrix.yaml`
+  - CP2K builder matrix for system profiles, task blueprints, patches, recipes, and support status
+- `docs/CP2K_BUILDER_MAPPING_V1_DRAFT.md`
+  - working draft for the builder-layer mapping between frontend intent, contract families, and concrete canonical `task_id`
 - `src/netbroker/`
   - compatibility import layer only; keep it thin
 - `config/net/`
@@ -240,6 +253,9 @@ Useful commands:
 - If you change CP2K retry / restart behavior:
   - review `automation.py`, `cp2k/restart.py`, `cp2k/context.py`, `dashboard.py`, and `dashboard_ui.py` together
   - preserve `manifest.submission_history` plus CP2K restart metadata such as `restart_generation`, `resume_mode`, retry source remote dir, selected restart/WFN files, and `manual_input_override`
+- If you change CP2K builder / preparation behavior:
+  - review `autosimlab_cp2k_codex_pack/catalog/input_builder_matrix.yaml`, `cp2k/models.py`, `cp2k/preparation.py`, `dashboard.py`, and `dashboard_ui.py` together
+  - keep builder selection, support-status labels, patch provenance, workflow-plan / output-bundle metadata, and dashboard form wiring consistent
 - If you change dashboard behavior:
   - backend contract lives in `dashboard.py`
   - frontend is a single embedded string in `dashboard_ui.py`
@@ -268,6 +284,7 @@ Minimum implementation checklist:
   - keep the main output naming contract stable as `{PROJECT}.out`
 - Submission / dashboard:
   - ensure the task can be selected or auto-selected from the dashboard CP2K flow
+  - if the task participates in the builder layer, update `autosimlab_cp2k_codex_pack/catalog/input_builder_matrix.yaml` and builder resolution tests together
   - update task-intent / material-profile / task-advice heuristics if the new task changes routing expectations
   - if new parameters should be editable in the parameter override UI, add them there deliberately
 - Monitoring:

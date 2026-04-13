@@ -2318,45 +2318,36 @@ DASHBOARD_HTML = """<!doctype html>
                 <div class="data-card">
                   <div class="form-grid-inner">
                     <div class="form-group">
-                      <span class="form-label">CP2K 任务</span>
+                      <span class="form-label">Builder Recipe</span>
+                      <select id="cp2kRecipeSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">体系母板</span>
+                      <select id="cp2kBuilderSystemSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">任务矩阵</span>
+                      <select id="cp2kBuilderTaskSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">矩阵状态</span>
+                      <div id="cp2kBuilderMatrix" class="submit-result template-preview" style="max-height: 280px; overflow: auto;"></div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">模块补丁</span>
+                      <div id="cp2kBuilderPatchGrid" class="run-import-grid"></div>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">上一步任务（可选）</span>
+                      <select id="cp2kPreviousTaskSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">下游目标（可选）</span>
+                      <select id="cp2kDownstreamGoalSelect" class="input-control"></select>
+                    </div>
+                    <div class="form-group">
+                      <span class="form-label">Resolved Task ID / Advanced Override</span>
                       <select id="cp2kTaskSelect" class="input-control"></select>
-                    </div>
-                    <div class="form-group">
-                      <div class="form-label-row">
-                        <span class="form-label">任务意图</span>
-                        <details class="run-key-help">
-                          <summary aria-label="任务意图说明" title="任务意图说明">!</summary>
-                          <div class="run-key-help-body">当 <code>CP2K 任务</code> 选 <code>Auto</code> 时，这个意图会强烈影响系统推荐的具体 <code>task_id</code>。</div>
-                        </details>
-                      </div>
-                      <select id="cp2kTaskIntentSelect" class="input-control">
-                        <option value="auto">Auto (Use Structure Default)</option>
-                        <option value="relax">Geometry Optimization</option>
-                        <option value="cell_opt">Cell Optimization</option>
-                        <option value="static">Single Point / Static</option>
-                        <option value="band">Band Structure</option>
-                        <option value="dos_pdos">DOS / PDOS</option>
-                        <option value="aimd">AIMD</option>
-                        <option value="vibration">Vibration</option>
-                      </select>
-                    </div>
-                    <div class="form-group">
-                      <div class="form-label-row">
-                        <span class="form-label">材料画像</span>
-                        <details class="run-key-help">
-                          <summary aria-label="材料画像说明" title="材料画像说明">!</summary>
-                          <div class="run-key-help-body">默认按 <code>cif</code> 自动判断；如果你知道体系是金属、小带隙、f 电子强关联等，可以手动改档后重新生成预览。</div>
-                        </details>
-                      </div>
-                      <select id="cp2kMaterialProfileSelect" class="input-control">
-                        <option value="auto">Auto (Recommended)</option>
-                        <option value="molecule_isolated">Molecule / Cluster</option>
-                        <option value="slab_2d">Slab / 2D</option>
-                        <option value="bulk_small_cell_crystal">Bulk Small Cell</option>
-                        <option value="bulk_large_cell_supercell">Bulk Large Cell / Supercell</option>
-                        <option value="metallic_risk">Metallic Risk</option>
-                        <option value="f_element_correlated">f-Element Correlated</option>
-                      </select>
                     </div>
                     <div class="form-group">
                       <div class="form-label-row">
@@ -2409,6 +2400,7 @@ DASHBOARD_HTML = """<!doctype html>
                       <span id="cp2kSpecSubmitStatus" class="status-pill">等待任务选择</span>
                     </div>
                     <div id="cp2kSpecNotes" class="muted" style="font-size: 13px; margin-top: 4px;"></div>
+                    <div id="cp2kPolicySummaryGrid" class="form-grid-inner" style="margin-top: 12px;"></div>
                   </div>
                 </div>
                 <div class="data-card">
@@ -2576,6 +2568,7 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kContextDirty: false,
       cp2kInputDirty: false,
       cp2kPreviewPayload: null,
+      cp2kBuilderPatchIds: [],
       cp2kParameterValues: {},
       cp2kOverridesDirty: false,
       cp2kParsedInputParameters: {},
@@ -2704,9 +2697,14 @@ DASHBOARD_HTML = """<!doctype html>
       tPreviewGrid: document.getElementById("templatePreviewGrid"),
       tSubResult: document.getElementById("templateSubmitResult"),
 
+      cp2kRecipeSelect: document.getElementById("cp2kRecipeSelect"),
+      cp2kBuilderSystemSelect: document.getElementById("cp2kBuilderSystemSelect"),
+      cp2kBuilderTaskSelect: document.getElementById("cp2kBuilderTaskSelect"),
+      cp2kBuilderMatrix: document.getElementById("cp2kBuilderMatrix"),
+      cp2kBuilderPatchGrid: document.getElementById("cp2kBuilderPatchGrid"),
+      cp2kPreviousTaskSelect: document.getElementById("cp2kPreviousTaskSelect"),
+      cp2kDownstreamGoalSelect: document.getElementById("cp2kDownstreamGoalSelect"),
       cp2kTaskSelect: document.getElementById("cp2kTaskSelect"),
-      cp2kTaskIntentSelect: document.getElementById("cp2kTaskIntentSelect"),
-      cp2kMaterialProfileSelect: document.getElementById("cp2kMaterialProfileSelect"),
       cp2kCifInput: document.getElementById("cp2kCifInput"),
       cp2kProjectNameInput: document.getElementById("cp2kProjectNameInput"),
       cp2kJobNameInput: document.getElementById("cp2kJobNameInput"),
@@ -2724,6 +2722,7 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kSpecSubmitButton: document.getElementById("cp2kSpecSubmitButton"),
       cp2kSpecSubmitStatus: document.getElementById("cp2kSpecSubmitStatus"),
       cp2kSpecNotes: document.getElementById("cp2kSpecNotes"),
+      cp2kPolicySummaryGrid: document.getElementById("cp2kPolicySummaryGrid"),
       cp2kSpecPreviewGrid: document.getElementById("cp2kSpecPreviewGrid"),
       cp2kSpecSubmitResult: document.getElementById("cp2kSpecSubmitResult")
     };
@@ -2880,6 +2879,8 @@ DASHBOARD_HTML = """<!doctype html>
       REL_CUTOFF_RY: {label: "Rel Cutoff (Ry)", type: "number", step: "1"},
       EPS_SCF: {label: "EPS_SCF", type: "number", step: "0.000001"},
       MAX_SCF: {label: "MAX_SCF", type: "number", step: "1"},
+      OUTER_EPS_SCF: {label: "OUTER_EPS_SCF", type: "number", step: "0.000001"},
+      OUTER_MAX_SCF: {label: "OUTER_MAX_SCF", type: "number", step: "1"},
       KX: {label: "KX", type: "number", step: "1"},
       KY: {label: "KY", type: "number", step: "1"},
       KZ: {label: "KZ", type: "number", step: "1"},
@@ -2893,6 +2894,10 @@ DASHBOARD_HTML = """<!doctype html>
       THERMO_TIMECON_FS: {label: "Thermo TIMECON (fs)", type: "number", step: "1"},
       BARO_TIMECON_FS: {label: "Baro Tau (fs)", type: "number", step: "1"},
       PRESSURE_BAR: {label: "Pressure (bar)", type: "number", step: "1"},
+      MIXING_METHOD: {label: "MIXING METHOD", type: "text"},
+      MIXING_ALPHA: {label: "MIXING ALPHA", type: "number", step: "0.01"},
+      MIXING_BETA: {label: "MIXING BETA", type: "number", step: "0.01"},
+      MIXING_NBROYDEN: {label: "MIXING NBROYDEN", type: "number", step: "1"},
       OT_MINIMIZER: {label: "OT MINIMIZER", type: "select", options: [{value: "DIIS", label: "DIIS"}, {value: "CG", label: "CG"}]},
       OT_LINESEARCH: {label: "OT LINESEARCH", type: "select", options: [{value: "2PNT", label: "2PNT"}, {value: "3PNT", label: "3PNT"}, {value: "GOLD", label: "GOLD"}]},
       MAX_GEO_ITER: {label: "MAX_GEO_ITER", type: "number", step: "1"},
@@ -2900,9 +2905,10 @@ DASHBOARD_HTML = """<!doctype html>
     };
     const cp2kParameterOrder = [
       "CHARGE", "MULTIPLICITY", "UKS",
-      "CUTOFF_RY", "REL_CUTOFF_RY", "EPS_SCF", "MAX_SCF",
+      "CUTOFF_RY", "REL_CUTOFF_RY", "EPS_SCF", "MAX_SCF", "OUTER_EPS_SCF", "OUTER_MAX_SCF",
       "KX", "KY", "KZ", "ADDED_MOS", "BAND_ADDED_MOS", "ELEC_TEMP_K",
       "MD_STEPS", "TIMESTEP_FS", "TEMPERATURE_K", "THERMOSTAT_TYPE", "THERMO_TIMECON_FS", "PRESSURE_BAR", "BARO_TIMECON_FS",
+      "MIXING_METHOD", "MIXING_ALPHA", "MIXING_BETA", "MIXING_NBROYDEN",
       "OT_MINIMIZER", "OT_LINESEARCH",
       "MAX_GEO_ITER", "MAX_CELL_ITER",
     ];
@@ -2914,6 +2920,8 @@ DASHBOARD_HTML = """<!doctype html>
       REL_CUTOFF_RY: /^\\s*REL_CUTOFF\\s+(.+?)\\s*$/im,
       EPS_SCF: /^\\s*EPS_SCF\\s+(.+?)\\s*$/im,
       MAX_SCF: /^\\s*MAX_SCF\\s+(.+?)\\s*$/im,
+      OUTER_EPS_SCF: /&OUTER_SCF[\\s\\S]*?^\\s*EPS_SCF\\s+(.+?)\\s*$/im,
+      OUTER_MAX_SCF: /&OUTER_SCF[\\s\\S]*?^\\s*MAX_SCF\\s+(.+?)\\s*$/im,
       ADDED_MOS: /^\\s*ADDED_MOS\\s+(.+?)\\s*$/im,
       BAND_ADDED_MOS: /&BAND_STRUCTURE[\\s\\S]*?^\\s*ADDED_MOS\\s+(.+?)\\s*$/im,
       ELEC_TEMP_K: /^\\s*ELECTRONIC_TEMPERATURE\\s+\\[K\\]\\s+(.+?)\\s*$/im,
@@ -2922,6 +2930,10 @@ DASHBOARD_HTML = """<!doctype html>
       TEMPERATURE_K: /^\\s*TEMPERATURE\\s+\\[K\\]\\s+(.+?)\\s*$/im,
       THERMOSTAT_TYPE: /&THERMOSTAT[\\s\\S]*?^\\s*TYPE\\s+(.+?)\\s*$/im,
       PRESSURE_BAR: /^\\s*PRESSURE\\s+\\[bar\\]\\s+(.+?)\\s*$/im,
+      MIXING_METHOD: /&MIXING[\\s\\S]*?^\\s*METHOD\\s+(.+?)\\s*$/im,
+      MIXING_ALPHA: /&MIXING[\\s\\S]*?^\\s*ALPHA\\s+(.+?)\\s*$/im,
+      MIXING_BETA: /&MIXING[\\s\\S]*?^\\s*BETA\\s+(.+?)\\s*$/im,
+      MIXING_NBROYDEN: /&MIXING[\\s\\S]*?^\\s*NBROYDEN\\s+(.+?)\\s*$/im,
       OT_MINIMIZER: /&OT\\s+T[\\s\\S]*?^\\s*MINIMIZER\\s+(.+?)\\s*$/im,
       OT_LINESEARCH: /&OT\\s+T[\\s\\S]*?^\\s*LINESEARCH\\s+(.+?)\\s*$/im,
       MAX_GEO_ITER: /&GEO_OPT[\\s\\S]*?^\\s*MAX_ITER\\s+(.+?)\\s*$/im,
@@ -6927,8 +6939,133 @@ DASHBOARD_HTML = """<!doctype html>
       updateElementHTML(els.tPreviewGrid, pHTML);
     }
 
+    function invalidateCp2kPreview({clearCanonicalTask = false} = {}) {
+      state.cp2kContextDirty = false;
+      state.cp2kInputDirty = false;
+      state.cp2kPreviewPayload = null;
+      state.cp2kParameterValues = {};
+      state.cp2kOverridesDirty = false;
+      state.cp2kParsedInputParameters = {};
+      state.cp2kParameterMismatchKeys = [];
+      if (clearCanonicalTask) state.cp2kTaskDirty = false;
+      els.cp2kInputTextarea.value = "";
+      updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
+    }
+
+    function cp2kBuilderCatalog(payload) {
+      return payload?.cp2k_input_builder || {};
+    }
+
+    function cp2kBuilderStatus(builder, taskId, systemId) {
+      return String(builder?.matrix?.[taskId]?.[systemId] || "planned");
+    }
+
+    function cp2kBuilderStatusBadge(status) {
+      const normalized = String(status || "planned").toLowerCase();
+      const label = ({
+        supported: "Supported",
+        risky: "Use With Care",
+        planned: "Planned",
+        blocked: "Blocked",
+      })[normalized] || "Planned";
+      const color = ({
+        supported: "#1f7a4d",
+        risky: "#9a6b00",
+        planned: "#5f6b85",
+        blocked: "#9a2f2f",
+      })[normalized] || "#5f6b85";
+      return `<span style="display:inline-flex;padding:3px 8px;border-radius:999px;background:${color}22;border:1px solid ${color}66;color:${color};font-size:12px;">${escapeHtml(label)}</span>`;
+    }
+
+    function syncCp2kBuilderPatchSelection() {
+      state.cp2kBuilderPatchIds = Array.from(document.querySelectorAll("[data-cp2k-builder-patch]:checked")).map((el) => String(el.value || ""));
+    }
+
+    function applyCp2kBuilderRecipe(builder, recipeId) {
+      const recipes = builder?.recipes || [];
+      const recipe = recipes.find((item) => String(item.id || "") === String(recipeId || ""));
+      if (!recipe) return;
+      if (els.cp2kBuilderSystemSelect) els.cp2kBuilderSystemSelect.value = String(recipe.system_profile || "");
+      if (els.cp2kBuilderTaskSelect) els.cp2kBuilderTaskSelect.value = String(recipe.task_blueprint || "");
+      state.cp2kBuilderPatchIds = Array.from(new Set(recipe.patch_ids || []));
+    }
+
+    function renderCp2kBuilderPatchGrid(builder, selectedSystemId, selectedTaskId) {
+      const patches = builder?.patches || [];
+      if (!patches.length) {
+        updateElementHTML(els.cp2kBuilderPatchGrid, `<div class="muted">No builder patches configured.</div>`);
+        return;
+      }
+      const systemId = String(selectedSystemId || "");
+      const taskId = String(selectedTaskId || "");
+      const nextSelected = [];
+      const html = patches.map((patch) => {
+        const patchId = String(patch.id || "");
+        let disabled = false;
+        let hint = String(patch.summary || "");
+        if (patchId === "fixed_atoms" && !(taskId.startsWith("md_") || taskId.includes("opt"))) {
+          disabled = true;
+          hint = "Only available for motion workflows.";
+        } else if (patchId === "fixed_atoms" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
+          disabled = true;
+          hint = "Only available for slab/interface systems.";
+        } else if (patchId === "dipole" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
+          disabled = true;
+          hint = "Only available for slab/interface systems.";
+        } else if (patchId === "keep_symmetry" && taskId !== "cell_opt_bulk") {
+          disabled = true;
+          hint = "Only available for bulk cell optimization.";
+        } else if (patchId === "csvr_fast" && !["md_nvt", "md_npt_i"].includes(taskId)) {
+          disabled = true;
+          hint = "Only available for thermostatted AIMD.";
+        }
+        const checked = !disabled && state.cp2kBuilderPatchIds.includes(patchId);
+        if (checked) nextSelected.push(patchId);
+        return `
+          <label class="form-group" style="margin:0; padding:10px; border:1px solid rgba(0,0,0,0.08); border-radius:12px; opacity:${disabled ? "0.55" : "1"};">
+            <div style="display:flex; gap:10px; align-items:flex-start;">
+              <input data-cp2k-builder-patch="1" type="checkbox" value="${escapeHtml(patchId)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
+              <div>
+                <div style="font-weight:600;">${escapeHtml(String(patch.label || patchId))}</div>
+                <div class="muted" style="font-size:12px;">${escapeHtml(hint)}</div>
+              </div>
+            </div>
+          </label>
+        `;
+      }).join("");
+      state.cp2kBuilderPatchIds = nextSelected;
+      updateElementHTML(els.cp2kBuilderPatchGrid, html);
+    }
+
+    function renderCp2kBuilderMatrix(builder, selectedSystemId, selectedTaskId) {
+      const systems = builder?.system_profiles || [];
+      const tasks = builder?.task_blueprints || [];
+      if (!systems.length || !tasks.length) {
+        updateElementHTML(els.cp2kBuilderMatrix, `<div class="muted">No builder matrix configured.</div>`);
+        return;
+      }
+      const head = systems.map((system) => `<th>${escapeHtml(String(system.short_label || system.label || system.id || "-"))}</th>`).join("");
+      const rows = tasks.map((task) => {
+        const row = systems.map((system) => {
+          const status = cp2kBuilderStatus(builder, task.id, system.id);
+          const active = String(selectedSystemId || "") === String(system.id || "") && String(selectedTaskId || "") === String(task.id || "");
+          return `<td style="white-space:nowrap;">
+            <button type="button" class="button small${active ? " primary" : ""}" data-cp2k-matrix-task="${escapeHtml(String(task.id || ""))}" data-cp2k-matrix-system="${escapeHtml(String(system.id || ""))}" style="min-width:96px;" title="${escapeHtml(String(builder?.status_labels?.[status] || status))}">
+              ${escapeHtml(String(({supported:"✓", risky:"△", planned:"…", blocked:"—"})[status] || status))}
+            </button>
+          </td>`;
+        }).join("");
+        return `<tr><th>${escapeHtml(String(task.label || task.id || "-"))}</th>${row}</tr>`;
+      }).join("");
+      updateElementHTML(
+        els.cp2kBuilderMatrix,
+        `<table><thead><tr><th>任务 / 体系</th>${head}</tr></thead><tbody>${rows}</tbody></table>`,
+      );
+    }
+
     function renderCp2kSpecPanel(payload) {
       const { ensure, target, resources, submission_context: sub, cp2k_task_catalog: tasks } = payload;
+      const builder = cp2kBuilderCatalog(payload);
       const disabled = !ensure.ok || !resources || !target.submit_root || !(tasks || []).length;
       const taskOptions = [{label: "Auto (Recommended)", value: "__auto__"}, ...(tasks || []).map(item => ({label: `${item.task_id} · ${item.display_name}`, value: item.task_id}))];
       syncSelectOptions(els.cp2kTaskSelect, taskOptions, "__auto__");
@@ -6936,6 +7073,35 @@ DASHBOARD_HTML = """<!doctype html>
       const preview = state.cp2kPreviewPayload && (selectedTaskValue === "__auto__" || state.cp2kPreviewPayload.task_id === selectedTaskValue)
         ? state.cp2kPreviewPayload
         : null;
+      const recipeOptions = [{label: "None", value: ""}, ...((builder?.recipes || []).map(item => ({label: item.label || item.id, value: item.id})))];
+      const systemOptions = (builder?.system_profiles || []).map(item => ({label: item.label || item.id, value: item.id}));
+      const taskBlueprintOptions = (builder?.task_blueprints || []).map(item => ({label: item.label || item.id, value: item.id}));
+      const previousTaskOptions = [{label: "None", value: "none"}, ...taskBlueprintOptions];
+      const downstreamGoalOptions = (builder?.downstream_goals || []).map(item => ({label: item.label || item.id, value: item.id}));
+      syncSelectOptions(els.cp2kRecipeSelect, recipeOptions);
+      syncSelectOptions(els.cp2kBuilderSystemSelect, systemOptions);
+      syncSelectOptions(els.cp2kBuilderTaskSelect, taskBlueprintOptions);
+      syncSelectOptions(els.cp2kPreviousTaskSelect, previousTaskOptions, "none");
+      syncSelectOptions(els.cp2kDownstreamGoalSelect, downstreamGoalOptions, "none");
+      if ((!els.cp2kBuilderSystemSelect.value || !systemOptions.some(item => item.value === els.cp2kBuilderSystemSelect.value)) && systemOptions.length) {
+        els.cp2kBuilderSystemSelect.value = preview?.assembly?.system_profile || systemOptions[0].value;
+      }
+      if ((!els.cp2kBuilderTaskSelect.value || !taskBlueprintOptions.some(item => item.value === els.cp2kBuilderTaskSelect.value)) && taskBlueprintOptions.length) {
+        const defaultTask = taskBlueprintOptions.find(item => item.value === "geo_opt") || taskBlueprintOptions[0];
+        els.cp2kBuilderTaskSelect.value = preview?.assembly?.task_blueprint || defaultTask.value;
+      }
+      if (!els.cp2kRecipeSelect.value && preview?.assembly?.recipe_id) {
+        els.cp2kRecipeSelect.value = preview.assembly.recipe_id;
+      }
+      if ((!els.cp2kPreviousTaskSelect.value || !previousTaskOptions.some(item => item.value === els.cp2kPreviousTaskSelect.value)) && preview?.workflow_plan?.previous_task_blueprint) {
+        els.cp2kPreviousTaskSelect.value = preview.workflow_plan.previous_task_blueprint;
+      }
+      if ((!els.cp2kDownstreamGoalSelect.value || !downstreamGoalOptions.some(item => item.value === els.cp2kDownstreamGoalSelect.value)) && preview?.workflow_plan?.downstream_goal) {
+        els.cp2kDownstreamGoalSelect.value = preview.workflow_plan.downstream_goal;
+      }
+      if ((!state.cp2kBuilderPatchIds || !state.cp2kBuilderPatchIds.length) && (preview?.assembly?.patch_ids || []).length) {
+        state.cp2kBuilderPatchIds = Array.from(preview.assembly.patch_ids);
+      }
       const resolvedTaskId = selectedTaskValue === "__auto__" ? (preview?.task_id || "") : selectedTaskValue;
       const selectedTask = (tasks || []).find(item => item.task_id === resolvedTaskId) || null;
       const qOpts = resources ? resources.queues.map(q => q.name) : [];
@@ -6945,7 +7111,7 @@ DASHBOARD_HTML = """<!doctype html>
       if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
         els.cp2kQueueSelect.value = fallbackQueue;
       }
-      [els.cp2kTaskSelect, els.cp2kTaskIntentSelect, els.cp2kMaterialProfileSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kExportLocalButton, els.cp2kSpecSubmitButton].forEach(el => {
+      [els.cp2kRecipeSelect, els.cp2kBuilderSystemSelect, els.cp2kBuilderTaskSelect, els.cp2kPreviousTaskSelect, els.cp2kDownstreamGoalSelect, els.cp2kTaskSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kExportLocalButton, els.cp2kSpecSubmitButton].forEach(el => {
         if (el && el.disabled !== disabled) el.disabled = disabled;
       });
       if (disabled) {
@@ -6953,9 +7119,14 @@ DASHBOARD_HTML = """<!doctype html>
         els.cp2kSpecSubmitStatus.className = "status-pill warn";
         updateElementText(els.cp2kSpecNotes, "当前 target 没有开放 spec-driven CP2K 提交。");
         updateElementHTML(els.cp2kSpecPreviewGrid, `<div class="muted">No CP2K task catalog is available for this target.</div>`);
+        updateElementHTML(els.cp2kPolicySummaryGrid, "");
+        updateElementHTML(els.cp2kBuilderMatrix, `<div class="muted">No builder matrix configured.</div>`);
+        updateElementHTML(els.cp2kBuilderPatchGrid, `<div class="muted">No builder patches configured.</div>`);
         updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
         return;
       }
+      renderCp2kBuilderPatchGrid(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value);
+      renderCp2kBuilderMatrix(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value);
       if (!state.cp2kPpnDirty && document.activeElement !== els.cp2kPpnInput) {
         const defaultPpn = queueDefaultPpn(resources, els.cp2kQueueSelect.value, 64);
         if (defaultPpn) els.cp2kPpnInput.value = defaultPpn;
@@ -6969,15 +7140,33 @@ DASHBOARD_HTML = """<!doctype html>
       els.cp2kSpecSubmitStatus.textContent = "等待任务选择";
       els.cp2kSpecSubmitStatus.className = "status-pill";
       const notes = [];
+      const builderStatus = preview?.assembly?.status || cp2kBuilderStatus(builder, els.cp2kBuilderTaskSelect.value, els.cp2kBuilderSystemSelect.value);
+      const builderSystem = (builder?.system_profiles || []).find(item => item.id === (preview?.assembly?.system_profile || els.cp2kBuilderSystemSelect.value));
+      const builderTask = (builder?.task_blueprints || []).find(item => item.id === (preview?.assembly?.task_blueprint || els.cp2kBuilderTaskSelect.value));
+      if (builderTask || builderSystem) {
+        notes.push(`Builder: ${(builderSystem?.label || els.cp2kBuilderSystemSelect.value || "-")} · ${(builderTask?.label || els.cp2kBuilderTaskSelect.value || "-")} · ${(builder?.status_labels?.[builderStatus] || builderStatus)}.`);
+      }
+      if (preview?.assembly?.abstract_contract_family) {
+        notes.push(`Contract: ${preview.assembly.abstract_contract_family}${preview?.assembly?.support_status_label ? ` · ${preview.assembly.support_status_label}` : ""}.`);
+      }
+      if (preview?.assembly?.effective_motherboard && preview?.assembly?.effective_motherboard !== preview?.assembly?.selected_motherboard) {
+        notes.push(`Effective motherboard: ${preview.assembly.effective_motherboard}.`);
+      }
+      if ((preview?.assembly?.patch_ids || state.cp2kBuilderPatchIds || []).length) {
+        notes.push(`Patches: ${(preview?.assembly?.patch_ids || state.cp2kBuilderPatchIds || []).join(", ")}.`);
+      }
+      if (preview?.assembly?.resolved_task_id) notes.push(`Resolved task_id: ${preview.assembly.resolved_task_id}.`);
+      if (preview?.workflow_plan?.restart_mode_label) notes.push(`Workflow: ${preview.workflow_plan.restart_mode_label}.`);
+      if ((preview?.workflow_plan?.inheritance || []).length) notes.push(`Inherit: ${(preview.workflow_plan.inheritance || []).join(", ")}.`);
+      if ((preview?.workflow_plan?.next_steps || []).length) notes.push(`Next: ${(preview.workflow_plan.next_steps || []).map(item => item.task_blueprint).join(" -> ")}.`);
       if (selectedTask?.required_human_confirmation?.length) notes.push(`Required confirmation: ${selectedTask.required_human_confirmation.join(", ")}`);
       if (selectedTask?.applicability?.default_spin_assumption) notes.push(`Spin assumption: ${selectedTask.applicability.default_spin_assumption}`);
       if (cp2kProfile?.recommended_now?.queue) notes.push(`CP2K profile defaults to ${cp2kProfile.recommended_now.queue}.`);
-      if (preview?.material_profile?.label) notes.push(`Material profile: ${preview.material_profile.label}${preview.material_profile.auto_selected ? " (auto)" : " (manual override)"}.`);
+      if (preview?.material_profile?.label) notes.push(`Derived profile: ${preview.material_profile.label}${preview.material_profile.auto_selected ? " (auto)" : ""}.`);
       if (preview?.periodicity_recommendation?.recommended_periodicity) {
         const pbc = preview.periodicity_recommendation;
         notes.push(`PBC recommendation: ${pbc.recommended_periodicity} (applied ${pbc.applied_periodicity}${pbc.matches_applied ? ", matched" : ", differs from current task"}).`);
       }
-      if (preview?.task_selection?.intent_label) notes.push(`Task intent: ${preview.task_selection.intent_label}.`);
       if (preview?.task_selection?.mode === "auto") notes.push(`Auto-selected task: ${preview.task_selection.display_name} (${preview.task_selection.confidence}).`);
       if (preview?.task_advice?.fit_label) notes.push(`Task fit: ${preview.task_advice.fit_label}.`);
       if (state.cp2kOverridesDirty) notes.push("Parameter overrides changed; regenerate preview before submit.");
@@ -6987,14 +7176,28 @@ DASHBOARD_HTML = """<!doctype html>
         els.cp2kInputTextarea.value = "";
       }
       renderCp2kParameterOverrides(preview);
+      renderCp2kPolicySummary(preview);
       renderCp2kParameterValidation();
       updateElementText(els.cp2kScriptPreview, preview?.script_content || "No generated submit script preview yet.");
       const renderPreviewValue = (value, strong = false) => `<div class="form-value${strong ? " form-value-strong" : ""}">${escapeHtml(value ?? "-")}</div>`;
+      const policyHints = formatCp2kPolicyHints(preview);
       const previewHtml = selectedTask ? `
+        <div class="form-group"><span class="form-label">Builder Status</span><div>${cp2kBuilderStatusBadge(builderStatus)}</div></div>
+        <div class="form-group"><span class="form-label">Contract Family</span>${renderPreviewValue(preview?.assembly?.abstract_contract_family || "-")}</div>
+        <div class="form-group"><span class="form-label">Support Status</span>${renderPreviewValue(preview?.assembly?.support_status_label || "-")}</div>
+        <div class="form-group"><span class="form-label">Builder System</span>${renderPreviewValue(preview?.assembly?.system_profile || els.cp2kBuilderSystemSelect.value || "-")}</div>
+        <div class="form-group"><span class="form-label">Effective Motherboard</span>${renderPreviewValue(preview?.assembly?.effective_motherboard || "-")}</div>
+        <div class="form-group"><span class="form-label">Builder Task</span>${renderPreviewValue(preview?.assembly?.task_blueprint || els.cp2kBuilderTaskSelect.value || "-")}</div>
+        <div class="form-group"><span class="form-label">Builder Patches</span>${renderPreviewValue((preview?.assembly?.patch_ids || state.cp2kBuilderPatchIds || []).join(", ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Workflow Restart</span>${renderPreviewValue(preview?.workflow_plan?.restart_mode_label || "-")}</div>
+        <div class="form-group"><span class="form-label">Workflow Inheritance</span>${renderPreviewValue((preview?.workflow_plan?.inheritance || []).join(", ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Workflow Next Steps</span>${renderPreviewValue((preview?.workflow_plan?.next_steps || []).map(item => `${item.task_blueprint}: ${item.reason}`).join(" | ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Workflow TODOs</span>${renderPreviewValue((preview?.workflow_plan?.todos || []).join(" ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Handoff Files</span>${renderPreviewValue((preview?.output_bundles?.handoff?.required_from_current_step || []).join(", ") || "-")}</div>
+        <div class="form-group"><span class="form-label">Next Task Outputs</span>${renderPreviewValue((preview?.output_bundles?.next_task_expected_outputs || []).map(item => item.artifact).join(", ") || "-")}</div>
         <div class="form-group"><span class="form-label">Task ID</span>${renderPreviewValue(selectedTask.task_id, true)}</div>
         <div class="form-group"><span class="form-label">Display Name</span>${renderPreviewValue(selectedTask.display_name || "-")}</div>
         <div class="form-group"><span class="form-label">Task Selection</span>${renderPreviewValue(preview?.task_selection ? `${preview.task_selection.mode} · ${preview.task_selection.confidence}` : (selectedTaskValue === "__auto__" ? "Auto will choose after preview." : "manual"))}</div>
-        <div class="form-group"><span class="form-label">Task Intent</span>${renderPreviewValue(preview?.task_selection?.intent_label || (els.cp2kTaskIntentSelect.value || "auto"))}</div>
         <div class="form-group"><span class="form-label">Summary</span>${renderPreviewValue(selectedTask.summary || "-")}</div>
         <div class="form-group"><span class="form-label">Recommended Queue</span>${renderPreviewValue(cp2kProfile?.recommended_now?.queue || "-")}</div>
         <div class="form-group"><span class="form-label">Required Fields</span>${renderPreviewValue((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div>
@@ -7014,8 +7217,169 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group"><span class="form-label">Default Accuracy</span>${renderPreviewValue(preview?.precision_policy ? `CUTOFF ${preview.precision_policy.cutoff_ry} Ry · REL_CUTOFF ${preview.precision_policy.rel_cutoff_ry} Ry · MAX_SCF ${preview.precision_policy.max_scf}` : "-")}</div>
         <div class="form-group"><span class="form-label">Preview Queue</span>${renderPreviewValue(preview?.queue || els.cp2kQueueSelect.value || "-")}</div>
         <div class="form-group"><span class="form-label">Preview Walltime</span>${renderPreviewValue(preview?.walltime || els.cp2kWalltimeInput.value || "-")}</div>
+        <div class="form-group" style="grid-column: 1 / -1;"><span class="form-label">Policy Hints</span>${renderPreviewValue(policyHints || "-", false)}</div>
       ` : "";
       updateElementHTML(els.cp2kSpecPreviewGrid, previewHtml);
+    }
+
+    function humanizeCp2kPolicyLayer(layer) {
+      return ({
+        task_base: "Task Base",
+        task_family_modifiers: "Task Family",
+        motherboard_defaults: "Motherboard",
+        derived_profile_modifiers: "Derived Profile",
+        cif_computed_values: "CIF Computed",
+        workflow_downstream_modifiers: "Workflow",
+        patch_modifiers: "Patch",
+        user_form_overrides: "User Override",
+      })[String(layer || "")] || String(layer || "-");
+    }
+
+    function summarizeCp2kPolicyOrigin(origin, fallback) {
+      if (!origin || typeof origin !== "object") return fallback || "-";
+      const layer = humanizeCp2kPolicyLayer(origin.layer);
+      const ruleId = String(origin.rule_id || "").trim();
+      return ruleId ? `${layer} · ${ruleId}` : layer;
+    }
+
+    function cp2kParameterSourceText(key, preview) {
+      const detail = preview?.recommended_params_summary?.provenance_detail?.[key];
+      const origin = detail?.final_origin;
+      if (origin) return summarizeCp2kPolicyOrigin(origin, "-");
+      const flat = String(preview?.parameter_provenance?.[key] || "").trim();
+      if (!flat) return "-";
+      const [layer, ...rest] = flat.split(":");
+      return summarizeCp2kPolicyOrigin({layer, rule_id: rest.join(":")}, flat);
+    }
+
+    function formatCp2kPolicyHints(preview) {
+      if (!preview) return "";
+      const hidden = preview?.recommended_params_summary?.hidden_params || {};
+      const warnings = (preview?.recommended_params_summary?.policy_warnings || []).map((item) => item?.message).filter(Boolean);
+      const blocked = (preview?.recommended_params_summary?.blocked_requirements || []).map((item) => item?.message).filter(Boolean);
+      const hints = [];
+      if (hidden.SAMPLING_MODE) hints.push(`Sampling: ${hidden.SAMPLING_MODE}`);
+      if (hidden.SAMPLING_SEED_CLASS) hints.push(`Seed: ${hidden.SAMPLING_SEED_CLASS}`);
+      if (hidden.WFN_RESTART_RECOMMENDED) hints.push("WFN restart recommended");
+      if (hidden.FOLLOWON_FINAL_STATIC_REQUIRED) hints.push("Needs final static follow-on");
+      if (hidden.FOLLOWON_BRIDGE_STATIC_REQUIRED) hints.push("Needs bridge static follow-on");
+      if (hidden.FOLLOWON_ABSTRACT_FAMILY) hints.push(`Follow-on family: ${hidden.FOLLOWON_ABSTRACT_FAMILY}`);
+      if (hidden.FOLLOWON_ENABLE_CHARGES_PATCH) hints.push("Follow-on charges patch");
+      if (hidden.FOLLOWON_ENABLE_CUBES) hints.push("Follow-on cubes");
+      if (hidden.FOLLOWON_ENABLE_MO_MOLDEN) hints.push("Follow-on MO/Molden");
+      if (warnings.length) hints.push(`Policy warnings: ${warnings.join(" ")}`);
+      if (blocked.length) hints.push(`Blocked requirements: ${blocked.join(" ")}`);
+      return hints.join(" · ");
+    }
+
+    function formatCp2kPolicyGroup(title, items, {wide = false} = {}) {
+      const filtered = (items || []).filter((item) => item && item.value !== undefined && item.value !== null && String(item.value).trim() !== "");
+      if (!filtered.length) return "";
+      const rows = filtered.map((item) => `
+        <div style="display:flex; justify-content:space-between; gap:10px; padding:4px 0; border-bottom:1px solid rgba(0,0,0,0.06);">
+          <span class="muted" style="font-size:12px;">${escapeHtml(item.label || "-")}</span>
+          <span style="font-size:12px; text-align:right;">${escapeHtml(String(item.value))}</span>
+        </div>
+      `).join("");
+      return `
+        <div class="form-group" style="${wide ? "grid-column: 1 / -1;" : ""} margin:0; padding:12px; border:1px solid rgba(0,0,0,0.08); border-radius:12px; background:rgba(0,0,0,0.02);">
+          <div style="font-weight:600; margin-bottom:8px;">${escapeHtml(title)}</div>
+          ${rows}
+        </div>
+      `;
+    }
+
+    function formatCp2kProvenanceGroups(preview) {
+      const detail = preview?.recommended_params_summary?.provenance_detail || {};
+      const grouped = {};
+      Object.entries(detail).forEach(([key, entry]) => {
+        const origin = entry?.final_origin || {};
+        const layer = humanizeCp2kPolicyLayer(origin.layer || "Unknown");
+        const label = cp2kParameterMeta[key]?.label || key;
+        if (!grouped[layer]) grouped[layer] = [];
+        grouped[layer].push(`${label}${origin.rule_id ? ` (${origin.rule_id})` : ""}`);
+      });
+      return Object.entries(grouped).map(([layer, params]) => ({
+        label: layer,
+        value: params.join(", "),
+      }));
+    }
+
+    function renderCp2kPolicySummary(preview) {
+      if (!els.cp2kPolicySummaryGrid) return;
+      if (!preview?.recommended_params_summary) {
+        updateElementHTML(els.cp2kPolicySummaryGrid, "");
+        return;
+      }
+      const summary = preview.recommended_params_summary || {};
+      const samplingItems = [
+        {label: "Sampling Mode", value: summary.hidden_params?.SAMPLING_MODE},
+        {label: "Seed Class", value: summary.hidden_params?.SAMPLING_SEED_CLASS},
+        {label: "Suggested Mesh", value: summary.kmesh?.suggested_k_mesh},
+        {label: "Effective Spacing", value: summary.kmesh?.effective_kpoint_spacing_ang_inv},
+      ];
+      const scfItems = [
+        {label: "CUTOFF", value: summary.scf?.cutoff_ry},
+        {label: "REL_CUTOFF", value: summary.scf?.rel_cutoff_ry},
+        {label: "EPS_SCF", value: summary.scf?.eps_scf},
+        {label: "MAX_SCF", value: summary.scf?.max_scf},
+        {label: "SCF_GUESS", value: summary.scf?.scf_guess},
+        {label: "QS", value: summary.scf?.qs_extrapolation},
+      ];
+      const geometryItems = [
+        {label: "MAX_GEO_ITER", value: summary.geometry?.max_geo_iter},
+        {label: "MAX_CELL_ITER", value: summary.geometry?.max_cell_iter},
+        {label: "MAX_FORCE", value: summary.geometry?.max_force},
+        {label: "PRESS_TOL", value: summary.geometry?.pressure_tolerance_bar},
+        {label: "KEEP_SYMMETRY", value: summary.geometry?.keep_symmetry},
+      ];
+      const mdItems = [
+        {label: "TIMESTEP", value: summary.md?.timestep_fs},
+        {label: "TEMP", value: summary.md?.temperature_k},
+        {label: "THERMOSTAT", value: summary.md?.thermostat_type},
+        {label: "THERMO TAU", value: summary.md?.thermo_timecon_fs},
+        {label: "PRESSURE", value: summary.md?.pressure_bar},
+        {label: "BARO TAU", value: summary.md?.baro_timecon_fs},
+      ];
+      const workflowItems = [
+        {label: "Restart", value: summary.workflow?.restart_mode},
+        {label: "Downstream", value: summary.workflow?.downstream_goal},
+        {label: "Final Static", value: summary.hidden_params?.FOLLOWON_FINAL_STATIC_REQUIRED ? "yes" : ""},
+        {label: "Bridge Static", value: summary.hidden_params?.FOLLOWON_BRIDGE_STATIC_REQUIRED ? "yes" : ""},
+        {label: "Follow-on Family", value: summary.hidden_params?.FOLLOWON_ABSTRACT_FAMILY},
+        {label: "WFN Restart", value: summary.hidden_params?.WFN_RESTART_RECOMMENDED ? "recommended" : ""},
+      ];
+      const restartItems = [
+        {label: "Poisson", value: summary.restart?.poisson_solver},
+        {label: "WFN File", value: summary.restart?.wfn_restart_file_name},
+        {label: "WFN Line", value: summary.restart?.wfn_restart_line},
+      ];
+      const advancedItems = [
+        {label: "Optimizer", value: summary.advanced_controls?.optimizer},
+        {label: "Smear", value: summary.advanced_controls?.scf_smear_method},
+        {label: "NOSE LENGTH", value: summary.advanced_controls?.nose_length},
+        {label: "NOSE MTS", value: summary.advanced_controls?.nose_mts},
+        {label: "NOSE YOSHIDA", value: summary.advanced_controls?.nose_yoshida},
+        {label: "OUTER EPS", value: summary.scf?.outer_eps_scf},
+        {label: "OUTER MAX", value: summary.scf?.outer_max_scf},
+      ];
+      const warningItems = [
+        ...((summary.policy_warnings || []).map((item) => ({label: "Warning", value: item?.message}))),
+        ...((summary.blocked_requirements || []).map((item) => ({label: "Blocked", value: item?.message}))),
+      ];
+      const provenanceItems = formatCp2kProvenanceGroups(preview);
+      const html = [
+        formatCp2kPolicyGroup("Sampling", samplingItems),
+        formatCp2kPolicyGroup("SCF", scfItems),
+        formatCp2kPolicyGroup("Geometry", geometryItems),
+        formatCp2kPolicyGroup("MD / Thermostat", mdItems),
+        formatCp2kPolicyGroup("Workflow", workflowItems),
+        formatCp2kPolicyGroup("Restart / Poisson", restartItems),
+        formatCp2kPolicyGroup("Advanced Controls", advancedItems),
+        formatCp2kPolicyGroup("Parameter Sources", provenanceItems, {wide: true}),
+        formatCp2kPolicyGroup("Warnings & Requirements", warningItems, {wide: true}),
+      ].filter(Boolean).join("");
+      updateElementHTML(els.cp2kPolicySummaryGrid, html || `<div class="muted">No grouped policy summary available yet.</div>`);
     }
 
     function renderCp2kParameterOverrides(preview) {
@@ -7037,10 +7401,12 @@ DASHBOARD_HTML = """<!doctype html>
         } else {
           control = `<input class="input-control" data-cp2k-param="${escapeHtml(key)}" type="${meta.type}" step="${escapeHtml(meta.step || "any")}" value="${escapeHtml(String(value))}">`;
         }
+        const sourceText = cp2kParameterSourceText(key, preview);
         return `
           <div class="form-group">
             <span class="form-label">${escapeHtml(meta.label)}</span>
             ${control}
+            <div class="muted" style="font-size:12px; margin-top:4px;">Source: ${escapeHtml(sourceText)}</div>
           </div>
         `;
       }).join("");
@@ -7271,6 +7637,7 @@ DASHBOARD_HTML = """<!doctype html>
     async function previewCp2kSpecTask() {
       if (!state.currentPayload) return;
       const taskId = els.cp2kTaskSelect.value === "__auto__" ? "" : (els.cp2kTaskSelect.value || "");
+      const builderEnabled = !taskId && !!(els.cp2kBuilderSystemSelect.value || els.cp2kBuilderTaskSelect.value || els.cp2kRecipeSelect.value || state.cp2kBuilderPatchIds.length);
       const cifFile = Array.from(els.cp2kCifInput.files || [])[0] || null;
       if (!cifFile) {
         els.cp2kSpecSubmitStatus.textContent = "缺少 CIF";
@@ -7282,18 +7649,26 @@ DASHBOARD_HTML = """<!doctype html>
       try {
         const fd = new FormData();
         if (taskId) fd.append("task_id", taskId);
-        fd.append("files", cifFile, cifFile.name);
-        if (els.cp2kTaskIntentSelect.value && els.cp2kTaskIntentSelect.value !== "auto") {
-          fd.append("task_intent", els.cp2kTaskIntentSelect.value);
+        if (builderEnabled) {
+          if (els.cp2kRecipeSelect.value) fd.append("recipe_id", els.cp2kRecipeSelect.value);
+          if (els.cp2kBuilderSystemSelect.value) fd.append("system_profile", els.cp2kBuilderSystemSelect.value);
+          if (els.cp2kBuilderTaskSelect.value) fd.append("task_blueprint", els.cp2kBuilderTaskSelect.value);
+          (state.cp2kBuilderPatchIds || []).forEach((patchId) => {
+            if (patchId) fd.append("patch_id", patchId);
+          });
         }
+        if (els.cp2kPreviousTaskSelect.value && els.cp2kPreviousTaskSelect.value !== "none") {
+          fd.append("previous_task_blueprint", els.cp2kPreviousTaskSelect.value);
+        }
+        if (els.cp2kDownstreamGoalSelect.value && els.cp2kDownstreamGoalSelect.value !== "none") {
+          fd.append("downstream_goal", els.cp2kDownstreamGoalSelect.value);
+        }
+        fd.append("files", cifFile, cifFile.name);
         Object.entries(state.cp2kParameterValues || {}).forEach(([key, value]) => {
           if (value !== null && value !== undefined && String(value).trim() !== "") {
             fd.append(`param_${key}`, String(value).trim());
           }
         });
-        if (els.cp2kMaterialProfileSelect.value && els.cp2kMaterialProfileSelect.value !== "auto") {
-          fd.append("material_profile", els.cp2kMaterialProfileSelect.value);
-        }
         if (els.cp2kProjectNameInput.value.trim()) fd.append("project_name", els.cp2kProjectNameInput.value.trim());
         if (els.cp2kJobNameInput.value.trim()) fd.append("job_name", els.cp2kJobNameInput.value.trim());
         if (els.cp2kQueueSelect.value) fd.append("queue", els.cp2kQueueSelect.value);
@@ -7310,14 +7685,15 @@ DASHBOARD_HTML = """<!doctype html>
         state.cp2kInputDirty = false;
         state.cp2kOverridesDirty = false;
         state.cp2kParameterValues = Object.assign({}, data.parameter_values || {});
+        if ((data.assembly?.patch_ids || []).length) {
+          state.cp2kBuilderPatchIds = Array.from(data.assembly.patch_ids);
+        }
         els.cp2kContextTextarea.value = data.context_text || "";
         els.cp2kInputTextarea.value = data.rendered_input || "";
         refreshCp2kInputParameterState();
-        if (data.material_profile?.auto_selected) {
-          els.cp2kMaterialProfileSelect.value = "auto";
-        } else if (data.material_profile?.profile) {
-          els.cp2kMaterialProfileSelect.value = data.material_profile.profile;
-        }
+        if (data.assembly?.recipe_id) els.cp2kRecipeSelect.value = data.assembly.recipe_id;
+        if (data.assembly?.system_profile) els.cp2kBuilderSystemSelect.value = data.assembly.system_profile;
+        if (data.assembly?.task_blueprint) els.cp2kBuilderTaskSelect.value = data.assembly.task_blueprint;
         if (els.cp2kTaskSelect.value !== "__auto__") {
           els.cp2kTaskSelect.value = data.task_id || els.cp2kTaskSelect.value;
         }
@@ -7476,6 +7852,7 @@ DASHBOARD_HTML = """<!doctype html>
        state.cp2kContextDirty = false;
        state.cp2kInputDirty = false;
        state.cp2kPreviewPayload = null;
+       state.cp2kBuilderPatchIds = [];
        state.cp2kParameterValues = {};
        state.cp2kOverridesDirty = false;
       state.selectedTemplateSoftware = null;
@@ -7765,40 +8142,49 @@ DASHBOARD_HTML = """<!doctype html>
        if (zipFile && els.folderInput.value) els.folderInput.value = "";
        if (zipFile && !els.jobNameInput.value) els.jobNameInput.value = zipStem(zipFile);
     });
+    els.cp2kRecipeSelect.addEventListener("change", () => {
+      if (state.currentPayload) {
+        applyCp2kBuilderRecipe(cp2kBuilderCatalog(state.currentPayload), els.cp2kRecipeSelect.value || "");
+      }
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderSystemSelect.addEventListener("change", () => {
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderTaskSelect.addEventListener("change", () => {
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kPreviousTaskSelect.addEventListener("change", () => {
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kDownstreamGoalSelect.addEventListener("change", () => {
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderPatchGrid.addEventListener("change", () => {
+      syncCp2kBuilderPatchSelection();
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderMatrix.addEventListener("click", (event) => {
+      const target = event.target.closest("[data-cp2k-matrix-task][data-cp2k-matrix-system]");
+      if (!target) return;
+      els.cp2kBuilderTaskSelect.value = decodeDataValue(target.dataset.cp2kMatrixTask || "");
+      els.cp2kBuilderSystemSelect.value = decodeDataValue(target.dataset.cp2kMatrixSystem || "");
+      invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
     els.cp2kTaskSelect.addEventListener("change", () => {
       state.cp2kTaskDirty = true;
-      state.cp2kContextDirty = false;
-      state.cp2kInputDirty = false;
-      state.cp2kPreviewPayload = null;
-      state.cp2kParameterValues = {};
-      state.cp2kOverridesDirty = false;
-      state.cp2kParsedInputParameters = {};
-      state.cp2kParameterMismatchKeys = [];
-      els.cp2kInputTextarea.value = "";
-      updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
+      invalidateCp2kPreview({clearCanonicalTask: false});
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
     });
     els.cp2kCifInput.addEventListener("change", () => {
-      state.cp2kPreviewPayload = null;
-      state.cp2kInputDirty = false;
-      state.cp2kParameterValues = {};
-      state.cp2kOverridesDirty = false;
-      state.cp2kParsedInputParameters = {};
-      state.cp2kParameterMismatchKeys = [];
-      els.cp2kInputTextarea.value = "";
-      updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
-      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
-    });
-    els.cp2kMaterialProfileSelect.addEventListener("change", () => {
-      state.cp2kPreviewPayload = null;
-      state.cp2kOverridesDirty = false;
-      state.cp2kParameterMismatchKeys = [];
-      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
-    });
-    els.cp2kTaskIntentSelect.addEventListener("change", () => {
-      state.cp2kPreviewPayload = null;
-      state.cp2kOverridesDirty = false;
-      state.cp2kParameterMismatchKeys = [];
+      invalidateCp2kPreview({clearCanonicalTask: false});
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
     });
     els.cp2kQueueSelect.addEventListener("change", () => { state.cp2kQueueDirty = true; });

@@ -152,6 +152,324 @@ class TaskSpec:
 
 
 @dataclass(frozen=True)
+class DerivedProfile:
+    material_profile: str
+    material_profile_label: str
+    system_profile: str
+    system_profile_label: str
+    periodic: bool
+    recommended_periodicity: str
+    slab_like: bool
+    formula: str
+    natoms: int
+    periodic_from_cif: str = "unknown"
+    interface_like: bool = False
+    unique_symbols: list[str] = field(default_factory=list)
+    cell_lengths_ang: list[float] = field(default_factory=list)
+    reciprocal_lengths_ang_inv: list[float] = field(default_factory=list)
+    vacuum_axis: str | None = None
+    min_cell_length_ang: float | None = None
+    max_cell_length_ang: float | None = None
+    large_cell: bool = False
+    metallic_risk: bool = False
+    f_element_correlated: bool = False
+    material_profile_compat: list[str] = field(default_factory=list)
+    electronic_risk_profile: dict[str, str] = field(default_factory=dict)
+    transition_metal_species: list[str] = field(default_factory=list)
+    f_element_species: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    hard_structural_facts: dict[str, Any] = field(default_factory=dict)
+    judgements: dict[str, dict[str, Any]] = field(default_factory=dict)
+    compat_projection: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "material_profile": self.material_profile,
+            "material_profile_label": self.material_profile_label,
+            "system_profile": self.system_profile,
+            "system_profile_label": self.system_profile_label,
+            "periodic": self.periodic,
+            "periodic_from_cif": self.periodic_from_cif,
+            "recommended_periodicity": self.recommended_periodicity,
+            "slab_like": self.slab_like,
+            "formula": self.formula,
+            "natoms": self.natoms,
+            "interface_like": self.interface_like,
+            "unique_symbols": list(self.unique_symbols),
+            "cell_lengths_ang": list(self.cell_lengths_ang),
+            "reciprocal_lengths_ang_inv": list(self.reciprocal_lengths_ang_inv),
+            "vacuum_axis": self.vacuum_axis,
+            "min_cell_length_ang": self.min_cell_length_ang,
+            "max_cell_length_ang": self.max_cell_length_ang,
+            "large_cell": self.large_cell,
+            "metallic_risk": self.metallic_risk,
+            "f_element_correlated": self.f_element_correlated,
+            "material_profile_compat": list(self.material_profile_compat),
+            "electronic_risk_profile": dict(self.electronic_risk_profile),
+            "transition_metal_species": list(self.transition_metal_species),
+            "f_element_species": list(self.f_element_species),
+            "reasons": list(self.reasons),
+            "warnings": list(self.warnings),
+            "hard_structural_facts": dict(self.hard_structural_facts),
+            "judgements": {str(key): dict(value) for key, value in self.judgements.items()},
+            "compat_projection": dict(self.compat_projection),
+        }
+
+    def as_summary(self) -> dict[str, Any]:
+        return self.as_dict()
+
+
+@dataclass(frozen=True)
+class BuilderAlternative:
+    task_blueprint: str
+    reason: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "task_blueprint": self.task_blueprint,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class BuilderResolution:
+    mode: str
+    recipe_id: str
+    recipe_label: str
+    system_profile: str
+    task_blueprint: str
+    patch_ids: list[str] = field(default_factory=list)
+    status: str = "planned"
+    status_label: str = "Planned"
+    resolved_task_id: str | None = None
+    selected_motherboard: str = ""
+    effective_motherboard: str = ""
+    abstract_contract_family: str = ""
+    structural_contract_mode: str = ""
+    sampling_contract_mode: str = ""
+    electronic_route: str = ""
+    support_status: str = "planned_future"
+    support_status_label: str = "Planned Future"
+    resolution_status: str = "needs_future_task"
+    execution_model: str = "direct"
+    bridge_task_blueprint: str | None = None
+    bridge_task_id: str | None = None
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    alternatives: list[BuilderAlternative] = field(default_factory=list)
+    inferred_system_profile: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "recipe_id": self.recipe_id,
+            "recipe_label": self.recipe_label,
+            "system_profile": self.system_profile,
+            "task_blueprint": self.task_blueprint,
+            "patch_ids": list(self.patch_ids),
+            "status": self.status,
+            "status_label": self.status_label,
+            "resolved_task_id": self.resolved_task_id,
+            "concrete_canonical_task_id": self.resolved_task_id,
+            "selected_motherboard": self.selected_motherboard,
+            "effective_motherboard": self.effective_motherboard,
+            "abstract_contract_family": self.abstract_contract_family,
+            "structural_contract_mode": self.structural_contract_mode,
+            "sampling_contract_mode": self.sampling_contract_mode,
+            "electronic_route": self.electronic_route,
+            "support_status": self.support_status,
+            "support_status_label": self.support_status_label,
+            "resolution_status": self.resolution_status,
+            "execution_model": self.execution_model,
+            "bridge_task_blueprint": self.bridge_task_blueprint,
+            "bridge_task_id": self.bridge_task_id,
+            "reasons": list(self.reasons),
+            "warnings": list(self.warnings),
+            "alternatives": [item.as_dict() for item in self.alternatives],
+            "inferred_system_profile": self.inferred_system_profile,
+        }
+
+
+@dataclass(frozen=True)
+class WorkflowStepPlan:
+    task_blueprint: str
+    reason: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "task_blueprint": self.task_blueprint,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class WorkflowPlan:
+    previous_task_blueprint: str
+    previous_task_label: str
+    current_task_blueprint: str
+    current_task_label: str
+    downstream_goal: str
+    downstream_goal_label: str
+    restart_mode: str
+    restart_mode_label: str
+    inheritance: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    todos: list[str] = field(default_factory=list)
+    recommended_patch_ids: list[str] = field(default_factory=list)
+    planned_patch_ids: list[str] = field(default_factory=list)
+    next_steps: list[WorkflowStepPlan] = field(default_factory=list)
+    resume_level: str = ""
+    system_profile: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "previous_task_blueprint": self.previous_task_blueprint,
+            "previous_task_label": self.previous_task_label,
+            "current_task_blueprint": self.current_task_blueprint,
+            "current_task_label": self.current_task_label,
+            "downstream_goal": self.downstream_goal,
+            "downstream_goal_label": self.downstream_goal_label,
+            "restart_mode": self.restart_mode,
+            "restart_mode_label": self.restart_mode_label,
+            "inheritance": list(self.inheritance),
+            "reasons": list(self.reasons),
+            "warnings": list(self.warnings),
+            "todos": list(self.todos),
+            "recommended_patch_ids": list(self.recommended_patch_ids),
+            "planned_patch_ids": list(self.planned_patch_ids),
+            "next_steps": [item.as_dict() for item in self.next_steps],
+            "resume_level": self.resume_level,
+            "system_profile": self.system_profile,
+        }
+
+
+@dataclass(frozen=True)
+class OutputArtifactSpec:
+    path: str
+    required: bool
+    glob: bool
+    produced_by: str
+    parser: str
+    purpose: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "required": self.required,
+            "glob": self.glob,
+            "produced_by": self.produced_by,
+            "parser": self.parser,
+            "purpose": self.purpose,
+        }
+
+
+@dataclass(frozen=True)
+class OutputFileGroup:
+    required: list[str] = field(default_factory=list)
+    preferred: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "required": list(self.required),
+            "preferred": list(self.preferred),
+        }
+
+
+@dataclass(frozen=True)
+class TaskOutputBundle:
+    task_id: str
+    outputs: list[OutputArtifactSpec] = field(default_factory=list)
+    continuity_files: OutputFileGroup = field(default_factory=OutputFileGroup)
+    analysis_files: OutputFileGroup = field(default_factory=OutputFileGroup)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "outputs": [item.as_dict() for item in self.outputs],
+            "continuity_files": self.continuity_files.as_dict(),
+            "analysis_files": self.analysis_files.as_dict(),
+        }
+
+
+@dataclass(frozen=True)
+class HandoffBundle:
+    restart_mode: str | None = None
+    inheritance: list[str] = field(default_factory=list)
+    required_from_current_step: list[str] = field(default_factory=list)
+    preferred_from_current_step: list[str] = field(default_factory=list)
+    recommended_current_task_bundle: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "restart_mode": self.restart_mode,
+            "inheritance": list(self.inheritance),
+            "required_from_current_step": list(self.required_from_current_step),
+            "preferred_from_current_step": list(self.preferred_from_current_step),
+            "recommended_current_task_bundle": self.recommended_current_task_bundle,
+        }
+
+
+@dataclass(frozen=True)
+class ExpectedOutput:
+    kind: str
+    artifact: str
+    reason: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "kind": self.kind,
+            "artifact": self.artifact,
+            "reason": self.reason,
+        }
+
+
+@dataclass(frozen=True)
+class PrintBundlePlan:
+    bundle_id: str
+    label: str
+    settings: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    reasons: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "bundle_id": self.bundle_id,
+            "label": self.label,
+            "settings": list(self.settings),
+            "files": list(self.files),
+            "reasons": list(self.reasons),
+        }
+
+
+@dataclass(frozen=True)
+class OutputBundles:
+    current_task: TaskOutputBundle
+    handoff: HandoffBundle
+    next_task_expected_outputs: list[ExpectedOutput] = field(default_factory=list)
+    required_print_bundle: PrintBundlePlan = field(
+        default_factory=lambda: PrintBundlePlan(bundle_id="required", label="Required print bundle")
+    )
+    continuation_print_bundle: PrintBundlePlan = field(
+        default_factory=lambda: PrintBundlePlan(bundle_id="continuation", label="Continuation print bundle")
+    )
+    analysis_print_bundle: PrintBundlePlan = field(
+        default_factory=lambda: PrintBundlePlan(bundle_id="analysis", label="Analysis print bundle")
+    )
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "current_task": self.current_task.as_dict(),
+            "handoff": self.handoff.as_dict(),
+            "next_task_expected_outputs": [item.as_dict() for item in self.next_task_expected_outputs],
+            "required_print_bundle": self.required_print_bundle.as_dict(),
+            "continuation_print_bundle": self.continuation_print_bundle.as_dict(),
+            "analysis_print_bundle": self.analysis_print_bundle.as_dict(),
+        }
+
+
+@dataclass(frozen=True)
 class Cp2kPack:
     root: Path
     task_catalog: dict[str, TaskCatalogEntry]

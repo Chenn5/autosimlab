@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from itertools import product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +13,7 @@ from ase import Atoms
 from ase.io import write as ase_write
 
 from autosimlab.cp2k import Cp2kTaskPreparationService, Cp2kTaskRepository
-from autosimlab.cp2k.preparation import _format_cell_block, _format_coord_block
+from autosimlab.cp2k.preparation import _format_cell_block, _format_coord_block, derive_structure_profile
 
 
 PACK_ROOT = ROOT / "autosimlab_cp2k_codex_pack"
@@ -89,6 +90,116 @@ def _write_feo_cif(path: Path) -> Path:
     return path
 
 
+def _write_slab_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "Si2",
+        positions=[(0.0, 0.0, 0.0), (1.5, 1.5, 10.0)],
+        cell=[3.8, 3.8, 20.0],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_llzto_like_cif(path: Path) -> Path:
+    symbols = ["Li"] * 7 + ["La"] * 3 + ["Zr"] * 2 + ["Ta"] + ["O"] * 12
+    positions = [
+        (1.2 + 3.8 * x, 1.2 + 3.8 * y, 1.2 + 3.8 * z)
+        for x, y, z in list(product(range(3), repeat=3))[: len(symbols)]
+    ]
+    atoms = Atoms(
+        symbols=symbols,
+        positions=positions,
+        cell=[13.2, 13.2, 13.2],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_layered_bulk_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "Si4",
+        positions=[
+            (0.0, 0.0, 0.0),
+            (2.5, 2.5, 3.75),
+            (0.0, 2.5, 7.50),
+            (2.5, 0.0, 11.25),
+        ],
+        cell=[5.0, 5.0, 15.0],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def test_derive_structure_profile_detects_slab_nonmetal(tmp_path: Path) -> None:
+    cif_path = _write_slab_cif(tmp_path / "derived_slab.cif")
+
+    profile = derive_structure_profile(cif_path)
+
+    assert profile.material_profile == "slab_2d"
+    assert profile.system_profile == "slab_nonmetal"
+    assert profile.recommended_periodicity == "XY"
+    assert profile.vacuum_axis == "C"
+    assert profile.periodic_from_cif == "XYZ"
+    assert "slab_2d" in profile.material_profile_compat
+    assert profile.judgements["slab_like"]["confidence"] == "high"
+    assert profile.judgements["vacuum_axis"]["value"] == "C"
+    assert profile.judgements["recommended_periodicity"]["source"] == "builder_recommendation"
+    assert profile.hard_structural_facts["periodic_from_cif"] == "XYZ"
+    assert any("builder-side recommendation" in item for item in profile.judgements["recommended_periodicity"]["warnings"])
+
+
+def test_derive_structure_profile_keeps_llzto_like_oxide_off_metallic_profile(tmp_path: Path) -> None:
+    cif_path = _write_llzto_like_cif(tmp_path / "llzto_like.cif")
+
+    profile = derive_structure_profile(cif_path)
+
+    assert profile.material_profile == "bulk_large_cell_supercell"
+    assert profile.system_profile == "bulk_3d_nonmetal"
+    assert profile.metallic_risk is False
+    assert profile.electronic_risk_profile["metallic_risk"] == "possible"
+    assert "metallic_risk" in profile.material_profile_compat
+    assert profile.judgements["metallic_risk"]["confidence"] == "medium"
+    assert any("ionic-oxide-like" in item for item in profile.judgements["metallic_risk"]["reasons"])
+
+
+def test_derive_structure_profile_does_not_treat_layered_bulk_as_slab(tmp_path: Path) -> None:
+    cif_path = _write_layered_bulk_cif(tmp_path / "layered_bulk.cif")
+
+    profile = derive_structure_profile(cif_path)
+
+    assert profile.material_profile == "bulk_small_cell_crystal"
+    assert profile.system_profile == "bulk_3d_nonmetal"
+    assert profile.slab_like is False
+    assert profile.recommended_periodicity == "XYZ"
+    assert profile.vacuum_axis is None
+    assert profile.judgements["slab_like"]["confidence"] == "medium"
+    assert any("elongated axis alone" in item for item in profile.judgements["slab_like"]["reasons"])
+
+
+def test_preview_from_cif_keeps_layered_bulk_on_bulk_builder_path(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_layered_bulk_cif(tmp_path / "layered_bulk_preview.cif")
+
+    preview = service.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.task_id == "geo_opt_crystal_kpoints"
+    assert preview.periodicity_recommendation["recommended_periodicity"] == "XYZ"
+    assert preview.periodicity_recommendation["confidence"] == "medium"
+    assert preview.periodicity_recommendation["source"] == "builder_recommendation"
+    assert preview.derived_profile_summary["slab_like"] is False
+
+
 def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> None:
     repo = Cp2kTaskRepository(PACK_ROOT)
     service = Cp2kTaskPreparationService(repo)
@@ -122,6 +233,10 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert preview.structure_summary["formula"]
     assert preview.periodicity_recommendation["recommended_periodicity"] == "XYZ"
     assert preview.periodicity_recommendation["matches_applied"] is True
+    assert preview.derived_profile_summary["system_profile"] == "bulk_3d_nonmetal"
+    assert preview.recommended_params_summary["scf"]["cutoff_ry"] == preview.precision_policy["cutoff_ry"]
+    assert preview.recommended_params_summary["hidden_params"]["SAMPLING_MODE"] == "gamma_like"
+    assert preview.parameter_provenance["CUTOFF_RY"].startswith("derived_profile_modifiers:")
 
 
 def test_preview_from_cif_keeps_cell_output_enabled_for_aimd_npt(tmp_path: Path) -> None:
@@ -168,6 +283,8 @@ def test_preview_from_cif_keeps_cell_output_enabled_for_cell_opt(tmp_path: Path)
     assert "&RESTART_HISTORY ON" not in preview.rendered_input
     assert preview.rendered_input.count("BACKUP_COPIES 1") == 2
     assert "CELL_OPT 1" in preview.rendered_input
+    assert preview.recommended_params_summary["geometry"]["max_cell_iter"] == 100
+    assert preview.recommended_params_summary["geometry"]["keep_symmetry"] == "F"
 
 
 def test_structure_blocks_use_aligned_fixed_precision_formatting() -> None:
@@ -344,6 +461,9 @@ def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: 
     assert "EXTRAPOLATION ASPC" in preview.rendered_input
     assert "TYPE CSVR" in preview.rendered_input
     assert "&CSVR" in preview.rendered_input
+    assert preview.recommended_params_summary["ot"]["ot_minimizer"] == "DIIS"
+    assert preview.recommended_params_summary["advanced_controls"]["nose_length"] == 3
+    assert preview.recommended_params_summary["restart"]["poisson_solver"] == "PERIODIC"
 
 
 def test_preview_from_cif_builds_nve_without_thermostat_block(tmp_path: Path) -> None:
@@ -546,3 +666,208 @@ def test_preview_from_cif_applies_parameter_overrides(tmp_path: Path) -> None:
     assert "SCHEME MONKHORST-PACK 7 5 3" in preview.rendered_input
     assert "CUTOFF 900" in preview.rendered_input
     assert "UKS T" in preview.rendered_input
+
+
+def test_preview_from_builder_resolves_bulk_geo_opt_and_tracks_patch_provenance(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "builder_bulk.cif")
+
+    preview = service.preview_from_builder(
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        system_profile="bulk_3d_nonmetal",
+        task_blueprint="geo_opt",
+        patch_ids=["tight_mgrid", "d3bj"],
+    )
+
+    assert preview.task_id == "geo_opt_crystal_kpoints"
+    assert preview.assembly["status"] == "supported"
+    assert preview.assembly["task_blueprint"] == "geo_opt"
+    assert preview.assembly["abstract_contract_family"] == "geometry_optimization"
+    assert preview.assembly["support_status"] == "supported_now"
+    assert preview.parameter_provenance["CUTOFF_RY"] == "patch:tight_mgrid"
+    assert "TYPE DFTD3(BJ)" in preview.rendered_input
+    assert "CUTOFF 800" in preview.rendered_input
+
+
+def test_preview_from_builder_marks_energy_force_as_compat_reuse(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "builder_energy_force.cif")
+
+    preview = service.preview_from_builder(
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        system_profile="bulk_3d_nonmetal",
+        task_blueprint="energy_force",
+        patch_ids=[],
+    )
+
+    assert preview.task_id == "sp_periodic_kpoints_smearing"
+    assert preview.assembly["abstract_contract_family"] == "static_single_point"
+    assert preview.assembly["support_status"] == "compat_reuse"
+
+
+def test_preview_from_builder_applies_slab_dipole_and_fixed_atoms_patches(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_slab_cif(tmp_path / "builder_slab.cif")
+
+    preview = service.preview_from_builder(
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        system_profile="slab_nonmetal",
+        task_blueprint="geo_opt",
+        patch_ids=["dipole", "fixed_atoms"],
+    )
+
+    assert preview.task_id == "geo_opt_slab_xy"
+    assert preview.assembly["status"] == "supported"
+    assert preview.assembly["support_status"] == "supported_now"
+    assert preview.assembly["effective_motherboard"] == "slab_nonmetal"
+    assert "SURFACE_DIPOLE_CORRECTION T" in preview.rendered_input
+    assert "&FIXED_ATOMS" in preview.rendered_input
+    assert "LIST 1" in preview.rendered_input
+
+
+def test_preview_from_builder_tracks_csvr_fast_patch_in_provenance(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "builder_nvt_patch.cif")
+
+    preview = service.preview_from_builder(
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        system_profile="bulk_3d_nonmetal",
+        task_blueprint="md_nvt",
+        patch_ids=["csvr_fast"],
+    )
+
+    assert preview.task_id == "aimd_nvt_gamma"
+    assert preview.parameter_values["THERMOSTAT_TYPE"] == "CSVR"
+    assert preview.parameter_provenance["THERMO_TIMECON_FS"] == "patch:csvr_fast"
+    assert preview.recommended_params_summary["provenance_detail"]["THERMO_TIMECON_FS"]["final_origin"]["layer"] == "patch"
+
+
+def test_preview_from_builder_rejects_unimplemented_dos_family_on_small_cell(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "builder_dos_small_cell.cif")
+
+    try:
+        service.preview_from_builder(
+            cif_path=cif_path,
+            target_name="zstu_grjin",
+            queue="sugon",
+            ppn=64,
+            walltime="24:00:00",
+            system_profile="bulk_3d_nonmetal",
+            task_blueprint="dos_pdos",
+            patch_ids=[],
+        )
+    except RuntimeError as exc:
+        assert "planned" in str(exc).lower()
+    else:
+        raise AssertionError("Expected the small-cell DOS builder combination to stay planned.")
+
+
+def test_preview_from_builder_rejects_planned_combination(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "builder_planned.cif")
+
+    try:
+        service.preview_from_builder(
+            cif_path=cif_path,
+            target_name="zstu_grjin",
+            queue="sugon",
+            ppn=64,
+            walltime="24:00:00",
+            system_profile="bulk_3d_nonmetal",
+            task_blueprint="md_npt_f",
+            patch_ids=[],
+        )
+    except RuntimeError as exc:
+        assert "planned" in str(exc).lower()
+    else:
+        raise AssertionError("Expected the planned builder combination to be rejected.")
+
+
+def test_preview_from_cif_builds_workflow_plan_for_geoopt_to_dos_chain(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "workflow_geoopt.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_crystal_kpoints",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        previous_task_blueprint="geo_opt",
+        downstream_goal="dos_pdos",
+    )
+
+    assert preview.workflow_plan["restart_mode"] == "independent"
+    assert preview.workflow_plan["inheritance"] == []
+    assert any(step["task_blueprint"] == "energy_force" for step in preview.workflow_plan["next_steps"])
+    assert any(item["artifact"] == "DOS / PDOS" for item in preview.output_bundles["next_task_expected_outputs"])
+    assert preview.output_bundles["analysis_print_bundle"]["settings"]
+    assert preview.recommended_params_summary["hidden_params"]["FOLLOWON_BRIDGE_STATIC_REQUIRED"] is True
+
+
+def test_preview_from_cif_tracks_keep_symmetry_policy_metadata(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "cellopt_policy.cif")
+
+    preview = service.preview_from_cif(
+        "cell_opt_crystal_kpoints",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.parameter_values["KX"] >= 1
+    assert preview.recommended_params_summary["hidden_params"]["KEEP_SPACE_GROUP"] == "F"
+    assert preview.parameter_provenance["KEEP_SYMMETRY"].startswith("task_family_modifiers:")
+    assert preview.recommended_params_summary["advanced_controls"]["optimizer"] == "BFGS"
+
+
+def test_preview_from_cif_builds_workflow_plan_for_md_to_static_chain(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "workflow_md.cif")
+
+    preview = service.preview_from_cif(
+        "sp_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        previous_task_blueprint="md_nvt",
+        downstream_goal="charges",
+    )
+
+    assert preview.workflow_plan["restart_mode"] == "snapshot_export"
+    assert preview.workflow_plan["inheritance"] == ["POS", "CELL"]
+    assert any("THERMOSTAT" in item for item in preview.workflow_plan["warnings"])
+    assert any(item["artifact"] == "HIRSHFELD / MULLIKEN / LOWDIN" for item in preview.output_bundles["next_task_expected_outputs"])
+    assert preview.output_bundles["continuation_print_bundle"]["files"]

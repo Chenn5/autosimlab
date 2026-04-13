@@ -74,6 +74,7 @@ submit -> queued/running -> live monitor -> postprocessing -> analysis -> writin
   - 表格链接
   - PNG 图预览
 - dashboard submission 已增加 `CP2K 任务规格` 模式，可直接按 `task_id + render_context` 发起 spec-driven CP2K run
+- 该 CP2K submission 预览现在也支持 builder-first 选择：按 `recipe + system_profile + task_blueprint + patch_ids` 组装任务，并在提交前返回 resolved `task_id`、参数来源、workflow plan 与 output bundle 提示
 
 ## 目录结构
 

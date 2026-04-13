@@ -140,10 +140,11 @@ def test_compose_env_keeps_explicit_base_image(monkeypatch) -> None:
 def test_resolve_build_base_image_prefers_default_when_available(monkeypatch) -> None:
     calls: list[str] = []
 
-    def fake_manifest(image: str, *, env, attempts: int = 3) -> tuple[bool, str]:
+    def fake_manifest(image: str, *, env, attempts: int = 3, timeout_seconds: float | None = None) -> tuple[bool, str]:
         calls.append(image)
         return True, ""
 
+    monkeypatch.setattr(container_deploy, "_docker_image_available_locally", lambda image, *, env=None: False)
     monkeypatch.setattr(container_deploy, "_docker_manifest_available", fake_manifest)
 
     resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
@@ -155,18 +156,81 @@ def test_resolve_build_base_image_prefers_default_when_available(monkeypatch) ->
 def test_resolve_build_base_image_falls_back_when_default_unavailable(monkeypatch) -> None:
     calls: list[str] = []
 
-    def fake_manifest(image: str, *, env, attempts: int = 3) -> tuple[bool, str]:
+    def fake_manifest(image: str, *, env, attempts: int = 3, timeout_seconds: float | None = None) -> tuple[bool, str]:
         calls.append(image)
         if image == container_deploy.DEFAULT_BASE_IMAGE:
             return False, "EOF"
         return True, ""
 
+    monkeypatch.setattr(container_deploy, "_docker_image_available_locally", lambda image, *, env=None: False)
     monkeypatch.setattr(container_deploy, "_docker_manifest_available", fake_manifest)
 
     resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
 
     assert resolved == container_deploy.FALLBACK_BASE_IMAGES[0]
     assert calls == [container_deploy.DEFAULT_BASE_IMAGE, container_deploy.FALLBACK_BASE_IMAGES[0]]
+
+
+def test_resolve_build_base_image_prefers_local_image_without_remote_probe(monkeypatch) -> None:
+    calls: list[str] = []
+
+    monkeypatch.setattr(
+        container_deploy,
+        "_docker_image_available_locally",
+        lambda image, *, env=None: image == container_deploy.DEFAULT_BASE_IMAGE,
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "_docker_manifest_available",
+        lambda image, **kwargs: calls.append(image) or (True, ""),
+    )
+
+    resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
+
+    assert resolved == container_deploy.DEFAULT_BASE_IMAGE
+    assert calls == []
+
+
+def test_resolve_build_base_image_prefers_local_fallback_before_remote_default(monkeypatch) -> None:
+    calls: list[str] = []
+
+    monkeypatch.setattr(
+        container_deploy,
+        "_docker_image_available_locally",
+        lambda image, *, env=None: image == container_deploy.FALLBACK_BASE_IMAGES[0],
+    )
+    monkeypatch.setattr(
+        container_deploy,
+        "_docker_manifest_available",
+        lambda image, **kwargs: calls.append(image) or (True, ""),
+    )
+
+    resolved = container_deploy._resolve_build_base_image(requested_base_image=None, env={"TEST": "1"})
+
+    assert resolved == container_deploy.FALLBACK_BASE_IMAGES[0]
+    assert calls == []
+
+
+def test_docker_manifest_available_times_out_and_returns_reason(monkeypatch) -> None:
+    attempts: list[float] = []
+
+    def fake_run(*args, **kwargs):
+        attempts.append(kwargs["timeout"])
+        raise container_deploy.subprocess.TimeoutExpired(cmd=kwargs["args"] if "args" in kwargs else args[0], timeout=kwargs["timeout"])
+
+    monkeypatch.setattr(container_deploy.subprocess, "run", fake_run)
+    monkeypatch.setattr(container_deploy.time, "sleep", lambda _: None)
+
+    ok, reason = container_deploy._docker_manifest_available(
+        container_deploy.DEFAULT_BASE_IMAGE,
+        env={"TEST": "1"},
+        attempts=2,
+        timeout_seconds=1.5,
+    )
+
+    assert ok is False
+    assert reason == "timed out after 1.5s"
+    assert attempts == [1.5, 1.5]
 
 
 def test_managed_host_vpn_profiles_reads_only_supported_hpc_profiles(tmp_path: Path) -> None:

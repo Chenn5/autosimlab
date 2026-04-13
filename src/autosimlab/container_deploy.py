@@ -32,6 +32,7 @@ CONTAINER_SSH_SOURCE_DIR = Path("/home/autosimlab/.ssh-host")
 DEFAULT_DASHBOARD_PORT = 8878
 DEFAULT_BASE_IMAGE = "ghcr.io/astral-sh/uv:python3.12-trixie-slim"
 FALLBACK_BASE_IMAGES = ("python:3.12-slim-bookworm",)
+DEFAULT_MANIFEST_INSPECT_TIMEOUT_SECONDS = 8.0
 DEFAULT_IDLE_TIMEOUT_SECONDS = 600.0
 SESSION_WATCHER_PID_PATH = RUNTIME_ROOT / "container-session-watcher.pid"
 SESSION_WATCHER_LOG_PATH = RUNTIME_ROOT / "container-session-watcher.log"
@@ -337,6 +338,22 @@ def _compose_env(*, dashboard_port: int, base_image: str | None = None) -> dict[
     for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
         if key in os.environ:
             env[key] = os.environ[key]
+    if "AUTOSIMLAB_PIP_INDEX_URL" not in env and env.get("PIP_INDEX_URL"):
+        env["AUTOSIMLAB_PIP_INDEX_URL"] = env["PIP_INDEX_URL"]
+    if "AUTOSIMLAB_PIP_EXTRA_INDEX_URL" not in env and env.get("PIP_EXTRA_INDEX_URL"):
+        env["AUTOSIMLAB_PIP_EXTRA_INDEX_URL"] = env["PIP_EXTRA_INDEX_URL"]
+    if "AUTOSIMLAB_PIP_TRUSTED_HOST" not in env and env.get("PIP_TRUSTED_HOST"):
+        env["AUTOSIMLAB_PIP_TRUSTED_HOST"] = env["PIP_TRUSTED_HOST"]
+    env["AUTOSIMLAB_PIP_DEFAULT_TIMEOUT"] = str(
+        env.get("AUTOSIMLAB_PIP_DEFAULT_TIMEOUT")
+        or env.get("PIP_DEFAULT_TIMEOUT")
+        or "180"
+    )
+    env["AUTOSIMLAB_PIP_RETRIES"] = str(
+        env.get("AUTOSIMLAB_PIP_RETRIES")
+        or env.get("PIP_RETRIES")
+        or "10"
+    )
     return env
 
 
@@ -344,18 +361,58 @@ def _run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = Tru
     return subprocess.run(cmd, cwd=REPO_ROOT, env=env, stdin=subprocess.DEVNULL, text=True, check=check)
 
 
-def _docker_manifest_available(image: str, *, env: dict[str, str] | None = None, attempts: int = 3) -> tuple[bool, str]:
+def _manifest_inspect_timeout_seconds(env: dict[str, str] | None = None) -> float:
+    raw_value = str((env or {}).get("AUTOSIMLAB_MANIFEST_INSPECT_TIMEOUT") or "").strip()
+    if raw_value:
+        try:
+            timeout = float(raw_value)
+        except ValueError:
+            timeout = DEFAULT_MANIFEST_INSPECT_TIMEOUT_SECONDS
+        else:
+            if timeout > 0:
+                return timeout
+    return DEFAULT_MANIFEST_INSPECT_TIMEOUT_SECONDS
+
+
+def _docker_image_available_locally(image: str, *, env: dict[str, str] | None = None) -> bool:
+    result = subprocess.run(
+        ["docker", "image", "inspect", image],
+        cwd=REPO_ROOT,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return result.returncode == 0
+
+
+def _docker_manifest_available(
+    image: str,
+    *,
+    env: dict[str, str] | None = None,
+    attempts: int = 3,
+    timeout_seconds: float | None = None,
+) -> tuple[bool, str]:
     last_error = ""
+    timeout = timeout_seconds if timeout_seconds is not None else _manifest_inspect_timeout_seconds(env)
     for attempt in range(1, attempts + 1):
-        result = subprocess.run(
-            ["docker", "manifest", "inspect", image],
-            cwd=REPO_ROOT,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            capture_output=True,
-            check=False,
-        )
+        try:
+            result = subprocess.run(
+                ["docker", "manifest", "inspect", image],
+                cwd=REPO_ROOT,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            last_error = f"timed out after {timeout:g}s"
+            if attempt < attempts:
+                time.sleep(float(attempt))
+            continue
         if result.returncode == 0:
             return True, ""
         last_error = (result.stderr or result.stdout or f"docker manifest inspect exited {result.returncode}").strip()
@@ -368,8 +425,22 @@ def _resolve_build_base_image(*, requested_base_image: str | None, env: dict[str
     explicit_request = str(requested_base_image or "").strip()
     candidates = [explicit_request] if explicit_request else [DEFAULT_BASE_IMAGE, *FALLBACK_BASE_IMAGES]
     failures: list[str] = []
+    timeout = _manifest_inspect_timeout_seconds(env)
+    local_candidates = [image for image in candidates if _docker_image_available_locally(image, env=env)]
+    if local_candidates:
+        chosen = local_candidates[0]
+        print(
+            f"[autosimlab-container] Using locally available base image {chosen}.",
+            flush=True,
+        )
+        return chosen
     for index, image in enumerate(candidates):
-        ok, reason = _docker_manifest_available(image, env=env)
+        print(
+            f"[autosimlab-container] Checking container base image availability: {image} "
+            f"(timeout {timeout:g}s, up to 3 attempts).",
+            flush=True,
+        )
+        ok, reason = _docker_manifest_available(image, env=env, timeout_seconds=timeout)
         if ok:
             if not explicit_request and index > 0:
                 print(
@@ -614,9 +685,14 @@ def compose_up(*, build: bool, dashboard_port: int, include_worker: bool, includ
 def compose_build(*, dashboard_port: int, base_image: str | None = None) -> None:
     explicit_base_image = str(base_image or os.environ.get("AUTOSIMLAB_BASE_IMAGE") or "").strip() or None
     env = _compose_env(dashboard_port=dashboard_port, base_image=explicit_base_image)
+    print("[autosimlab-container] Preparing Docker build environment.", flush=True)
     env["AUTOSIMLAB_BASE_IMAGE"] = _resolve_build_base_image(
         requested_base_image=explicit_base_image,
         env=env,
+    )
+    print(
+        f"[autosimlab-container] Building autosimlab-core with base image {env['AUTOSIMLAB_BASE_IMAGE']}.",
+        flush=True,
     )
     _run(["docker", "compose", "build", "autosimlab-core"], env=env)
 
@@ -758,11 +834,11 @@ def main(argv: list[str] | None = None) -> int:
             source_config_root=args.source_config_root,
             source_ssh_config=args.source_ssh_config,
         )
-        print(f"Generated container config under {assets.config_root}")
-        print(f"Generated container SSH config {assets.ssh_config_path}")
-        print(f"Generated router config {assets.router_config_path}")
-        print(f"Switched targets: {', '.join(assets.switched_targets) or '-'}")
-        print(f"Router rule count: {assets.router_rule_count}")
+        print(f"Generated container config under {assets.config_root}", flush=True)
+        print(f"Generated container SSH config {assets.ssh_config_path}", flush=True)
+        print(f"Generated router config {assets.router_config_path}", flush=True)
+        print(f"Switched targets: {', '.join(assets.switched_targets) or '-'}", flush=True)
+        print(f"Router rule count: {assets.router_rule_count}", flush=True)
         return 0
 
     if args.command == "up":
@@ -770,7 +846,7 @@ def main(argv: list[str] | None = None) -> int:
             source_config_root=args.source_config_root,
             source_ssh_config=args.source_ssh_config,
         )
-        print(f"Prepared container deployment assets for: {', '.join(assets.switched_targets) or '-'}")
+        print(f"Prepared container deployment assets for: {', '.join(assets.switched_targets) or '-'}", flush=True)
         compose_up(
             build=bool(args.build),
             dashboard_port=args.dashboard_port,
@@ -785,7 +861,7 @@ def main(argv: list[str] | None = None) -> int:
             source_config_root=args.source_config_root,
             source_ssh_config=args.source_ssh_config,
         )
-        print(f"Prepared container deployment assets for: {', '.join(assets.switched_targets) or '-'}")
+        print(f"Prepared container deployment assets for: {', '.join(assets.switched_targets) or '-'}", flush=True)
         compose_build(
             dashboard_port=args.dashboard_port,
             base_image=args.base_image,

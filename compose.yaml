@@ -9,10 +9,15 @@ services:
         HTTPS_PROXY: ${HTTPS_PROXY:-}
         ALL_PROXY: ${ALL_PROXY:-}
         NO_PROXY: ${NO_PROXY:-}
+        PIP_INDEX_URL: ${AUTOSIMLAB_PIP_INDEX_URL:-}
+        PIP_EXTRA_INDEX_URL: ${AUTOSIMLAB_PIP_EXTRA_INDEX_URL:-}
+        PIP_TRUSTED_HOST: ${AUTOSIMLAB_PIP_TRUSTED_HOST:-}
+        PIP_DEFAULT_TIMEOUT: ${AUTOSIMLAB_PIP_DEFAULT_TIMEOUT:-180}
+        PIP_RETRIES: ${AUTOSIMLAB_PIP_RETRIES:-10}
         DEBIAN_MIRROR: ${AUTOSIMLAB_DEBIAN_MIRROR:-https://deb.debian.org/debian}
         DEBIAN_SECURITY_MIRROR: ${AUTOSIMLAB_DEBIAN_SECURITY_MIRROR:-https://deb.debian.org/debian-security}
-        DEBIAN_FAKEIP_FALLBACK_MIRROR: ${AUTOSIMLAB_DEBIAN_FAKEIP_FALLBACK_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian}
-        DEBIAN_FAKEIP_FALLBACK_SECURITY_MIRROR: ${AUTOSIMLAB_DEBIAN_FAKEIP_FALLBACK_SECURITY_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian-security}
+        DEBIAN_FAKEIP_FALLBACK_MIRROR: ${AUTOSIMLAB_DEBIAN_FAKEIP_FALLBACK_MIRROR:-https://mirrors.aliyun.com/debian}
+        DEBIAN_FAKEIP_FALLBACK_SECURITY_MIRROR: ${AUTOSIMLAB_DEBIAN_FAKEIP_FALLBACK_SECURITY_MIRROR:-https://mirrors.aliyun.com/debian-security}
     image: autosimlab-core:local
     container_name: autosimlab-core
     pull_policy: never

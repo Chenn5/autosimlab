@@ -467,9 +467,10 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="folderZipInput"' in html
     assert 'id="templateZipInput"' in html
     assert 'id="cp2kCifInput"' in html
-    assert 'id="cp2kTaskIntentSelect"' in html
-    assert 'id="cp2kMaterialProfileSelect"' in html
+    assert 'id="cp2kTaskIntentSelect"' not in html
+    assert 'id="cp2kMaterialProfileSelect"' not in html
     assert 'id="cp2kParameterOverrideGrid"' in html
+    assert 'id="cp2kPolicySummaryGrid"' in html
     assert 'id="cp2kSyncParamsButton"' in html
     assert 'id="cp2kParameterValidation"' in html
     assert 'id="cp2kPreviewButton"' in html
@@ -507,8 +508,9 @@ def test_render_dashboard_html_moves_submit_hints_into_info_toggles(tmp_path: Pa
     assert 'id="submissionModeHelp" class="muted"' not in html
     assert 'aria-label="本地任务目录说明"' in html
     assert 'aria-label="本地输入目录说明"' in html
-    assert 'aria-label="任务意图说明"' in html
-    assert 'aria-label="材料画像说明"' in html
+    assert 'id="cp2kBuilderMatrix"' in html
+    assert 'id="cp2kDownstreamGoalSelect"' in html
+    assert 'id="cp2kPreviousTaskSelect"' in html
     assert 'aria-label="结构文件说明"' in html
     assert 'aria-label="input.inp 预览说明"' in html
     assert 'renderInfoToggle(modeHelp, "提交方式说明", {wide: true})' in html
@@ -1044,6 +1046,11 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     assert generated["cp2k"]["recommended_queue"] == "sugon"
     assert generated["cp2k"]["recommended_ppn"] == 64
     assert any(item["task_id"] == "band_structure_kpath" for item in payload["cp2k_task_catalog"])
+    assert payload["cp2k_input_builder"]["system_profiles"]
+    assert payload["cp2k_input_builder"]["motherboards"]
+    assert payload["cp2k_input_builder"]["task_blueprints"]
+    assert payload["cp2k_input_builder"]["task_blueprint_registry"]
+    assert payload["cp2k_input_builder"]["support_status_labels"]["compat_reuse"] == "Compat Reuse"
     assert payload["template_library"]["current_target"]["configured_count"] == 2
 
 
@@ -1875,6 +1882,9 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert payload["material_profile"]["profile"]
     assert payload["precision_policy"]["label"]
     assert payload["task_advice"]["fit"]
+    assert payload["derived_profile_summary"]["system_profile"] == "bulk_3d_nonmetal"
+    assert payload["recommended_params_summary"]["scf"]["cutoff_ry"] == payload["precision_policy"]["cutoff_ry"]
+    assert payload["recommended_params_summary"]["hidden_params"]["SAMPLING_MODE"] == "gamma_like"
 
 
 def test_dashboard_service_preview_cp2k_spec_task_auto_selects_task(tmp_path: Path) -> None:
@@ -1943,6 +1953,72 @@ def test_dashboard_service_preview_cp2k_spec_task_applies_parameter_overrides(tm
     assert payload["parameter_values"]["KX"] == 7
     assert payload["parameter_values"]["CUTOFF_RY"] == 900
     assert "SCHEME MONKHORST-PACK 7 5 3" in payload["rendered_input"]
+
+
+def test_dashboard_service_preview_cp2k_spec_task_supports_builder_selection(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id=None,
+        task_intent=None,
+        parameter_overrides=None,
+        material_profile=None,
+        system_profile="bulk_3d_nonmetal",
+        task_blueprint="geo_opt",
+        patch_ids=["tight_mgrid", "d3bj"],
+        recipe_id="bulk_nonmetal_geo_opt",
+        queue=None,
+        job_name="sic-builder",
+        ppn=None,
+        walltime=None,
+        project_name="sic-builder",
+    )
+
+    assert payload["assembly"]["mode"] == "builder"
+    assert payload["assembly"]["task_blueprint"] == "geo_opt"
+    assert payload["assembly"]["resolved_task_id"] == payload["task_id"]
+    assert payload["assembly"]["abstract_contract_family"] == "geometry_optimization"
+    assert payload["assembly"]["support_status"] == "supported_now"
+    assert payload["parameter_provenance"]["CUTOFF_RY"] == "patch:tight_mgrid"
+    assert payload["derived_profile_summary"]["material_profile"] == "bulk_small_cell_crystal"
+    assert "TYPE DFTD3(BJ)" in payload["rendered_input"]
+
+
+def test_dashboard_service_preview_cp2k_spec_task_returns_workflow_plan_metadata(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/SiC.cif", "file": _bytes_file(_cif_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_crystal_kpoints",
+        task_intent=None,
+        parameter_overrides=None,
+        material_profile=None,
+        system_profile=None,
+        task_blueprint=None,
+        patch_ids=None,
+        recipe_id=None,
+        previous_task_blueprint="geo_opt",
+        downstream_goal="dos_pdos",
+        queue=None,
+        job_name="sic-flow",
+        ppn=None,
+        walltime=None,
+        project_name="sic-flow",
+    )
+
+    assert payload["workflow_plan"]["restart_mode"] == "independent"
+    assert any(step["task_blueprint"] == "energy_force" for step in payload["workflow_plan"]["next_steps"])
+    assert payload["output_bundles"]["current_task"]["outputs"]
+    assert payload["output_bundles"]["analysis_print_bundle"]["settings"]
 
 
 def test_dashboard_service_preview_cp2k_spec_task_supports_nose_thermostat(tmp_path: Path) -> None:

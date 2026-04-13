@@ -1,0 +1,290 @@
+schema_version: 1
+system_profiles:
+  - id: molecule_0d
+    label: 0D 分子
+    short_label: 0D 分子
+    summary: 非周期分子或团簇体系。
+  - id: bulk_3d_nonmetal
+    label: 3D 非金属体相
+    short_label: 3D 非金属
+    summary: 3D 周期、非金属 bulk 晶体或超胞。
+  - id: bulk_3d_metal
+    label: 3D 金属体相
+    short_label: 3D 金属
+    summary: 3D 周期、金属或小带隙 bulk 晶体。
+  - id: slab_nonmetal
+    label: slab 非金属
+    short_label: slab 非金属
+    summary: 带真空方向的非金属表面或 2D 模型。
+  - id: slab_metal
+    label: slab 金属
+    short_label: slab 金属
+    summary: 带真空方向的金属表面或 2D 模型。
+  - id: interface_nonmetal
+    label: 界面非金属
+    short_label: 界面非金属
+    summary: 非金属或可视作大带隙的大超胞界面。
+  - id: interface_metal
+    label: 界面金属
+    short_label: 界面金属
+    summary: 金属或含导电相的大超胞界面。
+  - id: liquid_amorphous
+    label: 液体 / 非晶
+    short_label: 液体 / 非晶
+    summary: 液体、溶液、熔体或非晶结构。
+task_blueprints:
+  - id: energy
+    label: ENERGY
+    summary: 静态能量计算。
+    category: static
+  - id: energy_force
+    label: ENERGY_FORCE
+    summary: 静态能量和受力计算。
+    category: static
+  - id: geo_opt
+    label: GEO_OPT
+    summary: 固定晶胞的结构优化。
+    category: optimization
+  - id: cell_opt_bulk
+    label: CELL_OPT bulk
+    summary: 3D bulk 晶胞与原子联合优化。
+    category: optimization
+  - id: cell_opt_slab
+    label: CELL_OPT slab
+    summary: slab / 界面的面内晶胞优化。
+    category: optimization
+  - id: md_nve
+    label: MD NVE
+    summary: 微正则 AIMD。
+    category: md
+  - id: md_nvt
+    label: MD NVT
+    summary: 恒温 AIMD。
+    category: md
+  - id: md_npt_i
+    label: MD NPT_I
+    summary: 各向同性等压 AIMD。
+    category: md
+  - id: md_npt_f
+    label: MD NPT_F
+    summary: 可变形 barostat AIMD。
+    category: md
+  - id: vib
+    label: VIB
+    summary: 振动分析。
+    category: property
+  - id: dos_pdos
+    label: DOS / PDOS
+    summary: 总 DOS 和投影 DOS。
+    category: property
+  - id: band_path
+    label: Band path
+    summary: k 路径电子能带。
+    category: property
+  - id: charges_cubes
+    label: Charges / Cubes
+    summary: 电荷分析与 cube 输出。
+    category: property
+patches:
+  - id: tight_mgrid
+    label: 更紧 MGRID
+    phase: 1
+    summary: 提高 CUTOFF / REL_CUTOFF 到更保守的起点。
+  - id: d3bj
+    label: DFT-D3(BJ)
+    phase: 1
+    summary: 打开 D3(BJ) 色散修正。
+  - id: d4
+    label: DFT-D4
+    phase: 1
+    summary: 打开 D4 色散修正。
+  - id: dipole
+    label: 表面偶极修正
+    phase: 1
+    summary: 给 slab / 界面增加偶极修正块。
+  - id: fixed_atoms
+    label: 固定底层原子
+    phase: 1
+    summary: 对 motion 类任务自动固定最低一层原子。
+  - id: spin_uks
+    label: UKS 自旋极化
+    phase: 1
+    summary: 将 UKS 切换为 T。
+  - id: restart_wfn
+    label: WFN 重启
+    phase: 1
+    summary: 强制使用波函数重启行。
+  - id: extra_virtuals
+    label: 增加虚轨道
+    phase: 1
+    summary: 提高 ADDED_MOS / BAND_ADDED_MOS。
+  - id: charges_patch
+    label: Hirshfeld / Mulliken / Lowdin
+    phase: 2
+    summary: 电荷分析输出补丁。
+  - id: cubes
+    label: Density / ELF / MO cubes
+    phase: 2
+    summary: cube 输出补丁。
+  - id: csvr_fast
+    label: CSVR 快速平衡
+    phase: 1
+    summary: 将 THERMO_TIMECON_FS 调为 10 fs。
+  - id: keep_symmetry
+    label: 保持对称性
+    phase: 1
+    summary: 对 cell_opt 启用 KEEP_SYMMETRY。
+recipes:
+  - id: bulk_nonmetal_geo_opt
+    label: 3D 非金属体相 + GEO_OPT
+    system_profile: bulk_3d_nonmetal
+    task_blueprint: geo_opt
+    patch_ids: [tight_mgrid, d3bj]
+  - id: bulk_nonmetal_cell_opt
+    label: 3D 非金属体相 + CELL_OPT
+    system_profile: bulk_3d_nonmetal
+    task_blueprint: cell_opt_bulk
+    patch_ids: [tight_mgrid, d3bj, keep_symmetry]
+  - id: bulk_metal_static
+    label: 3D 金属体相 + ENERGY_FORCE
+    system_profile: bulk_3d_metal
+    task_blueprint: energy_force
+    patch_ids: [extra_virtuals]
+  - id: slab_geo_opt
+    label: slab + GEO_OPT（固定底层）
+    system_profile: slab_nonmetal
+    task_blueprint: geo_opt
+    patch_ids: [d3bj, dipole, fixed_atoms]
+  - id: interface_nvt
+    label: 界面 + NVT AIMD
+    system_profile: interface_nonmetal
+    task_blueprint: md_nvt
+    patch_ids: [d3bj, csvr_fast]
+  - id: liquid_npt_i
+    label: 液体 / 非晶 + NPT_I AIMD
+    system_profile: liquid_amorphous
+    task_blueprint: md_npt_i
+    patch_ids: [tight_mgrid, d3bj, csvr_fast]
+  - id: molecule_vib
+    label: 分子 + 振动分析
+    system_profile: molecule_0d
+    task_blueprint: vib
+    patch_ids: [d3bj]
+matrix:
+  energy:
+    molecule_0d: planned
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: supported
+    slab_nonmetal: risky
+    slab_metal: risky
+    interface_nonmetal: risky
+    interface_metal: risky
+    liquid_amorphous: risky
+  energy_force:
+    molecule_0d: planned
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: supported
+    slab_nonmetal: risky
+    slab_metal: risky
+    interface_nonmetal: risky
+    interface_metal: risky
+    liquid_amorphous: risky
+  geo_opt:
+    molecule_0d: planned
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: planned
+    slab_nonmetal: supported
+    slab_metal: supported
+    interface_nonmetal: risky
+    interface_metal: planned
+    liquid_amorphous: planned
+  cell_opt_bulk:
+    molecule_0d: blocked
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: planned
+    slab_nonmetal: blocked
+    slab_metal: blocked
+    interface_nonmetal: blocked
+    interface_metal: blocked
+    liquid_amorphous: risky
+  cell_opt_slab:
+    molecule_0d: blocked
+    bulk_3d_nonmetal: blocked
+    bulk_3d_metal: blocked
+    slab_nonmetal: planned
+    slab_metal: planned
+    interface_nonmetal: planned
+    interface_metal: planned
+    liquid_amorphous: blocked
+  md_nve:
+    molecule_0d: planned
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: planned
+    slab_nonmetal: risky
+    slab_metal: planned
+    interface_nonmetal: supported
+    interface_metal: planned
+    liquid_amorphous: supported
+  md_nvt:
+    molecule_0d: planned
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: planned
+    slab_nonmetal: risky
+    slab_metal: planned
+    interface_nonmetal: supported
+    interface_metal: planned
+    liquid_amorphous: supported
+  md_npt_i:
+    molecule_0d: blocked
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: planned
+    slab_nonmetal: blocked
+    slab_metal: blocked
+    interface_nonmetal: blocked
+    interface_metal: blocked
+    liquid_amorphous: supported
+  md_npt_f:
+    molecule_0d: blocked
+    bulk_3d_nonmetal: planned
+    bulk_3d_metal: planned
+    slab_nonmetal: blocked
+    slab_metal: blocked
+    interface_nonmetal: blocked
+    interface_metal: blocked
+    liquid_amorphous: risky
+  vib:
+    molecule_0d: supported
+    bulk_3d_nonmetal: blocked
+    bulk_3d_metal: blocked
+    slab_nonmetal: blocked
+    slab_metal: blocked
+    interface_nonmetal: blocked
+    interface_metal: blocked
+    liquid_amorphous: blocked
+  dos_pdos:
+    molecule_0d: planned
+    bulk_3d_nonmetal: risky
+    bulk_3d_metal: risky
+    slab_nonmetal: planned
+    slab_metal: planned
+    interface_nonmetal: risky
+    interface_metal: risky
+    liquid_amorphous: risky
+  band_path:
+    molecule_0d: blocked
+    bulk_3d_nonmetal: supported
+    bulk_3d_metal: supported
+    slab_nonmetal: supported
+    slab_metal: supported
+    interface_nonmetal: risky
+    interface_metal: risky
+    liquid_amorphous: blocked
+  charges_cubes:
+    molecule_0d: planned
+    bulk_3d_nonmetal: planned
+    bulk_3d_metal: planned
+    slab_nonmetal: planned
+    slab_metal: planned
+    interface_nonmetal: planned
+    interface_metal: planned
+    liquid_amorphous: planned
