@@ -24,7 +24,7 @@ from email.policy import default as email_policy
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 import errno
 import urllib.error
 import urllib.request
@@ -35,6 +35,7 @@ from .cp2k import (
     Cp2kLaunchService,
     Cp2kTaskPreparationService,
     Cp2kTaskRepository,
+    PolicyInput,
     PreparedStructure,
     build_render_context,
     default_poisson_solver_for_periodicity,
@@ -59,7 +60,6 @@ from .monitoring import (
 from .orchestrator import AutoSimLabBroker
 from .scheduler import infer_scheduler, task_profile_recommendation
 from .system import app_data_root, dumps_json
-from .cp2k.context import default_qs_extrapolation_settings
 import yaml
 
 
@@ -889,73 +889,18 @@ class DashboardService:
             "workflow_plan": preview.workflow_plan,
             "output_bundles": preview.output_bundles,
             "recommended_params_summary": preview.recommended_params_summary,
+            "policy_output": preview.policy_output,
         }
 
     def _cp2k_context_template(self, task_id: str) -> str:
-        spec = self._cp2k_repo.get_task_spec(task_id)
-        template_path = self._cp2k_repo.get_template_path(task_id)
-        placeholders = sorted(set(re.findall(r"\{\{\s*([A-Z0-9_]+)\s*\}\}", template_path.read_text(encoding="utf-8"))))
-        qs_extrapolation, qs_extrapolation_order = default_qs_extrapolation_settings(task_id)
-        defaults = {
-            "PROJECT": task_id,
-            "PRINT_LEVEL": "LOW",
-            "FLUSH_SHOULD_FLUSH": "T",
-            "BASIS_SET_FILE_LINES": "BASIS_SET_FILE_NAME BASIS_MOLOPT",
-            "POTENTIAL_FILE_LINES": "POTENTIAL_FILE_NAME GTH_POTENTIALS",
-            "SCF_GUESS": "RESTART",
-            "PERIODICITY": "XYZ",
-            "POISSON_SOLVER": "PERIODIC",
-            "WFN_RESTART_FILE_NAME": f"{task_id}.wfn",
-            "OT_MINIMIZER": "DIIS",
-            "OT_PRECONDITIONER": "FULL_ALL",
-            "OT_LINESEARCH": "2PNT",
-            "OPTIMIZER": "LBFGS",
-            "SCF_SMEAR_METHOD": "FERMI_DIRAC",
-            "MIXING_METHOD": "BROYDEN_MIXING",
-            "MIXING_ALPHA": "0.20",
-            "MIXING_BETA": "1.50",
-            "MIXING_NBROYDEN": 8,
-            "OUTER_EPS_SCF": "1.0E-6",
-            "OUTER_MAX_SCF": 10,
-            "THERMOSTAT_TYPE": "CSVR",
-            "NOSE_LENGTH": 3,
-            "NOSE_MTS": 2,
-            "NOSE_YOSHIDA": 3,
-            "EXT_RESTART_BLOCK_OPTIONAL": '""',
-            "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {task_id}.wfn",
-            "VDW_BLOCK_OPTIONAL": '""',
-            "SURFACE_DIPOLE_BLOCK_OPTIONAL": '""',
-            "MOTION_CONSTRAINT_BLOCK_OPTIONAL": '""',
-        }
-        if qs_extrapolation:
-            defaults["QS_EXTRAPOLATION"] = qs_extrapolation
-        if qs_extrapolation_order != "":
-            defaults["QS_EXTRAPOLATION_ORDER"] = qs_extrapolation_order
-        block_defaults = {
-            "CELL_BLOCK_FROM_CIF": "|\n  ABC 10.0 10.0 10.0",
-            "CELL_BLOCK_FROM_CIF_WITH_VACUUM": "|\n  ABC 10.0 10.0 25.0",
-            "COORD_BLOCK_FROM_CIF": "|\n  H 0.0 0.0 0.0",
-            "COORD_BLOCK_SUPERCELL": "|\n  H 0.0 0.0 0.0",
-            "CELL_BLOCK_SUPERCELL": "|\n  ABC 20.0 20.0 20.0",
-            "COORD_BLOCK_FROM_CIF_OR_XYZ": "|\n  H 0.0 0.0 0.0",
-            "KIND_BLOCKS": "|\n  &KIND H\n    ELEMENT H\n    BASIS_SET DZVP-MOLOPT-SR-GTH\n    POTENTIAL GTH-PBE-q1\n  &END KIND",
-            "BAND_PATH_BLOCK": "|\n  KPOINT_SET GAMMA",
-        }
-        lines: list[str] = []
-        for name in placeholders:
-            if name in {"QS_EXTRAPOLATION", "QS_EXTRAPOLATION_ORDER"} and name not in defaults:
-                continue
-            if name in defaults:
-                lines.append(f"{name}: {defaults[name]}")
-            elif name in block_defaults:
-                lines.append(f"{name}: {block_defaults[name]}")
-            elif name in spec.required_human_confirmation:
-                lines.append(f"{name}: ")
-            else:
-                lines.append(f"{name}: ")
-        return "\n".join(lines) + "\n"
+        _ = task_id
+        # Non-preview dashboard task selection should not synthesize a policy-bypassing render context.
+        # The authoritative render context now comes from preview -> PolicyOutput.
+        return ""
 
     def _normalize_cp2k_submission_context(self, task_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        embedded_policy_output = payload.get("policy_output")
+        policy_output = copy.deepcopy(embedded_policy_output) if isinstance(embedded_policy_output, dict) else None
         if any(key in payload for key in ("parameters", "structure", "restart")):
             structure_raw = dict(payload.get("structure") or {})
             parameters_raw = dict(payload.get("parameters") or {})
@@ -989,21 +934,41 @@ class DashboardService:
                 parameters_raw,
                 restart=restart,
             )
+            if policy_output is not None:
+                context = self._cp2k_launch.renderer.build_context(
+                    task_id,
+                    structure,
+                    parameters_raw,
+                    restart=restart,
+                    policy_output=policy_output,
+                )
             return context.as_template_context()
         normalized = dict(payload)
-        qs_extrapolation, _ = default_qs_extrapolation_settings(task_id)
         project = str(normalized.get("PROJECT") or task_id).strip() or task_id
         periodicity = str(normalized.get("PERIODICITY") or "XYZ").strip().upper() or "XYZ"
+        policy_defaults = self._cp2k_prepare.policy.build_precision_scf_defaults(
+            PolicyInput(
+                task_id=task_id,
+                project=project,
+                material_profile={},
+            )
+        )
         normalized.setdefault("PROJECT", project)
         normalized.setdefault("PRINT_LEVEL", "LOW")
         normalized.setdefault("BASIS_SET_FILE_LINES", "BASIS_SET_FILE_NAME BASIS_MOLOPT")
         normalized.setdefault("POTENTIAL_FILE_LINES", "POTENTIAL_FILE_NAME GTH_POTENTIALS")
         normalized.setdefault("PERIODICITY", periodicity)
         normalized.setdefault("POISSON_SOLVER", default_poisson_solver_for_periodicity(periodicity))
-        normalized.setdefault("QS_EXTRAPOLATION", qs_extrapolation)
+        normalized.setdefault("SCF_GUESS", policy_defaults.get("SCF_GUESS", "RESTART"))
+        normalized.setdefault("NGRIDS", policy_defaults.get("NGRIDS", 5))
+        normalized.setdefault("EPS_DEFAULT", policy_defaults.get("EPS_DEFAULT"))
+        normalized.setdefault("QS_EXTRAPOLATION", policy_defaults.get("QS_EXTRAPOLATION", ""))
         normalized.setdefault(
             "QS_EXTRAPOLATION_ORDER",
-            3 if str(normalized.get("QS_EXTRAPOLATION") or "").strip().upper() in {"ASPC", "PS"} else "",
+            policy_defaults.get(
+                "QS_EXTRAPOLATION_ORDER",
+                3 if str(normalized.get("QS_EXTRAPOLATION") or "").strip().upper() in {"ASPC", "PS"} else "",
+            ),
         )
         normalized.setdefault("WFN_RESTART_FILE_NAME", f"{project}.wfn")
         if not str(normalized.get("WFN_RESTART_LINE_OPTIONAL") or "").strip():
@@ -1011,11 +976,9 @@ class DashboardService:
         normalized.setdefault("OT_MINIMIZER", "DIIS")
         normalized.setdefault("OT_PRECONDITIONER", "FULL_ALL")
         normalized.setdefault("OT_LINESEARCH", "2PNT")
-        if task_id in {"aimd_nvt_gamma", "aimd_npt_i_gamma"}:
-            normalized.setdefault("THERMOSTAT_TYPE", "CSVR")
-            normalized.setdefault("NOSE_LENGTH", 3)
-            normalized.setdefault("NOSE_MTS", 2)
-            normalized.setdefault("NOSE_YOSHIDA", 3)
+        if policy_output and isinstance(policy_output.get("render_payload"), Mapping):
+            for key, value in dict(policy_output["render_payload"]).items():
+                normalized.setdefault(str(key).upper(), value)
         return normalized
 
     def _resolve_submission_queue(
@@ -1308,6 +1271,7 @@ class DashboardService:
         task_id: str | None,
         context_text: str | None,
         input_text: str | None,
+        policy_output: Mapping[str, Any] | None = None,
         queue: str | None,
         job_name: str | None,
         task_profile: str | None,
@@ -1337,6 +1301,8 @@ class DashboardService:
             raise DashboardRequestError(f"Invalid render_context YAML: {exc}", status=HTTPStatus.BAD_REQUEST) from exc
         if not isinstance(context_payload, dict):
             raise DashboardRequestError("render_context must decode to a mapping", status=HTTPStatus.BAD_REQUEST)
+        if isinstance(policy_output, Mapping):
+            context_payload["policy_output"] = copy.deepcopy(dict(policy_output))
         context_payload = self._normalize_cp2k_submission_context(selected_task_id, context_payload)
 
         snapshot = self.broker.scheduler_snapshot(target_name)
@@ -1427,6 +1393,7 @@ class DashboardService:
         task_id: str | None,
         context_text: str | None,
         input_text: str | None,
+        policy_output: Mapping[str, Any] | None = None,
         open_dir: bool = False,
     ) -> dict[str, Any]:
         if "cp2k" not in supported_templates(target_name):
@@ -1450,6 +1417,8 @@ class DashboardService:
             raise DashboardRequestError(f"Invalid render_context YAML: {exc}", status=HTTPStatus.BAD_REQUEST) from exc
         if not isinstance(context_payload, dict):
             raise DashboardRequestError("render_context must decode to a mapping", status=HTTPStatus.BAD_REQUEST)
+        if isinstance(policy_output, Mapping):
+            context_payload["policy_output"] = copy.deepcopy(dict(policy_output))
         context_payload = self._normalize_cp2k_submission_context(selected_task_id, context_payload)
         project_value = str(context_payload.get("PROJECT") or "").strip() or selected_task_id
         normalized_input_text = _normalize_cp2k_input_override(
@@ -2100,6 +2069,7 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             task_id=payload.get("task_id"),
                             context_text=payload.get("context_text"),
                             input_text=payload.get("input_text"),
+                            policy_output=payload.get("policy_output"),
                             queue=payload.get("queue"),
                             job_name=payload.get("job_name"),
                             task_profile=payload.get("task_profile"),
@@ -2128,6 +2098,7 @@ def create_dashboard_handler(service: DashboardService, session_controller: Dash
                             task_id=payload.get("task_id"),
                             context_text=payload.get("context_text"),
                             input_text=payload.get("input_text"),
+                            policy_output=payload.get("policy_output"),
                             open_dir=bool(payload.get("open_dir", False)),
                         )
                     )

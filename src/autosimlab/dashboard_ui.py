@@ -7134,9 +7134,6 @@ DASHBOARD_HTML = """<!doctype html>
       if (!els.cp2kWalltimeInput.value && document.activeElement !== els.cp2kWalltimeInput) {
         els.cp2kWalltimeInput.value = cp2kProfile?.recommended_walltime || "";
       }
-      if (!preview && selectedTask && (!state.cp2kContextDirty || !els.cp2kContextTextarea.value.trim())) {
-        els.cp2kContextTextarea.value = selectedTask.context_template || "";
-      }
       els.cp2kSpecSubmitStatus.textContent = "等待任务选择";
       els.cp2kSpecSubmitStatus.className = "status-pill";
       const notes = [];
@@ -7242,21 +7239,57 @@ DASHBOARD_HTML = """<!doctype html>
       return ruleId ? `${layer} · ${ruleId}` : layer;
     }
 
+    function cp2kPolicyOutput(preview) {
+      const payload = preview?.policy_output;
+      return payload && typeof payload === "object" ? payload : {};
+    }
+
+    function cp2kPolicyParameters(preview) {
+      const raw = cp2kPolicyOutput(preview).parameters;
+      if (raw && typeof raw === "object") return raw;
+      return preview?.parameter_values || {};
+    }
+
+    function cp2kPolicyHiddenParameters(preview) {
+      const raw = cp2kPolicyOutput(preview).hidden_parameters;
+      return raw && typeof raw === "object" ? raw : {};
+    }
+
+    function cp2kPolicyProvenance(preview) {
+      const raw = cp2kPolicyOutput(preview).provenance;
+      return raw && typeof raw === "object" ? raw : {};
+    }
+
+    function cp2kPolicyValidations(preview) {
+      const direct = cp2kPolicyOutput(preview).validations;
+      return Array.isArray(direct) ? direct : [];
+    }
+
+    function cp2kPolicyValue(preview, key, {hidden = false} = {}) {
+      const source = hidden ? cp2kPolicyHiddenParameters(preview) : cp2kPolicyParameters(preview);
+      return source ? source[key] : undefined;
+    }
+
+    function formatCp2kKMesh(preview) {
+      const params = cp2kPolicyParameters(preview);
+      const mesh = ["KX", "KY", "KZ"].map((key) => params?.[key]);
+      if (mesh.some((value) => value === undefined || value === null || String(value).trim() === "")) return "";
+      return `${mesh[0]} x ${mesh[1]} x ${mesh[2]}`;
+    }
+
     function cp2kParameterSourceText(key, preview) {
-      const detail = preview?.recommended_params_summary?.provenance_detail?.[key];
+      const detail = cp2kPolicyProvenance(preview)?.[key];
       const origin = detail?.final_origin;
       if (origin) return summarizeCp2kPolicyOrigin(origin, "-");
-      const flat = String(preview?.parameter_provenance?.[key] || "").trim();
-      if (!flat) return "-";
-      const [layer, ...rest] = flat.split(":");
-      return summarizeCp2kPolicyOrigin({layer, rule_id: rest.join(":")}, flat);
+      return "-";
     }
 
     function formatCp2kPolicyHints(preview) {
       if (!preview) return "";
-      const hidden = preview?.recommended_params_summary?.hidden_params || {};
-      const warnings = (preview?.recommended_params_summary?.policy_warnings || []).map((item) => item?.message).filter(Boolean);
-      const blocked = (preview?.recommended_params_summary?.blocked_requirements || []).map((item) => item?.message).filter(Boolean);
+      const hidden = cp2kPolicyHiddenParameters(preview);
+      const validations = cp2kPolicyValidations(preview);
+      const warnings = validations.filter((item) => String(item?.kind || "").toLowerCase() === "warn").map((item) => item?.message).filter(Boolean);
+      const blocked = validations.filter((item) => Boolean(item?.blocking) || String(item?.kind || "").toLowerCase() === "forbid" || String(item?.kind || "").toLowerCase() === "require").map((item) => item?.message).filter(Boolean);
       const hints = [];
       if (hidden.SAMPLING_MODE) hints.push(`Sampling: ${hidden.SAMPLING_MODE}`);
       if (hidden.SAMPLING_SEED_CLASS) hints.push(`Seed: ${hidden.SAMPLING_SEED_CLASS}`);
@@ -7290,7 +7323,7 @@ DASHBOARD_HTML = """<!doctype html>
     }
 
     function formatCp2kProvenanceGroups(preview) {
-      const detail = preview?.recommended_params_summary?.provenance_detail || {};
+      const detail = cp2kPolicyProvenance(preview);
       const grouped = {};
       Object.entries(detail).forEach(([key, entry]) => {
         const origin = entry?.final_origin || {};
@@ -7307,66 +7340,68 @@ DASHBOARD_HTML = """<!doctype html>
 
     function renderCp2kPolicySummary(preview) {
       if (!els.cp2kPolicySummaryGrid) return;
-      if (!preview?.recommended_params_summary) {
+      if (!preview?.policy_output) {
         updateElementHTML(els.cp2kPolicySummaryGrid, "");
         return;
       }
-      const summary = preview.recommended_params_summary || {};
+      const params = cp2kPolicyParameters(preview);
+      const hidden = cp2kPolicyHiddenParameters(preview);
+      const validations = cp2kPolicyValidations(preview);
       const samplingItems = [
-        {label: "Sampling Mode", value: summary.hidden_params?.SAMPLING_MODE},
-        {label: "Seed Class", value: summary.hidden_params?.SAMPLING_SEED_CLASS},
-        {label: "Suggested Mesh", value: summary.kmesh?.suggested_k_mesh},
-        {label: "Effective Spacing", value: summary.kmesh?.effective_kpoint_spacing_ang_inv},
+        {label: "Sampling Mode", value: hidden.SAMPLING_MODE},
+        {label: "Seed Class", value: hidden.SAMPLING_SEED_CLASS},
+        {label: "K Mesh", value: formatCp2kKMesh(preview)},
+        {label: "Effective Spacing", value: hidden.KPOINT_SPACING_ANG_INV},
       ];
       const scfItems = [
-        {label: "CUTOFF", value: summary.scf?.cutoff_ry},
-        {label: "REL_CUTOFF", value: summary.scf?.rel_cutoff_ry},
-        {label: "EPS_SCF", value: summary.scf?.eps_scf},
-        {label: "MAX_SCF", value: summary.scf?.max_scf},
-        {label: "SCF_GUESS", value: summary.scf?.scf_guess},
-        {label: "QS", value: summary.scf?.qs_extrapolation},
+        {label: "CUTOFF", value: params.CUTOFF_RY},
+        {label: "REL_CUTOFF", value: params.REL_CUTOFF_RY},
+        {label: "EPS_SCF", value: params.EPS_SCF},
+        {label: "MAX_SCF", value: params.MAX_SCF},
+        {label: "SCF_GUESS", value: params.SCF_GUESS},
+        {label: "QS", value: params.QS_EXTRAPOLATION},
       ];
       const geometryItems = [
-        {label: "MAX_GEO_ITER", value: summary.geometry?.max_geo_iter},
-        {label: "MAX_CELL_ITER", value: summary.geometry?.max_cell_iter},
-        {label: "MAX_FORCE", value: summary.geometry?.max_force},
-        {label: "PRESS_TOL", value: summary.geometry?.pressure_tolerance_bar},
-        {label: "KEEP_SYMMETRY", value: summary.geometry?.keep_symmetry},
+        {label: "MAX_GEO_ITER", value: params.MAX_GEO_ITER},
+        {label: "MAX_CELL_ITER", value: params.MAX_CELL_ITER},
+        {label: "MAX_FORCE", value: params.MAX_FORCE},
+        {label: "PRESS_TOL", value: params.PRESSURE_TOLERANCE_BAR},
+        {label: "KEEP_SYMMETRY", value: params.KEEP_SYMMETRY},
       ];
       const mdItems = [
-        {label: "TIMESTEP", value: summary.md?.timestep_fs},
-        {label: "TEMP", value: summary.md?.temperature_k},
-        {label: "THERMOSTAT", value: summary.md?.thermostat_type},
-        {label: "THERMO TAU", value: summary.md?.thermo_timecon_fs},
-        {label: "PRESSURE", value: summary.md?.pressure_bar},
-        {label: "BARO TAU", value: summary.md?.baro_timecon_fs},
+        {label: "TIMESTEP", value: params.TIMESTEP_FS},
+        {label: "TEMP", value: params.TEMPERATURE_K},
+        {label: "THERMOSTAT", value: params.THERMOSTAT_TYPE},
+        {label: "THERMO TAU", value: params.THERMO_TIMECON_FS},
+        {label: "PRESSURE", value: params.PRESSURE_BAR},
+        {label: "BARO TAU", value: params.BARO_TIMECON_FS},
       ];
       const workflowItems = [
-        {label: "Restart", value: summary.workflow?.restart_mode},
-        {label: "Downstream", value: summary.workflow?.downstream_goal},
-        {label: "Final Static", value: summary.hidden_params?.FOLLOWON_FINAL_STATIC_REQUIRED ? "yes" : ""},
-        {label: "Bridge Static", value: summary.hidden_params?.FOLLOWON_BRIDGE_STATIC_REQUIRED ? "yes" : ""},
-        {label: "Follow-on Family", value: summary.hidden_params?.FOLLOWON_ABSTRACT_FAMILY},
-        {label: "WFN Restart", value: summary.hidden_params?.WFN_RESTART_RECOMMENDED ? "recommended" : ""},
+        {label: "Restart", value: preview?.workflow_plan?.restart_mode},
+        {label: "Downstream", value: preview?.workflow_plan?.downstream_goal},
+        {label: "Final Static", value: hidden.FOLLOWON_FINAL_STATIC_REQUIRED ? "yes" : ""},
+        {label: "Bridge Static", value: hidden.FOLLOWON_BRIDGE_STATIC_REQUIRED ? "yes" : ""},
+        {label: "Follow-on Family", value: hidden.FOLLOWON_ABSTRACT_FAMILY},
+        {label: "WFN Restart", value: hidden.WFN_RESTART_RECOMMENDED ? "recommended" : ""},
       ];
       const restartItems = [
-        {label: "Poisson", value: summary.restart?.poisson_solver},
-        {label: "WFN File", value: summary.restart?.wfn_restart_file_name},
-        {label: "WFN Line", value: summary.restart?.wfn_restart_line},
+        {label: "Poisson", value: params.POISSON_SOLVER},
+        {label: "WFN File", value: params.WFN_RESTART_FILE_NAME},
+        {label: "WFN Line", value: params.WFN_RESTART_LINE_OPTIONAL},
       ];
       const advancedItems = [
-        {label: "Optimizer", value: summary.advanced_controls?.optimizer},
-        {label: "Smear", value: summary.advanced_controls?.scf_smear_method},
-        {label: "NOSE LENGTH", value: summary.advanced_controls?.nose_length},
-        {label: "NOSE MTS", value: summary.advanced_controls?.nose_mts},
-        {label: "NOSE YOSHIDA", value: summary.advanced_controls?.nose_yoshida},
-        {label: "OUTER EPS", value: summary.scf?.outer_eps_scf},
-        {label: "OUTER MAX", value: summary.scf?.outer_max_scf},
+        {label: "Optimizer", value: params.OPTIMIZER},
+        {label: "Smear", value: params.SCF_SMEAR_METHOD},
+        {label: "NOSE LENGTH", value: params.NOSE_LENGTH},
+        {label: "NOSE MTS", value: params.NOSE_MTS},
+        {label: "NOSE YOSHIDA", value: params.NOSE_YOSHIDA},
+        {label: "OUTER EPS", value: params.OUTER_EPS_SCF},
+        {label: "OUTER MAX", value: params.OUTER_MAX_SCF},
       ];
-      const warningItems = [
-        ...((summary.policy_warnings || []).map((item) => ({label: "Warning", value: item?.message}))),
-        ...((summary.blocked_requirements || []).map((item) => ({label: "Blocked", value: item?.message}))),
-      ];
+      const validationItems = validations.map((item) => ({
+        label: `${String(item?.kind || item?.severity || "validation").toUpperCase()}${item?.parameter ? ` · ${item.parameter}` : ""}`,
+        value: `${item?.code ? `[${item.code}] ` : ""}${item?.message || ""}${item?.condition ? ` (${item.condition})` : ""}`,
+      }));
       const provenanceItems = formatCp2kProvenanceGroups(preview);
       const html = [
         formatCp2kPolicyGroup("Sampling", samplingItems),
@@ -7377,7 +7412,7 @@ DASHBOARD_HTML = """<!doctype html>
         formatCp2kPolicyGroup("Restart / Poisson", restartItems),
         formatCp2kPolicyGroup("Advanced Controls", advancedItems),
         formatCp2kPolicyGroup("Parameter Sources", provenanceItems, {wide: true}),
-        formatCp2kPolicyGroup("Warnings & Requirements", warningItems, {wide: true}),
+        formatCp2kPolicyGroup("Validations", validationItems, {wide: true}),
       ].filter(Boolean).join("");
       updateElementHTML(els.cp2kPolicySummaryGrid, html || `<div class="muted">No grouped policy summary available yet.</div>`);
     }
@@ -7747,6 +7782,7 @@ DASHBOARD_HTML = """<!doctype html>
             task_id: taskId,
             context_text: contextText,
             input_text: els.cp2kInputTextarea.value || "",
+            policy_output: state.cp2kPreviewPayload?.policy_output || null,
             queue: els.cp2kQueueSelect.value,
             job_name: els.cp2kJobNameInput.value.trim(),
             task_profile: "cp2k",
@@ -7790,6 +7826,7 @@ DASHBOARD_HTML = """<!doctype html>
             task_id: taskId,
             context_text: contextText,
             input_text: els.cp2kInputTextarea.value || "",
+            policy_output: state.cp2kPreviewPayload?.policy_output || null,
             open_dir: true,
           }),
         });

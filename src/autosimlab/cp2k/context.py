@@ -5,7 +5,6 @@ from typing import Any, Mapping
 from .models import PreparedStructure, RenderContext, RestartRenderOptions, TaskSpec
 
 
-_AIMD_TASK_IDS = {"aimd_nvt_gamma", "aimd_npt_i_gamma"}
 _EXPLICIT_KPOINT_TASK_IDS = {
     "sp_periodic_kpoints_smearing",
     "geo_opt_slab_xy",
@@ -17,11 +16,6 @@ _SMEAR_TASK_IDS = {
     "sp_periodic_kpoints_smearing",
     "geo_opt_slab_xy",
     "pdos_gamma_supercell",
-}
-_GEO_OPT_TASK_IDS = {
-    "geo_opt_periodic_gamma_ot",
-    "geo_opt_crystal_kpoints",
-    "geo_opt_slab_xy",
 }
 
 
@@ -46,13 +40,6 @@ def build_render_context(
 ) -> RenderContext:
     normalized_params = {str(key).upper(): _normalize_template_value(value) for key, value in (params or {}).items()}
     normalized_extra = {str(key).upper(): _normalize_template_value(value) for key, value in (extra_context or {}).items()}
-    default_qs_extrapolation, _ = default_qs_extrapolation_settings(task_spec.task_id, structure=structure)
-    resolved_qs_extrapolation = normalized_params.get("QS_EXTRAPOLATION", default_qs_extrapolation)
-    resolved_qs_extrapolation_order = normalized_params.get(
-        "QS_EXTRAPOLATION_ORDER",
-        3 if str(resolved_qs_extrapolation or "").strip().upper() in {"ASPC", "PS"} else "",
-    )
-
     project = _normalize_project_name(normalized_params.get("PROJECT"), default=task_spec.task_id)
     periodicity = str(
         normalized_params.get("PERIODICITY")
@@ -69,11 +56,13 @@ def build_render_context(
         "VDW_BLOCK_OPTIONAL": normalized_params.get("VDW_BLOCK_OPTIONAL", ""),
         "SURFACE_DIPOLE_BLOCK_OPTIONAL": normalized_params.get("SURFACE_DIPOLE_BLOCK_OPTIONAL", ""),
         "MOTION_CONSTRAINT_BLOCK_OPTIONAL": normalized_params.get("MOTION_CONSTRAINT_BLOCK_OPTIONAL", ""),
+        "DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL": normalized_params.get("DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL", ""),
         "PERIODICITY": periodicity,
         "POISSON_SOLVER": normalized_params.get("POISSON_SOLVER", default_poisson_solver_for_periodicity(periodicity)),
-        "EPS_DEFAULT": normalized_params.get("EPS_DEFAULT", "1.0E-10"),
-        "QS_EXTRAPOLATION": resolved_qs_extrapolation,
-        "QS_EXTRAPOLATION_ORDER": resolved_qs_extrapolation_order,
+        "NGRIDS": normalized_params.get("NGRIDS"),
+        "EPS_DEFAULT": normalized_params.get("EPS_DEFAULT"),
+        "QS_EXTRAPOLATION": normalized_params.get("QS_EXTRAPOLATION", ""),
+        "QS_EXTRAPOLATION_ORDER": normalized_params.get("QS_EXTRAPOLATION_ORDER", ""),
         "WFN_RESTART_FILE_NAME": normalized_params.get("WFN_RESTART_FILE_NAME", f"{project}.wfn"),
         "WFN_RESTART_LINE_OPTIONAL": normalized_params.get(
             "WFN_RESTART_LINE_OPTIONAL",
@@ -82,10 +71,7 @@ def build_render_context(
         "OT_PRECONDITIONER": normalized_params.get("OT_PRECONDITIONER", "FULL_ALL"),
         "OT_MINIMIZER": normalized_params.get("OT_MINIMIZER", "DIIS"),
         "OT_LINESEARCH": normalized_params.get("OT_LINESEARCH", "2PNT"),
-        "OPTIMIZER": normalized_params.get(
-            "OPTIMIZER",
-            "LBFGS" if task_spec.task_id in _GEO_OPT_TASK_IDS else ("BFGS" if task_spec.task_id == "cell_opt_crystal_kpoints" else ""),
-        ),
+        "OPTIMIZER": normalized_params.get("OPTIMIZER"),
         "SCF_SMEAR_METHOD": normalized_params.get(
             "SCF_SMEAR_METHOD",
             "FERMI_DIRAC" if task_spec.task_id in _SMEAR_TASK_IDS else "",
@@ -100,13 +86,8 @@ def build_render_context(
         merged_params["OUTER_EPS_SCF"] = merged_params["EPS_SCF"]
     if "OUTER_MAX_SCF" not in merged_params:
         merged_params["OUTER_MAX_SCF"] = 10
-    if task_spec.task_id in _AIMD_TASK_IDS:
-        merged_params.setdefault("THERMOSTAT_TYPE", "CSVR")
-        merged_params.setdefault("NOSE_LENGTH", 3)
-        merged_params.setdefault("NOSE_MTS", 2)
-        merged_params.setdefault("NOSE_YOSHIDA", 3)
     restart_options = restart or RestartRenderOptions(
-        scf_guess=str(merged_params.get("SCF_GUESS") or "RESTART"),
+        scf_guess=str(merged_params.get("SCF_GUESS") or ""),
         wfn_restart_file_name=str(merged_params.get("WFN_RESTART_FILE_NAME") or f"{project}.wfn"),
     )
     if not str(restart_options.wfn_restart_file_name or "").strip():

@@ -237,6 +237,11 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert preview.recommended_params_summary["scf"]["cutoff_ry"] == preview.precision_policy["cutoff_ry"]
     assert preview.recommended_params_summary["hidden_params"]["SAMPLING_MODE"] == "gamma_like"
     assert preview.parameter_provenance["CUTOFF_RY"].startswith("derived_profile_modifiers:")
+    assert preview.policy_output["task_id"] == preview.task_id
+    assert preview.policy_output["parameters"]["NGRIDS"] == 5
+    assert preview.policy_output["parameters"]["CUTOFF_RY"] == preview.parameter_values["CUTOFF_RY"]
+    assert preview.policy_output["provenance"]["CUTOFF_RY"]["final_origin"]["layer"] == "derived_profile_modifiers"
+    assert "NGRIDS 5" in preview.rendered_input
 
 
 def test_preview_from_cif_keeps_cell_output_enabled_for_aimd_npt(tmp_path: Path) -> None:
@@ -438,6 +443,11 @@ def test_preview_from_cif_uses_task_tiered_kmesh_recommendations(tmp_path: Path)
     assert "EXTRAPOLATION_ORDER" not in smearing_preview.rendered_input
     assert "EXTRAPOLATION USE_GUESS" in band_preview.rendered_input
     assert "EXTRAPOLATION_ORDER" not in band_preview.rendered_input
+    assert band_preview.output_bundles["analysis_print_bundle"]["apply_now"] is True
+    assert any(
+        item["code"] == "bundle.band.requires_explicit_kpoints"
+        for item in band_preview.output_bundles["analysis_print_bundle"]["requirements"]
+    )
 
 
 def test_preview_from_cif_uses_aimd_precision_and_thermostat_defaults(tmp_path: Path) -> None:
@@ -484,6 +494,36 @@ def test_preview_from_cif_builds_nve_without_thermostat_block(tmp_path: Path) ->
     assert preview.parameter_values["TEMPERATURE_K"] == 300
     assert "ENSEMBLE NVE" in preview.rendered_input
     assert "&THERMOSTAT" not in preview.rendered_input
+
+
+def test_preview_from_cif_surfaces_motion_policy_validations_for_forbidden_params(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_periodic_cif(tmp_path / "geoopt_forbid_motion.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        parameter_overrides={"PRESSURE_BAR": "1.5"},
+    )
+
+    validations = {
+        item["code"]: item
+        for item in preview.policy_output["validations"]
+    }
+
+    assert validations["motion.md.pressure.forbid_non_npt"]["kind"] == "forbid"
+    assert validations["motion.md.pressure.forbid_non_npt"]["blocking"] is True
+    assert validations["motion.md.pressure.forbid_non_npt"]["condition"] == "Triggered when PRESSURE_BAR is supplied outside NPT MD."
+    assert validations["motion.md.pressure.forbid_non_npt"]["scenarios"] == ["non_npt_workflow"]
+    assert any(
+        item["code"] == "motion.md.pressure.forbid_non_npt"
+        for item in preview.recommended_params_summary["validations"]
+    )
 
 
 def test_preview_from_cif_accepts_ot_minimizer_override(tmp_path: Path) -> None:
@@ -690,6 +730,13 @@ def test_preview_from_builder_resolves_bulk_geo_opt_and_tracks_patch_provenance(
     assert preview.assembly["abstract_contract_family"] == "geometry_optimization"
     assert preview.assembly["support_status"] == "supported_now"
     assert preview.parameter_provenance["CUTOFF_RY"] == "patch:tight_mgrid"
+    assert preview.policy_output["provenance"]["CUTOFF_RY"]["final_origin"]["layer"] == "patch"
+    assert preview.policy_output["provenance"]["CUTOFF_RY"]["final_origin"]["rule_id"] == "tight_mgrid"
+    assert [item["layer"] for item in preview.policy_output["provenance"]["CUTOFF_RY"]["history"]] == [
+        "motherboard_defaults",
+        "derived_profile_modifiers",
+        "patch",
+    ]
     assert "TYPE DFTD3(BJ)" in preview.rendered_input
     assert "CUTOFF 800" in preview.rendered_input
 
@@ -845,9 +892,16 @@ def test_preview_from_cif_tracks_keep_symmetry_policy_metadata(tmp_path: Path) -
     )
 
     assert preview.parameter_values["KX"] >= 1
+    assert preview.policy_output["parameters"]["MAX_CELL_ITER"] == 100
+    assert preview.policy_output["parameters"]["KEEP_SYMMETRY"] == "F"
+    assert preview.policy_output["hidden_parameters"]["KEEP_SPACE_GROUP"] == "F"
     assert preview.recommended_params_summary["hidden_params"]["KEEP_SPACE_GROUP"] == "F"
     assert preview.parameter_provenance["KEEP_SYMMETRY"].startswith("task_family_modifiers:")
     assert preview.recommended_params_summary["advanced_controls"]["optimizer"] == "BFGS"
+    assert any(
+        item["code"] == "motion.cell.keep_space_group.alias" and item["kind"] == "warn"
+        for item in preview.policy_output["validations"]
+    )
 
 
 def test_preview_from_cif_builds_workflow_plan_for_md_to_static_chain(tmp_path: Path) -> None:
@@ -871,3 +925,29 @@ def test_preview_from_cif_builds_workflow_plan_for_md_to_static_chain(tmp_path: 
     assert any("THERMOSTAT" in item for item in preview.workflow_plan["warnings"])
     assert any(item["artifact"] == "HIRSHFELD / MULLIKEN / LOWDIN" for item in preview.output_bundles["next_task_expected_outputs"])
     assert preview.output_bundles["continuation_print_bundle"]["files"]
+    assert any(
+        item["code"] == "bundle.charges.requires_bridge_static"
+        for item in preview.output_bundles["analysis_print_bundle"]["requirements"]
+    )
+
+
+def test_preview_from_cif_builds_pdos_analysis_bundle_requirements(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_large_cell_sic_cif(tmp_path / "pdos_supercell.cif")
+
+    preview = service.preview_from_cif(
+        "pdos_gamma_supercell",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.output_bundles["analysis_print_bundle"]["apply_now"] is True
+    assert any(
+        item["code"] == "bundle.dos.requires_nlumo"
+        for item in preview.output_bundles["analysis_print_bundle"]["requirements"]
+    )
+    assert "NLUMO 80" in preview.rendered_input

@@ -482,6 +482,9 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'window.matchMedia("(max-width: 860px)")' in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = false;" in html
     assert "window.__AUTOSIMLAB_MOBILE_MODE = true;" in mobile_html
+    assert "selectedTask.context_template" not in html
+    assert "recommended_params_summary?.provenance_detail" not in html
+    assert "recommended_params_summary?.hidden_params" not in html
 
 
 def test_render_dashboard_html_hides_planner_guidance_copy(tmp_path: Path) -> None:
@@ -1046,6 +1049,7 @@ def test_dashboard_service_exposes_generated_templates_for_zstu_targets() -> Non
     assert generated["cp2k"]["recommended_queue"] == "sugon"
     assert generated["cp2k"]["recommended_ppn"] == 64
     assert any(item["task_id"] == "band_structure_kpath" for item in payload["cp2k_task_catalog"])
+    assert all(item.get("context_template", "") == "" for item in payload["cp2k_task_catalog"])
     assert payload["cp2k_input_builder"]["system_profiles"]
     assert payload["cp2k_input_builder"]["motherboards"]
     assert payload["cp2k_input_builder"]["task_blueprints"]
@@ -1885,6 +1889,25 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert payload["derived_profile_summary"]["system_profile"] == "bulk_3d_nonmetal"
     assert payload["recommended_params_summary"]["scf"]["cutoff_ry"] == payload["precision_policy"]["cutoff_ry"]
     assert payload["recommended_params_summary"]["hidden_params"]["SAMPLING_MODE"] == "gamma_like"
+    assert payload["policy_output"]["task_id"] == payload["task_id"]
+
+
+def test_dashboard_normalize_cp2k_flat_context_backfills_migrated_policy_fields(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+
+    normalized = service._normalize_cp2k_submission_context(
+        "aimd_nvt_gamma",
+        {
+            "PROJECT": "aimd-manual",
+            "PERIODICITY": "XYZ",
+        },
+    )
+
+    assert normalized["SCF_GUESS"] == "RESTART"
+    assert normalized["NGRIDS"] == 5
+    assert normalized["EPS_DEFAULT"] == "1.0E-12"
+    assert normalized["QS_EXTRAPOLATION"] == "ASPC"
+    assert normalized["QS_EXTRAPOLATION_ORDER"] == 3
 
 
 def test_dashboard_service_preview_cp2k_spec_task_auto_selects_task(tmp_path: Path) -> None:
@@ -2170,6 +2193,26 @@ def test_dashboard_service_export_cp2k_spec_task_local_writes_input_and_context(
     assert "PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)" in input_path.read_text(encoding="utf-8")
     assert context_path.read_text(encoding="utf-8") == preview["context_text"]
     assert Path(payload["local_dir"]).parent == service._cp2k_local_export_root
+
+
+def test_dashboard_service_export_cp2k_spec_task_local_renders_analysis_bundle_from_policy_output(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    service._cp2k_local_export_root = tmp_path / "local-exports"
+    context_text = (ROOT / "tests" / "fixtures" / "cp2k" / "render_contexts" / "band_structure_kpath.yaml").read_text(encoding="utf-8")
+
+    payload = service.export_cp2k_spec_task_local(
+        "zstu_grjin",
+        task_id="band_structure_kpath",
+        context_text=context_text,
+        input_text=None,
+        open_dir=False,
+    )
+
+    input_path = Path(payload["input_path"])
+    rendered = input_path.read_text(encoding="utf-8")
+
+    assert "&BAND_STRUCTURE ON" in rendered
+    assert "ADDED_MOS 12" in rendered
 
 
 def test_dashboard_mobile_route_returns_mobile_bootstrap(tmp_path: Path) -> None:

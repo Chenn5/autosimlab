@@ -63,6 +63,14 @@ def _build_params(payload: dict[str, object]) -> dict[str, object]:
     return dict(params)
 
 
+def _build_policy_output(payload: dict[str, object]) -> dict[str, object] | None:
+    raw = payload.get("policy_output")
+    if raw is None:
+        return None
+    assert isinstance(raw, dict)
+    return dict(raw)
+
+
 def _render_case(case_name: str) -> str:
     repo = Cp2kTaskRepository(PACK_ROOT)
     service = Cp2kRenderService(repo)
@@ -71,7 +79,7 @@ def _render_case(case_name: str) -> str:
     structure = _build_structure(payload)
     restart = _build_restart(payload)
     params = _build_params(payload)
-    context = service.build_context(task_id, structure, params, restart=restart)
+    context = service.build_context(task_id, structure, params, restart=restart, policy_output=_build_policy_output(payload))
     service.validate_required_params(task_id, context)
     return service.render(task_id, context)
 
@@ -83,12 +91,41 @@ def _render_case(case_name: str) -> str:
         "aimd_nve_gamma",
         "aimd_nvt_gamma",
         "band_structure_kpath",
+        "pdos_gamma_supercell",
     ],
 )
 def test_cp2k_render_matches_golden_files(case_name: str) -> None:
     rendered = _render_case(case_name)
     expected = (FIXTURES / "golden_render" / f"{case_name}.inp").read_text(encoding="utf-8")
     assert rendered == expected
+
+
+def test_render_prefers_motion_values_from_policy_output_when_params_omit_them() -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kRenderService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    structure = _build_structure(payload)
+    params = _build_params(payload)
+    params.pop("TIMESTEP_FS")
+    params.pop("THERMO_TIMECON_FS")
+
+    context = service.build_context(
+        "aimd_nvt_gamma",
+        structure,
+        params,
+        restart=_build_restart(payload),
+        policy_output={
+            "render_payload": {
+                "TIMESTEP_FS": 1.0,
+                "THERMO_TIMECON_FS": 250.0,
+            }
+        },
+    )
+
+    rendered = service.render("aimd_nvt_gamma", context)
+
+    assert "TIMESTEP [fs] 1.0" in rendered
+    assert "TIMECON [fs] 250.0" in rendered
 
 
 def test_render_rejects_missing_required_human_confirmation() -> None:
@@ -104,3 +141,69 @@ def test_render_rejects_missing_required_human_confirmation() -> None:
         service.validate_required_params("geo_opt_periodic_gamma_ot", context)
 
     assert "CHARGE" in str(excinfo.value)
+
+
+def test_render_rejects_missing_scf_guess_without_policy_or_restart_default() -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kRenderService(repo)
+    payload = _load_case("geo_opt_periodic_gamma_ot")
+    structure = _build_structure(payload)
+    params = _build_params(payload)
+    params.pop("SCF_GUESS")
+    context = service.build_context("geo_opt_periodic_gamma_ot", structure, params, restart=None)
+
+    with pytest.raises(RenderContextError) as excinfo:
+        service.render("geo_opt_periodic_gamma_ot", context)
+
+    assert "SCF_GUESS" in str(excinfo.value)
+
+
+def test_render_rejects_missing_optimizer_without_policy_or_explicit_param() -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kRenderService(repo)
+    payload = _load_case("geo_opt_periodic_gamma_ot")
+    structure = _build_structure(payload)
+    params = _build_params(payload)
+    params.pop("OPTIMIZER")
+    context = service.build_context("geo_opt_periodic_gamma_ot", structure, params, restart=_build_restart(payload))
+
+    with pytest.raises(RenderContextError) as excinfo:
+        service.render("geo_opt_periodic_gamma_ot", context)
+
+    assert "OPTIMIZER" in str(excinfo.value)
+
+
+def test_render_rejects_missing_thermostat_without_policy_or_explicit_param() -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kRenderService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    structure = _build_structure(payload)
+    params = _build_params(payload)
+    params.pop("THERMOSTAT_TYPE")
+    context = service.build_context("aimd_nvt_gamma", structure, params, restart=_build_restart(payload))
+
+    with pytest.raises(RenderContextError) as excinfo:
+        service.render("aimd_nvt_gamma", context)
+
+    assert "THERMOSTAT_TYPE" in str(excinfo.value)
+
+
+def test_render_rejects_missing_nose_controls_without_policy_or_explicit_param() -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kRenderService(repo)
+    payload = _load_case("aimd_nvt_gamma")
+    structure = _build_structure(payload)
+    params = _build_params(payload)
+    params["THERMOSTAT_TYPE"] = "NOSE"
+    params.pop("NOSE_LENGTH")
+    params.pop("NOSE_MTS")
+    params.pop("NOSE_YOSHIDA")
+    context = service.build_context("aimd_nvt_gamma", structure, params, restart=_build_restart(payload))
+
+    with pytest.raises(RenderContextError) as excinfo:
+        service.render("aimd_nvt_gamma", context)
+
+    message = str(excinfo.value)
+    assert "NOSE_LENGTH" in message
+    assert "NOSE_MTS" in message
+    assert "NOSE_YOSHIDA" in message

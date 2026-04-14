@@ -52,7 +52,7 @@
     &END XC
 
     &MGRID
-      NGRIDS 5
+      NGRIDS {{NGRIDS}}
       CUTOFF {{CUTOFF_RY}}
       REL_CUTOFF {{REL_CUTOFF_RY}}
     &END MGRID
@@ -94,19 +94,8 @@
       &END PRINT
     &END SCF
 
-    &PRINT
-      &DOS ON
-        FILENAME DOS
-        LOG_PRINT_KEY T
-        NDIGITS 8
-      &END DOS
-
-      &PDOS ON
-        FILENAME PDOS
-        LOG_PRINT_KEY T
-        NLUMO {{NLUMO_FOR_DOS}}
-        COMPONENTS
-      &END PDOS
-    &END PRINT
+{% if DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL -%}
+{{ DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL | indent(4, true) -}}
+{% endif %}
   &END DFT
 &END FORCE_EVAL

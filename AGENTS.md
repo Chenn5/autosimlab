@@ -136,12 +136,15 @@ Useful commands:
 - `python3 scripts/autosimlab-container build --base-image <image>`
 - `AUTOSIMLAB_MANIFEST_INSPECT_TIMEOUT=<seconds> python3 scripts/autosimlab-container build`
 - `python3 scripts/autosimlab-container up`
+- `python3 scripts/autosimlab-container up --no-worker`
+- `python3 scripts/autosimlab-container up --no-router`
 - `python3 scripts/autosimlab-container up --build --dashboard-port <port>`
 - `python3 scripts/autosimlab-container up --build --base-image <image>`
 - `PIP_INDEX_URL=<index_url> PIP_EXTRA_INDEX_URL=<extra_index_url> PIP_TRUSTED_HOST=<host> python3 scripts/autosimlab-container up --build`
 - `python3 scripts/autosimlab-container ps`
 - `AUTOSIMLAB_CONTAINER_DASHBOARD_PORT=<port> AUTOSIMLAB_CONTAINER_DISPLAY_HOST=<host> ./AutoSimLab Container Remote Access.command`
 - `python3 scripts/autosimlab-container smoke [target ...]`
+- `python3 scripts/autosimlab-container smoke --timeout <seconds> [target ...]`
 - `python3 scripts/autosimlab-container watch-session --dashboard-port <port> --poll-interval <seconds>`
 - `python3 scripts/autosimlab-container down`
 - `./scripts/motionpro-container build --installer ~/Downloads/MotionPro_Linux_CentOS_x64.sh`
@@ -160,6 +163,11 @@ Useful commands:
 - `./update_mac.command --config-archive <archive.tar.gz> --skip-pull --run-doctor --restart-worker`
 - `./update_mac.command --run-doctor --restart-worker`
 - `./Stop AutoSimLab.command`
+
+## Verification
+
+- `python3 -m pytest -q`
+- `TODO`: no repo-local lint or typecheck command is configured in `pyproject.toml` yet; add it here once one is standardized.
 
 ## Repo Map
 

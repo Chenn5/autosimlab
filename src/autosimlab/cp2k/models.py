@@ -426,12 +426,34 @@ class ExpectedOutput:
 
 
 @dataclass(frozen=True)
+class BundleRequirement:
+    code: str
+    kind: str
+    message: str
+    parameter: str | None = None
+    requested_value: Any | None = None
+    blocking: bool = False
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "code": self.code,
+            "kind": self.kind,
+            "message": self.message,
+            "parameter": self.parameter,
+            "requested_value": self.requested_value,
+            "blocking": self.blocking,
+        }
+
+
+@dataclass(frozen=True)
 class PrintBundlePlan:
     bundle_id: str
     label: str
     settings: list[str] = field(default_factory=list)
     files: list[str] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
+    requirements: list[BundleRequirement] = field(default_factory=list)
+    apply_now: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -440,6 +462,8 @@ class PrintBundlePlan:
             "settings": list(self.settings),
             "files": list(self.files),
             "reasons": list(self.reasons),
+            "requirements": [item.as_dict() for item in self.requirements],
+            "apply_now": self.apply_now,
         }
 
 
@@ -484,7 +508,7 @@ class Cp2kPack:
 
 @dataclass(frozen=True)
 class RestartRenderOptions:
-    scf_guess: str = "RESTART"
+    scf_guess: str = ""
     ext_restart_file_name: str | None = None
     wfn_restart_file_name: str | None = None
 
@@ -501,11 +525,13 @@ class RestartRenderOptions:
         wfn_restart = ""
         if self.wfn_restart_file_name:
             wfn_restart = f"WFN_RESTART_FILE_NAME {self.wfn_restart_file_name}"
-        return {
-            "SCF_GUESS": self.scf_guess,
+        context = {
             "EXT_RESTART_BLOCK_OPTIONAL": ext_restart,
             "WFN_RESTART_LINE_OPTIONAL": wfn_restart,
         }
+        if str(self.scf_guess or "").strip():
+            context["SCF_GUESS"] = self.scf_guess
+        return context
 
 
 @dataclass

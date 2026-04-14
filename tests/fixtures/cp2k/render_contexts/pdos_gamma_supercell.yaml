@@ -1,0 +1,57 @@
+task_id: pdos_gamma_supercell
+structure:
+  periodicity: XYZ
+  is_supercell: true
+  cell_block_supercell: |
+    ABC 8.0 8.0 8.0
+  coord_block_supercell: |
+    Si 0.0 0.0 0.0
+    Si 2.0 2.0 2.0
+  kind_blocks: |
+    &KIND Si
+      ELEMENT Si
+      BASIS_SET DZVP-MOLOPT-SR-GTH-q4
+      POTENTIAL GTH-PBE-q4
+    &END KIND
+parameters:
+  PROJECT: pdos_gamma_supercell
+  FLUSH_SHOULD_FLUSH: T
+  CHARGE: 0
+  MULTIPLICITY: 1
+  UKS: F
+  SCF_GUESS: RESTART
+  NGRIDS: 5
+  CUTOFF_RY: 700
+  REL_CUTOFF_RY: 70
+  EPS_DEFAULT: 1.0E-10
+  QS_EXTRAPOLATION: ASPC
+  QS_EXTRAPOLATION_ORDER: 3
+  EPS_SCF: 1.0E-6
+  MAX_SCF: 120
+  OUTER_EPS_SCF: 1.0E-6
+  OUTER_MAX_SCF: 10
+  ADDED_MOS: 16
+  ELEC_TEMP_K: 300
+  SCF_SMEAR_METHOD: FERMI_DIRAC
+  MIXING_METHOD: BROYDEN_MIXING
+  MIXING_ALPHA: 0.20
+  MIXING_BETA: 1.50
+  MIXING_NBROYDEN: 8
+  NLUMO_FOR_DOS: 80
+  WFN_RESTART_FILE_NAME: pdos_gamma_supercell.wfn
+  WFN_RESTART_LINE_OPTIONAL: WFN_RESTART_FILE_NAME pdos_gamma_supercell.wfn
+  VDW_BLOCK_OPTIONAL: ""
+restart:
+  scf_guess: RESTART
+  ext_restart_file_name: ""
+  wfn_restart_file_name: pdos_gamma_supercell.wfn
+policy_output:
+  render_payload:
+    PROJECT: pdos_gamma_supercell
+    NLUMO_FOR_DOS: 80
+  output_bundles:
+    analysis_print_bundle:
+      settings:
+        - FORCE_EVAL/DFT/PRINT/DOS
+        - FORCE_EVAL/DFT/PRINT/PDOS
+      apply_now: true

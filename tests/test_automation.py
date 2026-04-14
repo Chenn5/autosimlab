@@ -237,6 +237,9 @@ def _prepare_cp2k_inputs(tmp_path: Path, case_name: str):
                 "CHARGE": 0,
                 "MULTIPLICITY": 1,
                 "UKS": False,
+                "SCF_GUESS": "RESTART",
+                "NGRIDS": 5,
+                "EPS_DEFAULT": "1.0E-10",
                 "CUTOFF_RY": 600,
                 "REL_CUTOFF_RY": 60,
                 "EPS_SCF": "1.0E-6",
@@ -252,12 +255,24 @@ def _prepare_cp2k_inputs(tmp_path: Path, case_name: str):
     else:
         payload = _load_cp2k_case(case_name)
         task_id = str(payload["task_id"])
-        context = build_render_context(
-            repo.get_task_spec(task_id),
-            _build_structure_from_case(payload),
-            payload["parameters"],
-            restart=None,
-        )
+        structure = _build_structure_from_case(payload)
+        policy_output = payload.get("policy_output")
+        if isinstance(policy_output, dict):
+            context = launch.renderer.build_context(
+                task_id,
+                structure,
+                payload["parameters"],
+                restart=None,
+                policy_output=policy_output,
+            )
+        else:
+            context = build_render_context(
+                repo.get_task_spec(task_id),
+                structure,
+                payload["parameters"],
+                restart=None,
+            )
+        
     layout = launch.prepare_run_dir(task_id, context, run_dir=tmp_path / f"prepared-{case_name}")
     return layout, context
 

@@ -5,14 +5,15 @@ import re
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 import yaml
 
 from ..job_templates import render_generated_script
-from .context import build_render_context, default_poisson_solver_for_periodicity, default_qs_extrapolation_settings
+from .context import default_poisson_solver_for_periodicity
 from .launcher import render_pack_string
 from .models import (
+    BundleRequirement,
     BuilderAlternative,
     BuilderResolution,
     DerivedProfile,
@@ -27,6 +28,7 @@ from .models import (
     WorkflowPlan,
     WorkflowStepPlan,
 )
+from .policy import Cp2kPolicyService, PolicyInput
 from .rendering import Cp2kRenderService
 from .repository import Cp2kTaskRepository
 
@@ -60,12 +62,67 @@ class Cp2kTaskPreview:
     workflow_plan: dict[str, Any] = field(default_factory=dict)
     output_bundles: dict[str, Any] = field(default_factory=dict)
     recommended_params_summary: dict[str, Any] = field(default_factory=dict)
+    policy_output: dict[str, Any] = field(default_factory=dict)
 
 
 class Cp2kTaskPreparationService:
     def __init__(self, repository: Cp2kTaskRepository) -> None:
         self.repository = repository
         self.renderer = Cp2kRenderService(repository)
+        self.policy = Cp2kPolicyService(repository)
+
+    def _build_policy_input(
+        self,
+        *,
+        task_id: str,
+        project: str,
+        prepared_structure: PreparedStructure | None,
+        derived_profile: DerivedProfile | dict[str, Any] | None,
+        material_profile: dict[str, Any],
+        motherboard: str,
+        task_blueprint: str,
+        abstract_contract_family: str,
+        workflow_plan: Mapping[str, Any],
+        structure_summary: Mapping[str, Any],
+        parameter_overrides: Mapping[str, Any] | None,
+        override_sources: Mapping[str, str] | None,
+        patch_ids: list[str] | None,
+    ) -> PolicyInput:
+        return PolicyInput(
+            task_id=task_id,
+            project=project,
+            prepared_structure=prepared_structure,
+            derived_profile=derived_profile,
+            material_profile=dict(material_profile),
+            motherboard=motherboard,
+            task_blueprint=task_blueprint,
+            abstract_contract_family=abstract_contract_family,
+            workflow_plan=dict(workflow_plan),
+            structure_summary=dict(structure_summary),
+            parameter_overrides=dict(parameter_overrides or {}),
+            override_sources=dict(override_sources or {}),
+            patch_ids=list(patch_ids or []),
+        )
+
+    def _resolve_policy_output(
+        self,
+        *,
+        policy_input: PolicyInput,
+        parameters: Mapping[str, Any],
+        recommended_params_summary: Mapping[str, Any],
+        parameter_provenance: Mapping[str, str],
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        return self.policy.resolve(
+            policy_input,
+            legacy_payload={
+                "parameters": dict(parameters),
+                "render_payload": dict(parameters),
+                "recommended_params_summary": dict(recommended_params_summary),
+                "parameter_provenance": dict(parameter_provenance),
+                "warnings": list(warnings),
+            },
+        ).as_dict()
 
     def builder_catalog(self) -> dict[str, Any]:
         raw = _load_builder_catalog(self.repository.root)
@@ -185,28 +242,60 @@ class Cp2kTaskPreparationService:
             material_profile_override=material_profile_override,
             task_intent_override=None,
             parameter_overrides=combined_overrides,
+            parameter_override_sources={
+                **{str(key).upper(): str(value) for key, value in patch_provenance.items()},
+                **{str(key).upper(): "user_form_overrides:user.override" for key in (parameter_overrides or {})},
+            },
             previous_task_blueprint=previous_task_blueprint,
             downstream_goal=downstream_goal,
         )
         assembly_payload = assembly.as_dict()
+        merged_parameter_provenance = {
+            key: value
+            for key, value in {**preview.parameter_provenance, **parameter_provenance}.items()
+            if key in preview.parameter_values or key in _INTERNAL_PARAMETER_OVERRIDE_KINDS or key in preview.parameter_provenance
+        }
+        merged_summary = _merge_external_provenance_into_summary(
+            preview.recommended_params_summary,
+            {
+                key: value
+                for key, value in parameter_provenance.items()
+                if key in preview.parameter_values or key in _INTERNAL_PARAMETER_OVERRIDE_KINDS
+            },
+        )
+        builder_policy_input = self._build_policy_input(
+            task_id=preview.task_id,
+            project=preview.project,
+            prepared_structure=None,
+            derived_profile=derived_profile,
+            material_profile=preview.material_profile,
+            motherboard=str(assembly_payload.get("effective_motherboard") or assembly.effective_motherboard or ""),
+            task_blueprint=str(assembly_payload.get("task_blueprint") or assembly.task_blueprint or ""),
+            abstract_contract_family=str(assembly_payload.get("abstract_contract_family") or assembly.abstract_contract_family or ""),
+            workflow_plan=preview.workflow_plan,
+            structure_summary=preview.structure_summary,
+            parameter_overrides=combined_overrides,
+            override_sources={
+                **{str(key).upper(): str(value) for key, value in patch_provenance.items()},
+                **{str(key).upper(): "user_form_overrides:user.override" for key in (parameter_overrides or {})},
+            },
+            patch_ids=list(assembly.patch_ids),
+        )
+        merged_policy_output = self._resolve_policy_output(
+            policy_input=builder_policy_input,
+            parameters=preview.policy_output.get("parameters") or preview.parameter_values,
+            recommended_params_summary=merged_summary,
+            parameter_provenance=merged_parameter_provenance,
+            warnings=list(preview.warnings) + patch_warnings + list(assembly.warnings),
+        )
         return replace(
             preview,
             warnings=list(preview.warnings) + patch_warnings + list(assembly.warnings),
             assembly=assembly_payload,
-            parameter_provenance={
-                key: value
-                for key, value in {**preview.parameter_provenance, **parameter_provenance}.items()
-                if key in preview.parameter_values or key in _INTERNAL_PARAMETER_OVERRIDE_KINDS or key in preview.parameter_provenance
-            },
+            parameter_provenance=merged_parameter_provenance,
             derived_profile_summary=derived_profile.as_summary(),
-            recommended_params_summary=_merge_external_provenance_into_summary(
-                preview.recommended_params_summary,
-                {
-                    key: value
-                    for key, value in parameter_provenance.items()
-                    if key in preview.parameter_values or key in _INTERNAL_PARAMETER_OVERRIDE_KINDS
-                },
-            ),
+            recommended_params_summary=merged_summary,
+            policy_output=merged_policy_output,
         )
 
     def preview_from_cif(
@@ -223,6 +312,7 @@ class Cp2kTaskPreparationService:
         material_profile_override: str | None = None,
         task_intent_override: str | None = None,
         parameter_overrides: dict[str, Any] | None = None,
+        parameter_override_sources: dict[str, str] | None = None,
         previous_task_blueprint: str | None = None,
         downstream_goal: str | None = None,
     ) -> Cp2kTaskPreview:
@@ -282,6 +372,36 @@ class Cp2kTaskPreparationService:
             system_profile=_infer_builder_system_profile(upload, material_profile=material_profile["profile"]),
             material_profile=material_profile["profile"],
         )
+        effective_override_sources = {
+            str(key).upper(): str(value)
+            for key, value in (parameter_override_sources or {}).items()
+            if str(key).strip()
+        }
+        if not effective_override_sources and parameter_overrides:
+            effective_override_sources = {
+                str(key).upper(): "user_form_overrides:user.override"
+                for key in parameter_overrides
+                if str(key).strip()
+            }
+        policy_input = self._build_policy_input(
+            task_id=selected_task_id,
+            project=project,
+            prepared_structure=prepared,
+            derived_profile=derived_profile,
+            material_profile=material_profile,
+            motherboard=effective_motherboard,
+            task_blueprint=current_task_blueprint,
+            abstract_contract_family=abstract_contract_family,
+            workflow_plan=workflow_plan.as_dict(),
+            structure_summary=structure_summary,
+            parameter_overrides=parameter_overrides,
+            override_sources=effective_override_sources,
+            patch_ids=[],
+        )
+        precision_scf_defaults = self.policy.build_precision_scf_defaults(policy_input)
+        sampling_defaults = self.policy.build_sampling_defaults(policy_input)
+        output_parameter_defaults = self.policy.build_output_parameter_defaults(policy_input)
+        motion_defaults = self.policy.build_motion_defaults(policy_input)
         parameters, policy_state = _recommended_parameters_for_task(
             selected_task_id,
             project=project,
@@ -294,11 +414,36 @@ class Cp2kTaskPreparationService:
             precision_policy=precision_policy,
             structure_summary=structure_summary,
             warnings=warnings,
+            precision_scf_defaults=precision_scf_defaults,
+            sampling_defaults=sampling_defaults,
+            output_parameter_defaults=output_parameter_defaults,
+            motion_defaults=motion_defaults,
         )
         parameters, policy_state = _apply_parameter_overrides_with_trace(parameters, parameter_overrides, policy_state)
         context_payload = _preview_context_payload(prepared, parameters)
         context_text = _dump_preview_context(context_payload)
-        context = build_render_context(task_spec, prepared, parameters)
+        recommended_params_summary = _build_recommended_params_summary(
+            task_id=selected_task_id,
+            parameters=parameters,
+            precision_policy=precision_policy,
+            structure_summary=structure_summary,
+            workflow_plan=workflow_plan.as_dict(),
+            derived_profile=derived_profile,
+            policy_state=policy_state,
+        )
+        policy_output = self._resolve_policy_output(
+            policy_input=policy_input,
+            parameters=parameters,
+            recommended_params_summary=recommended_params_summary,
+            parameter_provenance=_flatten_parameter_provenance(policy_state),
+            warnings=warnings,
+        )
+        flattened_parameter_provenance = {
+            **_flatten_parameter_provenance(policy_state),
+            **_flatten_policy_output_provenance(policy_output),
+        }
+        recommended_params_summary = dict(policy_output.get("legacy_summary") or recommended_params_summary)
+        context = self.renderer.build_context(selected_task_id, prepared, policy_output=policy_output)
         rendered_input = self.renderer.render(selected_task_id, context)
         output_bundles = build_output_bundles(
             self.repository,
@@ -306,6 +451,7 @@ class Cp2kTaskPreparationService:
             payload=context.as_template_context(),
             current_task_blueprint=current_task_blueprint,
             workflow_plan=workflow_plan.as_dict(),
+            policy_output=policy_output,
         )
         resolved_job_name = _sanitize_project_name(job_name or project, default=project)
         script_name, script_content = render_generated_script(
@@ -348,19 +494,12 @@ class Cp2kTaskPreparationService:
             required_confirmation=list(task_spec.required_human_confirmation),
             applicability=applicability,
             parameter_references=list(_PARAMETER_REFERENCE_NOTES),
-            parameter_provenance=_flatten_parameter_provenance(policy_state),
+            parameter_provenance=flattened_parameter_provenance,
             derived_profile_summary=derived_profile.as_summary(),
             workflow_plan=workflow_plan.as_dict(),
             output_bundles=output_bundles.as_dict(),
-            recommended_params_summary=_build_recommended_params_summary(
-                task_id=selected_task_id,
-                parameters=parameters,
-                precision_policy=precision_policy,
-                structure_summary=structure_summary,
-                workflow_plan=workflow_plan.as_dict(),
-                derived_profile=derived_profile,
-                policy_state=policy_state,
-            ),
+            recommended_params_summary=recommended_params_summary,
+            policy_output=policy_output,
         )
 
 
@@ -1645,6 +1784,7 @@ def build_output_bundles(
     payload: Mapping[str, Any],
     current_task_blueprint: str,
     workflow_plan: Mapping[str, Any],
+    policy_output: Mapping[str, Any] | None = None,
 ) -> OutputBundles:
     task_spec = repository.get_task_spec(task_id)
     current_outputs = [
@@ -1716,6 +1856,7 @@ def build_output_bundles(
         analysis_files=current_analysis,
         workflow_plan=workflow_plan,
         next_task_outputs=next_task_outputs,
+        policy_output=policy_output,
     )
     return OutputBundles(
         current_task=TaskOutputBundle(
@@ -1739,6 +1880,7 @@ def _build_output_bundles(
     payload: Mapping[str, Any],
     current_task_blueprint: str,
     workflow_plan: Mapping[str, Any],
+    policy_output: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return build_output_bundles(
         repository,
@@ -1746,6 +1888,7 @@ def _build_output_bundles(
         payload=payload,
         current_task_blueprint=current_task_blueprint,
         workflow_plan=workflow_plan,
+        policy_output=policy_output,
     ).as_dict()
 
 
@@ -1757,12 +1900,16 @@ def _build_print_bundle_plans(
     analysis_files: OutputFileGroup,
     workflow_plan: Mapping[str, Any],
     next_task_outputs: list[ExpectedOutput],
+    policy_output: Mapping[str, Any] | None,
 ) -> tuple[PrintBundlePlan, PrintBundlePlan, PrintBundlePlan]:
     all_settings = list(dict.fromkeys(task_spec.input_file_settings_that_enable_outputs))
     continuation_settings = _continuation_print_settings(all_settings)
     required_settings = [item for item in all_settings if item not in continuation_settings]
     goal = str(workflow_plan.get("downstream_goal") or "none")
     analysis_settings = _analysis_print_settings_for_goal(goal)
+    policy_bundle = _policy_analysis_bundle_plan(policy_output)
+    if policy_bundle.get("settings"):
+        analysis_settings = list(policy_bundle["settings"])
     required_files = [item.path for item in current_outputs if item.required]
     continuation_files_list = list(dict.fromkeys(continuity_files.required + continuity_files.preferred))
     analysis_files_list = [item.artifact for item in next_task_outputs if item.kind == "print"]
@@ -1789,9 +1936,32 @@ def _build_print_bundle_plans(
         label="Analysis print bundle",
         settings=analysis_settings,
         files=analysis_files_list,
-        reasons=_analysis_bundle_reasons(goal),
+        reasons=list(policy_bundle.get("reasons") or _analysis_bundle_reasons(goal)),
+        requirements=[
+            BundleRequirement(
+                code=str(item.get("code") or ""),
+                kind=str(item.get("kind") or ""),
+                message=str(item.get("message") or ""),
+                parameter=item.get("parameter"),
+                requested_value=item.get("requested_value"),
+                blocking=bool(item.get("blocking", False)),
+            )
+            for item in (policy_bundle.get("requirements") or [])
+            if isinstance(item, Mapping)
+        ],
+        apply_now=bool(policy_bundle.get("apply_now", False)),
     )
     return required_bundle, continuation_bundle, analysis_bundle
+
+
+def _policy_analysis_bundle_plan(policy_output: Mapping[str, Any] | None) -> dict[str, Any]:
+    if not isinstance(policy_output, Mapping):
+        return {}
+    bundles = policy_output.get("output_bundles")
+    if not isinstance(bundles, Mapping):
+        return {}
+    bundle = bundles.get("analysis_print_bundle")
+    return dict(bundle) if isinstance(bundle, Mapping) else {}
 
 
 def _continuation_print_settings(settings: list[str]) -> list[str]:
@@ -2351,10 +2521,13 @@ def _recommended_parameters_for_task(
     precision_policy: dict[str, Any],
     structure_summary: dict[str, Any],
     warnings: list[str],
+    precision_scf_defaults: Mapping[str, Any],
+    sampling_defaults: Mapping[str, Any],
+    output_parameter_defaults: Mapping[str, Any],
+    motion_defaults: Mapping[str, Any],
 ) -> tuple[dict[str, Any], _ParameterPolicyState]:
     natoms = len(upload.positions)
     periodicity = str(structure_summary.get("periodicity") or "XYZ").strip().upper() or "XYZ"
-    qs_extrapolation, qs_extrapolation_order = default_qs_extrapolation_settings(task_id)
     params: dict[str, Any] = {
         "PROJECT": project,
         "PRINT_LEVEL": "LOW",
@@ -2364,23 +2537,17 @@ def _recommended_parameters_for_task(
         "BASIS_SET_FILE_LINES": _basis_file_lines(structure_summary.get("basis_files")),
         "POTENTIAL_FILE_LINES": _potential_file_lines(structure_summary.get("potential_files")),
         "VDW_BLOCK_OPTIONAL": "",
-        "EPS_DEFAULT": precision_policy["eps_default"],
         "WFN_RESTART_FILE_NAME": f"{project}.wfn",
         "WFN_RESTART_LINE_OPTIONAL": f"WFN_RESTART_FILE_NAME {project}.wfn",
         "POISSON_SOLVER": default_poisson_solver_for_periodicity(periodicity),
     }
-    if qs_extrapolation:
-        params["QS_EXTRAPOLATION"] = qs_extrapolation
-    if qs_extrapolation_order != "":
-        params["QS_EXTRAPOLATION_ORDER"] = qs_extrapolation_order
-    params.update(
-        _scf_defaults(
-            cutoff=precision_policy["cutoff_ry"],
-            rel_cutoff=precision_policy["rel_cutoff_ry"],
-            eps_scf=precision_policy["eps_scf"],
-            max_scf=precision_policy["max_scf"],
-        )
-    )
+    params.update(dict(precision_scf_defaults))
+    params.update({key: value for key, value in dict(sampling_defaults).items() if key in {"KX", "KY", "KZ"}})
+    params.update(dict(output_parameter_defaults))
+    params.update(dict(motion_defaults))
+    if "EPS_SCF" in params and "OUTER_EPS_SCF" not in params:
+        params["OUTER_EPS_SCF"] = params["EPS_SCF"]
+    params.setdefault("OUTER_MAX_SCF", 10)
     structure_summary["target_k_spacing_ang_inv"] = (
         f"{precision_policy['kpoint_spacing_ang_inv']:.2f}"
         if precision_policy["kpoint_spacing_ang_inv"] is not None
@@ -2403,7 +2570,7 @@ def _recommended_parameters_for_task(
 
     if task_id == "geo_opt_periodic_gamma_ot":
         params.update(_ot_defaults(natoms))
-        params.update(_geometry_defaults(prefix="GEO", max_iter=80))
+        params.update(_geometry_defaults(prefix="GEO"))
         suggested = _suggested_kmesh(
             upload,
             target_spacing_ang_inv=_kpoint_spacing_for_task("geo_opt_crystal_kpoints", material_profile["profile"]),
@@ -2414,87 +2581,58 @@ def _recommended_parameters_for_task(
                 f"The current cell dimensions suggest a reciprocal sampling near {suggested[0]}x{suggested[1]}x{suggested[2]}. Keep the Gamma-only geometry optimization only if this is really a large-cell insulating case."
             )
     elif task_id == "geo_opt_crystal_kpoints":
-        params.update(_geometry_defaults(prefix="GEO", max_iter=80))
-        params.update({"ADDED_MOS": precision_policy["added_mos"], **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"])})
+        params.update(_geometry_defaults(prefix="GEO"))
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "cell_opt_crystal_kpoints":
-        params.update(_geometry_defaults(prefix="CELL", max_iter=100))
+        params.update(_geometry_defaults(prefix="CELL"))
         params.update(
             {
-                "ADDED_MOS": precision_policy["added_mos"],
-                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
-                "MAX_CELL_ITER": 100,
                 "EXTERNAL_PRESSURE_BAR": 0.0,
                 "PRESSURE_TOLERANCE_BAR": 100.0,
                 "KEEP_ANGLES": "F",
-                "KEEP_SYMMETRY": "F",
             }
         )
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "geo_opt_slab_xy":
-        params.update(_geometry_defaults(prefix="GEO", max_iter=100))
-        kx, ky, _ = _suggested_kmesh(
-            upload,
-            target_spacing_ang_inv=_kpoint_spacing_for_task(task_id, material_profile["profile"]),
-            periodic_axes=(0, 1),
-        )
+        params.update(_geometry_defaults(prefix="GEO"))
         params.update(
             {
-                "ADDED_MOS": precision_policy["added_mos"],
                 "ELEC_TEMP_K": precision_policy["electronic_temperature_k"],
                 "SCF_SMEAR_METHOD": "FERMI_DIRAC",
-                "KX": kx,
-                "KY": ky,
             }
         )
-        structure_summary["suggested_k_mesh"] = f"{kx} x {ky} x 1"
+        structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "sp_periodic_kpoints_smearing":
         params.update(
             {
-                "ADDED_MOS": precision_policy["added_mos"],
                 "ELEC_TEMP_K": precision_policy["electronic_temperature_k"],
                 "SCF_SMEAR_METHOD": "FERMI_DIRAC",
-                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
             }
         )
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "band_structure_kpath":
-        params.update(
-            {
-                "ADDED_MOS": precision_policy["added_mos"],
-                "BAND_ADDED_MOS": max(precision_policy["added_mos"], 16),
-                **_kmesh_parameters(upload, task_id=task_id, material_profile=material_profile["profile"]),
-            }
-        )
         structure_summary["suggested_k_mesh"] = f"{params['KX']} x {params['KY']} x {params['KZ']}"
     elif task_id == "pdos_gamma_supercell":
         params.update(
             {
-                "ADDED_MOS": max(precision_policy["added_mos"], 16),
                 "ELEC_TEMP_K": precision_policy["electronic_temperature_k"],
                 "SCF_SMEAR_METHOD": "FERMI_DIRAC",
-                "NLUMO_FOR_DOS": 80,
             }
         )
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_nvt_gamma":
         params.update(_ot_defaults(natoms))
-        params.update(_aimd_defaults())
+        params.update(_aimd_defaults(thermostatted=True))
         params.pop("CELL_EVERY", None)
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_npt_i_gamma":
         params.update(_ot_defaults(natoms))
-        params.update(_aimd_defaults())
-        params.update({"PRESSURE_BAR": 1.0, "BARO_TIMECON_FS": 1000.0, "STRESS_EVERY": 10})
+        params.update(_aimd_defaults(thermostatted=True))
+        params.update({"STRESS_EVERY": 10})
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "aimd_nve_gamma":
         params.update(_ot_defaults(natoms))
-        params.update(_aimd_defaults())
-        params.pop("THERMO_TIMECON_FS", None)
-        params.pop("THERMOSTAT_TYPE", None)
-        params.pop("NOSE_LENGTH", None)
-        params.pop("NOSE_MTS", None)
-        params.pop("NOSE_YOSHIDA", None)
+        params.update(_aimd_defaults(thermostatted=False))
         params.pop("CELL_EVERY", None)
         structure_summary["suggested_k_mesh"] = "Gamma only"
     elif task_id == "vibrational_analysis_molecule":
@@ -2699,11 +2837,6 @@ def _evaluate_minimum_parameter_policy(
         "workflow_downstream_modifiers": ["repo_current_behavior", "normalized_policy"],
     }
 
-    _policy_write(state, param="SCF_GUESS", value=str(current_params.get("SCF_GUESS") or "RESTART"), layer="task_base", rule_id="tb.default_scf_guess", source_basis=layer_sources["task_base"])
-    if "QS_EXTRAPOLATION" in current_params:
-        _policy_write(state, param="QS_EXTRAPOLATION", value=current_params["QS_EXTRAPOLATION"], layer="task_base", rule_id="tb.qs_extrapolation", source_basis=layer_sources["task_base"])
-    if current_params.get("QS_EXTRAPOLATION_ORDER") not in {None, ""}:
-        _policy_write(state, param="QS_EXTRAPOLATION_ORDER", value=current_params["QS_EXTRAPOLATION_ORDER"], layer="task_base", rule_id="tb.qs_extrapolation_order", source_basis=layer_sources["task_base"])
     for key, rule_id in {
         "POISSON_SOLVER": "tb.poisson_solver",
         "WFN_RESTART_FILE_NAME": "tb.wfn_restart_file_name",
@@ -2717,8 +2850,6 @@ def _evaluate_minimum_parameter_policy(
         if key in current_params:
             _policy_write(state, param=key, value=current_params[key], layer="task_base", rule_id=rule_id, source_basis=layer_sources["task_base"])
     for key, rule_id in {
-        "MAX_GEO_ITER": "tb.max_geo_iter",
-        "MAX_CELL_ITER": "tb.max_cell_iter",
         "MAX_FORCE": "tb.max_force",
         "RMS_FORCE": "tb.rms_force",
         "MAX_DR": "tb.max_dr",
@@ -2730,33 +2861,18 @@ def _evaluate_minimum_parameter_policy(
         if key in current_params:
             _policy_write(state, param=key, value=current_params[key], layer="task_base", rule_id=rule_id, source_basis=layer_sources["task_base"])
 
-    _policy_write(state, param="CUTOFF_RY", value=600, layer="motherboard_defaults", rule_id="mb.global_cutoff", source_basis=layer_sources["motherboard_defaults"])
-    _policy_write(state, param="REL_CUTOFF_RY", value=60, layer="motherboard_defaults", rule_id="mb.global_rel_cutoff", source_basis=layer_sources["motherboard_defaults"])
-    _policy_write(state, param="EPS_DEFAULT", value="1.0E-10", layer="motherboard_defaults", rule_id="mb.global_eps_default", source_basis=layer_sources["motherboard_defaults"])
     _policy_write(state, param="SAMPLING_SEED_CLASS", value=_sampling_seed_class_for_motherboard(motherboard), layer="motherboard_defaults", rule_id="mb.sampling_seed", source_basis=layer_sources["motherboard_defaults"], hidden=True)
 
-    _policy_write(state, param="CUTOFF_RY", value=int(precision_policy["cutoff_ry"]), layer="derived_profile_modifiers", rule_id="dp.cutoff_floor", source_basis=layer_sources["derived_profile_modifiers"], op="max")
-    _policy_write(state, param="REL_CUTOFF_RY", value=int(precision_policy["rel_cutoff_ry"]), layer="derived_profile_modifiers", rule_id="dp.rel_cutoff_floor", source_basis=layer_sources["derived_profile_modifiers"], op="max")
-    _policy_write(state, param="MAX_SCF", value=int(precision_policy["max_scf"]), layer="derived_profile_modifiers", rule_id="dp.max_scf", source_basis=layer_sources["derived_profile_modifiers"])
-    _policy_write(state, param="ADDED_MOS_SEED", value=int(precision_policy["added_mos"]), layer="derived_profile_modifiers", rule_id="dp.added_mos_seed", source_basis=layer_sources["derived_profile_modifiers"], hidden=True)
     _policy_write(state, param="ELEC_TEMP_SEED", value=int(precision_policy["electronic_temperature_k"]), layer="derived_profile_modifiers", rule_id="dp.elec_temp_seed", source_basis=layer_sources["derived_profile_modifiers"], hidden=True)
 
-    _policy_write(state, param="EPS_DEFAULT", value=str(precision_policy["eps_default"]), layer="task_family_modifiers", rule_id="tf.eps_default", source_basis=layer_sources["task_family_modifiers"])
-    _policy_write(state, param="EPS_SCF", value=str(precision_policy["eps_scf"]), layer="task_family_modifiers", rule_id="tf.eps_scf", source_basis=layer_sources["task_family_modifiers"])
-
     if task_id in {"sp_periodic_kpoints_smearing", "geo_opt_crystal_kpoints", "cell_opt_crystal_kpoints", "geo_opt_slab_xy"}:
-        _policy_write(state, param="ADDED_MOS", value=int(current_params.get("ADDED_MOS", state.hidden_params["ADDED_MOS_SEED"])), layer="task_family_modifiers", rule_id="tf.added_mos_explicit_k", source_basis=layer_sources["task_family_modifiers"])
         _policy_write(state, param="MIXING_METHOD", value=str(current_params.get("MIXING_METHOD", "BROYDEN_MIXING")), layer="task_family_modifiers", rule_id="tf.mixing_method_explicit_k", source_basis=layer_sources["task_family_modifiers"])
         _policy_write(state, param="MIXING_ALPHA", value=str(current_params.get("MIXING_ALPHA", "0.20")), layer="task_family_modifiers", rule_id="tf.mixing_alpha_explicit_k", source_basis=layer_sources["task_family_modifiers"])
         _policy_write(state, param="MIXING_BETA", value=str(current_params.get("MIXING_BETA", "1.50")), layer="task_family_modifiers", rule_id="tf.mixing_beta_explicit_k", source_basis=layer_sources["task_family_modifiers"])
         _policy_write(state, param="MIXING_NBROYDEN", value=int(current_params.get("MIXING_NBROYDEN", 8)), layer="task_family_modifiers", rule_id="tf.mixing_nbroyden_explicit_k", source_basis=layer_sources["task_family_modifiers"])
     if task_id in {"sp_periodic_kpoints_smearing", "geo_opt_slab_xy"}:
         _policy_write(state, param="ELEC_TEMP_K", value=int(current_params.get("ELEC_TEMP_K", state.hidden_params["ELEC_TEMP_SEED"])), layer="task_family_modifiers", rule_id="tf.elec_temp_explicit_k", source_basis=layer_sources["task_family_modifiers"])
-    if task_id == "band_structure_kpath":
-        _policy_write(state, param="ADDED_MOS", value=int(current_params.get("ADDED_MOS", state.hidden_params["ADDED_MOS_SEED"])), layer="task_family_modifiers", rule_id="tf.band_added_mos_seed", source_basis=layer_sources["task_family_modifiers"])
-        _policy_write(state, param="BAND_ADDED_MOS", value=int(current_params.get("BAND_ADDED_MOS", max(int(precision_policy["added_mos"]), 16))), layer="task_family_modifiers", rule_id="tf.band_added_mos", source_basis=layer_sources["task_family_modifiers"])
     if task_id == "pdos_gamma_supercell":
-        _policy_write(state, param="ADDED_MOS", value=int(current_params.get("ADDED_MOS", max(int(precision_policy["added_mos"]), 16))), layer="task_family_modifiers", rule_id="tf.dos_added_mos", source_basis=layer_sources["task_family_modifiers"])
         if "ELEC_TEMP_K" in current_params:
             _policy_write(state, param="ELEC_TEMP_K", value=int(current_params["ELEC_TEMP_K"]), layer="task_family_modifiers", rule_id="tf.dos_elec_temp", source_basis=layer_sources["task_family_modifiers"])
         _policy_write(state, param="MIXING_METHOD", value=str(current_params.get("MIXING_METHOD", "BROYDEN_MIXING")), layer="task_family_modifiers", rule_id="tf.mixing_method_dos", source_basis=layer_sources["task_family_modifiers"])
@@ -2770,15 +2886,11 @@ def _evaluate_minimum_parameter_policy(
     if abstract_contract_family in {"molecular_dynamics_nve", "molecular_dynamics_nvt", "molecular_dynamics_npt_i", "molecular_dynamics_npt_f"}:
         if "MD_STEPS" in current_params:
             _policy_write(state, param="MD_STEPS", value=int(current_params["MD_STEPS"]), layer="task_family_modifiers", rule_id="tf.md_steps", source_basis=layer_sources["task_family_modifiers"])
-        if "TIMESTEP_FS" in current_params:
-            _policy_write(state, param="TIMESTEP_FS", value=float(current_params["TIMESTEP_FS"]), layer="task_family_modifiers", rule_id="tf.md_timestep", source_basis=layer_sources["task_family_modifiers"])
         if "TEMPERATURE_K" in current_params:
             _policy_write(state, param="TEMPERATURE_K", value=float(current_params["TEMPERATURE_K"]), layer="task_family_modifiers", rule_id="tf.md_temperature", source_basis=layer_sources["task_family_modifiers"])
     if abstract_contract_family in {"molecular_dynamics_nvt", "molecular_dynamics_npt_i", "molecular_dynamics_npt_f"}:
         if "THERMOSTAT_TYPE" in current_params:
             _policy_write(state, param="THERMOSTAT_TYPE", value=str(current_params["THERMOSTAT_TYPE"]), layer="task_family_modifiers", rule_id="tf.md_thermostat_type", source_basis=layer_sources["task_family_modifiers"])
-        if "THERMO_TIMECON_FS" in current_params:
-            _policy_write(state, param="THERMO_TIMECON_FS", value=float(current_params["THERMO_TIMECON_FS"]), layer="task_family_modifiers", rule_id="tf.md_thermo_timecon", source_basis=layer_sources["task_family_modifiers"])
         for key, rule_id in {
             "NOSE_LENGTH": "tf.md_nose_length",
             "NOSE_MTS": "tf.md_nose_mts",
@@ -2786,47 +2898,6 @@ def _evaluate_minimum_parameter_policy(
         }.items():
             if key in current_params:
                 _policy_write(state, param=key, value=int(current_params[key]), layer="task_family_modifiers", rule_id=rule_id, source_basis=layer_sources["task_family_modifiers"])
-    if abstract_contract_family in {"molecular_dynamics_npt_i", "molecular_dynamics_npt_f"}:
-        if "PRESSURE_BAR" in current_params:
-            _policy_write(state, param="PRESSURE_BAR", value=float(current_params["PRESSURE_BAR"]), layer="task_family_modifiers", rule_id="tf.md_pressure", source_basis=layer_sources["task_family_modifiers"])
-        if "BARO_TIMECON_FS" in current_params:
-            _policy_write(state, param="BARO_TIMECON_FS", value=float(current_params["BARO_TIMECON_FS"]), layer="task_family_modifiers", rule_id="tf.md_baro_timecon", source_basis=layer_sources["task_family_modifiers"])
-    if abstract_contract_family == "cell_optimization":
-        if "KEEP_SYMMETRY" in current_params:
-            keep_symmetry = str(current_params["KEEP_SYMMETRY"])
-            _policy_write(state, param="KEEP_SYMMETRY", value=keep_symmetry, layer="task_family_modifiers", rule_id="tf.cell_keep_symmetry", source_basis=layer_sources["task_family_modifiers"])
-            _policy_write(state, param="KEEP_SPACE_GROUP", value=keep_symmetry, layer="task_family_modifiers", rule_id="tf.cell_keep_space_group_alias", source_basis=layer_sources["task_family_modifiers"], hidden=True)
-
-    sampling_mode = _sampling_mode_for_task(task_id, derived_profile=derived_profile)
-    _policy_write(state, param="SAMPLING_MODE", value=sampling_mode, layer="cif_computed_values", rule_id="cf.sampling_mode", source_basis=layer_sources["cif_computed_values"], hidden=True, computed_from=["recommended_periodicity", "task_id", "large_cell"])
-    if derived_profile.recommended_periodicity == "NONE":
-        for key in ("KX", "KY", "KZ", "KPOINT_SPACING_ANG_INV"):
-            _policy_write(state, param=key, value=None, layer="cif_computed_values", rule_id="cf.clear_nonperiodic_kmesh", source_basis=layer_sources["cif_computed_values"], op="remove", computed_from=["recommended_periodicity"])
-    elif sampling_mode == "gamma_like":
-        _policy_write(state, param="KX", value=1, layer="cif_computed_values", rule_id="cf.gamma_kx", source_basis=layer_sources["cif_computed_values"], computed_from=["task_id", "large_cell"])
-        _policy_write(state, param="KY", value=1, layer="cif_computed_values", rule_id="cf.gamma_ky", source_basis=layer_sources["cif_computed_values"], computed_from=["task_id", "large_cell"])
-        _policy_write(state, param="KZ", value=1, layer="cif_computed_values", rule_id="cf.gamma_kz", source_basis=layer_sources["cif_computed_values"], computed_from=["task_id", "large_cell"])
-    else:
-        if task_id == "geo_opt_slab_xy":
-            kx, ky, kz = int(current_params.get("KX", 1)), int(current_params.get("KY", 1)), int(current_params.get("KZ", 1))
-            _policy_write(state, param="KX", value=kx, layer="cif_computed_values", rule_id="cf.slab_kx", source_basis=layer_sources["cif_computed_values"], computed_from=["vacuum_axis", "reciprocal_lattice"])
-            _policy_write(state, param="KY", value=ky, layer="cif_computed_values", rule_id="cf.slab_ky", source_basis=layer_sources["cif_computed_values"], computed_from=["vacuum_axis", "reciprocal_lattice"])
-            _policy_write(state, param="KZ", value=1, layer="cif_computed_values", rule_id="cf.slab_kz_one", source_basis=layer_sources["cif_computed_values"], computed_from=["recommended_periodicity"])
-        elif all(key in current_params for key in ("KX", "KY", "KZ")):
-            _policy_write(state, param="KX", value=int(current_params["KX"]), layer="cif_computed_values", rule_id="cf.kmesh_kx", source_basis=layer_sources["cif_computed_values"], computed_from=["reciprocal_lattice", "precision_policy"])
-            _policy_write(state, param="KY", value=int(current_params["KY"]), layer="cif_computed_values", rule_id="cf.kmesh_ky", source_basis=layer_sources["cif_computed_values"], computed_from=["reciprocal_lattice", "precision_policy"])
-            _policy_write(state, param="KZ", value=int(current_params["KZ"]), layer="cif_computed_values", rule_id="cf.kmesh_kz", source_basis=layer_sources["cif_computed_values"], computed_from=["reciprocal_lattice", "precision_policy"])
-        if all(key in state.params for key in ("KX", "KY", "KZ")):
-            periodic_axes = (0, 1) if derived_profile.recommended_periodicity == "XY" else (0, 1, 2)
-            spacing = _effective_kpoint_spacing_from_mesh(
-                upload,
-                kx=int(state.params["KX"]),
-                ky=int(state.params["KY"]),
-                kz=int(state.params["KZ"]),
-                periodic_axes=periodic_axes,
-            )
-            if spacing is not None:
-                _policy_write(state, param="KPOINT_SPACING_ANG_INV", value=round(spacing, 4), layer="cif_computed_values", rule_id="cf.effective_spacing", source_basis=layer_sources["cif_computed_values"], hidden=True, computed_from=["KX", "KY", "KZ", "reciprocal_lattice"])
 
     _policy_write(state, param="RESTART_ARTIFACT_AVAILABLE", value=False, layer="workflow_downstream_modifiers", rule_id="wf.restart_artifact_default", source_basis=layer_sources["workflow_downstream_modifiers"], hidden=True)
     goal = str(workflow_plan.get("downstream_goal") or "none")
@@ -2908,6 +2979,24 @@ def _flatten_parameter_provenance(policy_state: _ParameterPolicyState) -> dict[s
         rule_id = str(origin.get("rule_id") or "").strip()
         if layer and rule_id and not value.get("history", [{}])[-1].get("hidden"):
             flattened[key] = f"{layer}:{rule_id}"
+    return flattened
+
+
+def _flatten_policy_output_provenance(policy_output: Mapping[str, Any]) -> dict[str, str]:
+    flattened: dict[str, str] = {}
+    raw = policy_output.get("provenance")
+    if not isinstance(raw, Mapping):
+        return flattened
+    for key, value in raw.items():
+        if not isinstance(value, Mapping):
+            continue
+        origin = value.get("final_origin") or {}
+        if not isinstance(origin, Mapping):
+            continue
+        layer = str(origin.get("layer") or "").strip()
+        rule_id = str(origin.get("rule_id") or "").strip()
+        if layer and rule_id:
+            flattened[str(key)] = f"{layer}:{rule_id}"
     return flattened
 
 
@@ -3004,18 +3093,7 @@ def _sanitize_project_name(value: str, *, default: str) -> str:
     return raw or default
 
 
-def _scf_defaults(*, cutoff: int, rel_cutoff: int, eps_scf: str, max_scf: int) -> dict[str, Any]:
-    return {
-        "CUTOFF_RY": cutoff,
-        "REL_CUTOFF_RY": rel_cutoff,
-        "EPS_SCF": eps_scf,
-        "MAX_SCF": max_scf,
-        "OUTER_EPS_SCF": eps_scf,
-        "OUTER_MAX_SCF": 10,
-    }
-
-
-def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
+def _geometry_defaults(*, prefix: str) -> dict[str, Any]:
     params = {
         "MAX_FORCE": "4.5E-4",
         "RMS_FORCE": "3.0E-4",
@@ -3026,7 +3104,6 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
         params.update(
             {
                 "OPTIMIZER": "LBFGS",
-                "MAX_GEO_ITER": max_iter,
                 "RESTART_EVERY_GEO": 5,
                 "WFN_RESTART_EVERY_GEO": 5,
             }
@@ -3035,7 +3112,6 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
         params.update(
             {
                 "OPTIMIZER": "BFGS",
-                "MAX_CELL_ITER": max_iter,
                 "RESTART_EVERY_CELL": 5,
                 "WFN_RESTART_EVERY_CELL": 5,
             }
@@ -3043,16 +3119,10 @@ def _geometry_defaults(*, prefix: str, max_iter: int) -> dict[str, Any]:
     return params
 
 
-def _aimd_defaults() -> dict[str, Any]:
-    return {
+def _aimd_defaults(*, thermostatted: bool) -> dict[str, Any]:
+    params = {
         "MD_STEPS": 1000,
-        "TIMESTEP_FS": 0.5,
         "TEMPERATURE_K": 300,
-        "THERMO_TIMECON_FS": 100.0,
-        "THERMOSTAT_TYPE": "CSVR",
-        "NOSE_LENGTH": 3,
-        "NOSE_MTS": 2,
-        "NOSE_YOSHIDA": 3,
         "ENERGY_EVERY": 1,
         "TRAJ_EVERY": 1,
         "CELL_EVERY": 1,
@@ -3060,6 +3130,16 @@ def _aimd_defaults() -> dict[str, Any]:
         "RESTART_HISTORY_EVERY": 500,
         "WFN_RESTART_EVERY_MD": 20,
     }
+    if thermostatted:
+        params.update(
+            {
+                "THERMOSTAT_TYPE": "CSVR",
+                "NOSE_LENGTH": 3,
+                "NOSE_MTS": 2,
+                "NOSE_YOSHIDA": 3,
+            }
+        )
+    return params
 
 
 def _ot_defaults(natoms: int) -> dict[str, Any]:

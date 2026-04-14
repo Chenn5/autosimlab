@@ -1,0 +1,118 @@
+&GLOBAL
+  PROJECT pdos_gamma_supercell
+  RUN_TYPE ENERGY
+  PRINT_LEVEL LOW
+  FLUSH_SHOULD_FLUSH T
+&END GLOBAL
+
+
+
+&FORCE_EVAL
+  METHOD Quickstep
+
+  &SUBSYS
+    &CELL
+      PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)
+      ABC 8.0 8.0 8.0
+
+    &END CELL
+
+    &COORD
+      Si 0.0 0.0 0.0
+      Si 2.0 2.0 2.0
+
+    &END COORD
+
+    &KIND Si
+      ELEMENT Si
+      BASIS_SET DZVP-MOLOPT-SR-GTH-q4
+      POTENTIAL GTH-PBE-q4
+    &END KIND
+
+  &END SUBSYS
+
+  &DFT
+    BASIS_SET_FILE_NAME BASIS_MOLOPT
+    POTENTIAL_FILE_NAME GTH_POTENTIALS
+
+    CHARGE 0
+    MULTIPLICITY 1
+    UKS F
+    WFN_RESTART_FILE_NAME pdos_gamma_supercell.wfn
+
+    &QS
+      EPS_DEFAULT 1e-10
+      EXTRAPOLATION ASPC
+      EXTRAPOLATION_ORDER 3
+    &END QS
+
+    &POISSON
+      PERIODIC XYZ
+      POISSON_SOLVER PERIODIC
+    &END POISSON
+
+    &XC
+      &XC_FUNCTIONAL PBE
+      &END XC_FUNCTIONAL
+      
+    &END XC
+
+    &MGRID
+      NGRIDS 5
+      CUTOFF 700
+      REL_CUTOFF 70
+    &END MGRID
+
+    &SCF
+      SCF_GUESS RESTART
+      EPS_SCF 1e-06
+      MAX_SCF 120
+      ADDED_MOS 16
+
+      &DIAGONALIZATION ON
+      &END DIAGONALIZATION
+
+      &SMEAR ON
+        METHOD FERMI_DIRAC
+        ELECTRONIC_TEMPERATURE [K] 300
+      &END SMEAR
+
+      &MIXING
+        METHOD BROYDEN_MIXING
+        ALPHA 0.2
+        BETA 1.5
+        NBROYDEN 8
+      &END MIXING
+
+      &OUTER_SCF
+        EPS_SCF 1e-06
+        MAX_SCF 10
+      &END OUTER_SCF
+
+      &PRINT
+        &RESTART ON
+          FILENAME =pdos_gamma_supercell.wfn
+          BACKUP_COPIES 1
+          ADD_LAST NUMERIC
+          LOG_PRINT_KEY T
+        &END RESTART
+
+      &END PRINT
+    &END SCF
+
+    &PRINT
+      &DOS ON
+        FILENAME DOS
+        LOG_PRINT_KEY T
+        NDIGITS 8
+      &END DOS
+
+      &PDOS ON
+        FILENAME PDOS
+        LOG_PRINT_KEY T
+        NLUMO 80
+        COMPONENTS
+      &END PDOS
+    &END PRINT
+  &END DFT
+&END FORCE_EVAL

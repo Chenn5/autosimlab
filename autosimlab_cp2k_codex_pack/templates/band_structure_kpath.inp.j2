@@ -52,7 +52,7 @@
     &END XC
 
     &MGRID
-      NGRIDS 5
+      NGRIDS {{NGRIDS}}
       CUTOFF {{CUTOFF_RY}}
       REL_CUTOFF {{REL_CUTOFF_RY}}
     &END MGRID
@@ -97,12 +97,8 @@
       &END PRINT
     &END SCF
 
-    &PRINT
-      &BAND_STRUCTURE ON
-        FILE_NAME {{PROJECT}}.bs
-        ADDED_MOS {{BAND_ADDED_MOS}}
-{{ BAND_PATH_BLOCK | indent(8, true) }}
-      &END BAND_STRUCTURE
-    &END PRINT
+{% if DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL -%}
+{{ DFT_ANALYSIS_PRINT_BLOCK_OPTIONAL | indent(4, true) -}}
+{% endif %}
   &END DFT
 &END FORCE_EVAL

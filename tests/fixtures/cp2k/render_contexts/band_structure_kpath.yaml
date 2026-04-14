@@ -26,9 +26,11 @@ parameters:
   MULTIPLICITY: 1
   UKS: F
   SCF_GUESS: RESTART
+  NGRIDS: 5
   CUTOFF_RY: 700
   REL_CUTOFF_RY: 70
   EPS_DEFAULT: 1.0E-10
+  QS_EXTRAPOLATION: USE_GUESS
   EPS_SCF: 1.0E-6
   MAX_SCF: 100
   OUTER_EPS_SCF: 1.0E-6
@@ -43,3 +45,12 @@ restart:
   scf_guess: RESTART
   ext_restart_file_name: ""
   wfn_restart_file_name: band_structure_kpath.wfn
+policy_output:
+  render_payload:
+    PROJECT: band_structure_kpath
+    BAND_ADDED_MOS: 12
+  output_bundles:
+    analysis_print_bundle:
+      settings:
+        - FORCE_EVAL/DFT/PRINT/BAND_STRUCTURE
+      apply_now: true

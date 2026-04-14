@@ -17,6 +17,7 @@ from .models import (
 )
 from .monitor import Cp2kMonitorService
 from .pack import collect_pack_validation_issues, discover_cp2k_pack_root, load_cp2k_pack
+from .policy import Cp2kPolicyService, PolicyInput, PolicyOutput, ProvenanceEntry, Validation
 from .preparation import Cp2kTaskPreparationService, Cp2kTaskPreview
 from .restart import Cp2kRestartService
 from .rendering import Cp2kRenderService
@@ -30,20 +31,25 @@ __all__ = [
     "Cp2kLaunchService",
     "Cp2kMonitorService",
     "Cp2kPackValidationError",
+    "Cp2kPolicyService",
     "Cp2kRenderService",
     "Cp2kRestartService",
     "Cp2kTaskPreparationService",
     "Cp2kTaskPreview",
     "Cp2kTaskRepository",
     "MonitorReport",
+    "PolicyInput",
+    "PolicyOutput",
     "PreparedRunLayout",
     "PreparedStructure",
+    "ProvenanceEntry",
     "RenderContext",
     "RenderContextError",
     "ResumePlan",
     "RestartRenderOptions",
     "TaskSpec",
     "TaskSpecNotFoundError",
+    "Validation",
     "build_render_context",
     "collect_pack_validation_issues",
     "default_poisson_solver_for_periodicity",
