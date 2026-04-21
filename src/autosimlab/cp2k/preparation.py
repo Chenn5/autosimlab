@@ -28,7 +28,7 @@ from .models import (
     WorkflowPlan,
     WorkflowStepPlan,
 )
-from .policy import Cp2kPolicyService, PolicyInput
+from .policy import Cp2kPolicyService, PolicyInput, build_route_decision
 from .rendering import Cp2kRenderService
 from .repository import Cp2kTaskRepository
 
@@ -63,6 +63,7 @@ class Cp2kTaskPreview:
     output_bundles: dict[str, Any] = field(default_factory=dict)
     recommended_params_summary: dict[str, Any] = field(default_factory=dict)
     policy_output: dict[str, Any] = field(default_factory=dict)
+    route_decision: dict[str, Any] = field(default_factory=dict)
 
 
 class Cp2kTaskPreparationService:
@@ -123,6 +124,33 @@ class Cp2kTaskPreparationService:
                 "warnings": list(warnings),
             },
         ).as_dict()
+
+    def _route_policy_input(
+        self,
+        *,
+        task_id: str,
+        project: str,
+        derived_profile: DerivedProfile | dict[str, Any] | None,
+        material_profile: Mapping[str, Any],
+        motherboard: str,
+        task_blueprint: str,
+        structure_summary: Mapping[str, Any] | None = None,
+    ) -> PolicyInput:
+        return self._build_policy_input(
+            task_id=task_id,
+            project=project,
+            prepared_structure=None,
+            derived_profile=derived_profile,
+            material_profile=dict(material_profile),
+            motherboard=motherboard,
+            task_blueprint=task_blueprint,
+            abstract_contract_family=_abstract_contract_family_for_blueprint(task_blueprint),
+            workflow_plan={},
+            structure_summary=dict(structure_summary or {}),
+            parameter_overrides={},
+            override_sources={},
+            patch_ids=[],
+        )
 
     def builder_catalog(self) -> dict[str, Any]:
         raw = _load_builder_catalog(self.repository.root)
@@ -288,6 +316,7 @@ class Cp2kTaskPreparationService:
             parameter_provenance=merged_parameter_provenance,
             warnings=list(preview.warnings) + patch_warnings + list(assembly.warnings),
         )
+        merged_summary = dict(merged_policy_output.get("legacy_summary") or merged_summary)
         return replace(
             preview,
             warnings=list(preview.warnings) + patch_warnings + list(assembly.warnings),
@@ -296,6 +325,7 @@ class Cp2kTaskPreparationService:
             derived_profile_summary=derived_profile.as_summary(),
             recommended_params_summary=merged_summary,
             policy_output=merged_policy_output,
+            route_decision=dict(merged_policy_output.get("route_decision") or preview.route_decision),
         )
 
     def preview_from_cif(
@@ -326,12 +356,31 @@ class Cp2kTaskPreparationService:
             structure_summary={},
             derived_profile=derived_profile,
         )
+        route_task_blueprint = _preview_task_blueprint_for_route(
+            requested_task_id=raw_task_id,
+            task_intent=task_intent_override,
+        )
+        initial_route_project = _sanitize_project_name(
+            project_name or Path(cif_path).stem or route_task_blueprint,
+            default=route_task_blueprint or "cp2k",
+        )
+        initial_route_decision = build_route_decision(
+            self._route_policy_input(
+                task_id=raw_task_id if raw_task_id not in {"auto", "__auto__"} else "",
+                project=initial_route_project,
+                derived_profile=derived_profile,
+                material_profile=material_profile,
+                motherboard=_motherboard_for_derived_profile(derived_profile),
+                task_blueprint=route_task_blueprint,
+            )
+        )
         task_selection = _resolve_task_selection(
             self.repository,
             upload,
             requested_task_id=raw_task_id,
             material_profile=material_profile["profile"],
             task_intent=task_intent_override,
+            route_decision=initial_route_decision,
         )
         selected_task_id = str(task_selection["task_id"])
         task_spec = self.repository.get_task_spec(selected_task_id)
@@ -430,6 +479,7 @@ class Cp2kTaskPreparationService:
             workflow_plan=workflow_plan.as_dict(),
             derived_profile=derived_profile,
             policy_state=policy_state,
+            route_decision=initial_route_decision,
         )
         policy_output = self._resolve_policy_output(
             policy_input=policy_input,
@@ -443,6 +493,11 @@ class Cp2kTaskPreparationService:
             **_flatten_policy_output_provenance(policy_output),
         }
         recommended_params_summary = dict(policy_output.get("legacy_summary") or recommended_params_summary)
+        route_decision = dict(
+            policy_output.get("route_decision")
+            or recommended_params_summary.get("route_decision")
+            or initial_route_decision
+        )
         context = self.renderer.build_context(selected_task_id, prepared, policy_output=policy_output)
         rendered_input = self.renderer.render(selected_task_id, context)
         output_bundles = build_output_bundles(
@@ -500,6 +555,7 @@ class Cp2kTaskPreparationService:
             output_bundles=output_bundles.as_dict(),
             recommended_params_summary=recommended_params_summary,
             policy_output=policy_output,
+            route_decision=route_decision,
         )
 
 
@@ -1205,6 +1261,21 @@ def _sampling_contract_mode_for_context(
     return "kspace"
 
 
+def _sampling_contract_mode_from_route_decision(route_decision: Mapping[str, Any]) -> str:
+    sampling_mode = str(route_decision.get("sampling_mode") or "")
+    if sampling_mode == "none":
+        return "none"
+    if sampling_mode == "gamma_like":
+        return "gamma"
+    return "kspace"
+
+
+def _electronic_route_from_route_decision(route_decision: Mapping[str, Any]) -> str:
+    if str(route_decision.get("scf_route") or "") == "diag_smearing_like":
+        return "metal_route"
+    return "nonmetal_route"
+
+
 def _resolution_status_for_support(support_status: str, *, resolved_task_id: str | None, warnings: list[str]) -> str:
     if support_status == "invalid_combo":
         return "blocked"
@@ -1222,20 +1293,40 @@ def _resolve_contract_binding(
     motherboard: str,
     task_blueprint: str,
     derived_profile: DerivedProfile,
+    material_profile: str,
 ) -> _ContractBinding:
     family = _abstract_contract_family_for_blueprint(task_blueprint)
     execution_model = _execution_model_for_blueprint(task_blueprint)
     structural_mode = _structural_contract_mode_for_profile(derived_profile)
-    electronic_route = _electronic_route_for_context(motherboard=motherboard, derived_profile=derived_profile)
-    sampling_mode = _sampling_contract_mode_for_context(
-        structural_contract_mode=structural_mode,
-        electronic_route=electronic_route,
-        derived_profile=derived_profile,
-    )
+    route_decision: Mapping[str, Any] | None = None
+    if task_blueprint in {"geo_opt", "energy", "energy_force"}:
+        route_decision = build_route_decision(
+            PolicyInput(
+                task_id="",
+                project="builder_route",
+                prepared_structure=None,
+                derived_profile=derived_profile,
+                material_profile={"profile": material_profile},
+                motherboard=motherboard,
+                task_blueprint=task_blueprint,
+                abstract_contract_family=family,
+            )
+        )
+        sampling_mode = _sampling_contract_mode_from_route_decision(route_decision)
+        electronic_route = _electronic_route_from_route_decision(route_decision)
+    else:
+        electronic_route = _electronic_route_for_context(motherboard=motherboard, derived_profile=derived_profile)
+        sampling_mode = _sampling_contract_mode_for_context(
+            structural_contract_mode=structural_mode,
+            electronic_route=electronic_route,
+            derived_profile=derived_profile,
+        )
     reasons: list[str] = [
         f"Blueprint {task_blueprint} maps to abstract contract family {family}.",
         f"Resolved structural mode {structural_mode}, sampling mode {sampling_mode}, and electronic route {electronic_route}.",
     ]
+    if route_decision:
+        reasons.extend(list(route_decision.get("route_reasoning") or []))
     warnings: list[str] = []
 
     if family == "charges_cubes_bundle":
@@ -1271,10 +1362,10 @@ def _resolve_contract_binding(
         if motherboard in {"bulk_3d_metal"}:
             return _ContractBinding(family, "supported_now", "sp_periodic_kpoints_smearing", structural_mode, "kspace", "metal_route", execution_model, reasons=reasons)
         if motherboard == "bulk_3d_nonmetal":
-            resolved = "sp_periodic_gamma_ot" if sampling_mode == "gamma" and electronic_route == "nonmetal_route" else "sp_periodic_kpoints_smearing"
+            resolved = _canonical_task_from_route_decision(task_kind="static", route_decision=route_decision)
             return _ContractBinding(family, "supported_now", resolved, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if motherboard in {"slab_nonmetal", "interface_nonmetal", "liquid_amorphous"}:
-            resolved = "sp_periodic_gamma_ot" if sampling_mode == "gamma" and electronic_route == "nonmetal_route" else "sp_periodic_kpoints_smearing"
+            resolved = _canonical_task_from_route_decision(task_kind="static", route_decision=route_decision)
             return _ContractBinding(family, "compat_reuse", resolved, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if motherboard in {"slab_metal", "interface_metal"}:
             return _ContractBinding(family, "compat_reuse", "sp_periodic_kpoints_smearing", structural_mode, "kspace", "metal_route", execution_model, reasons=reasons)
@@ -1284,7 +1375,7 @@ def _resolve_contract_binding(
             return _ContractBinding(family, "planned_future", None, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if electronic_route == "metal_route":
             return _ContractBinding(family, "compat_reuse", "sp_periodic_kpoints_smearing", structural_mode, "kspace", electronic_route, execution_model, reasons=reasons + ["Existing periodic static contracts already emit final forces.dat."])
-        resolved = "sp_periodic_gamma_ot" if sampling_mode == "gamma" else "sp_periodic_kpoints_smearing"
+        resolved = _canonical_task_from_route_decision(task_kind="static", route_decision=route_decision)
         return _ContractBinding(family, "compat_reuse", resolved, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons + ["Existing periodic static contracts already emit final forces.dat."])
 
     if task_blueprint == "geo_opt":
@@ -1293,10 +1384,10 @@ def _resolve_contract_binding(
         if motherboard in {"slab_nonmetal", "slab_metal"}:
             return _ContractBinding(family, "supported_now", "geo_opt_slab_xy", structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if motherboard == "interface_nonmetal":
-            resolved = "geo_opt_slab_xy" if structural_mode == "slab_xy_periodic" else "geo_opt_periodic_gamma_ot"
+            resolved = _canonical_task_from_route_decision(task_kind="relax", route_decision=route_decision)
             return _ContractBinding(family, "compat_reuse", resolved, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if motherboard in {"bulk_3d_nonmetal"}:
-            resolved = "geo_opt_periodic_gamma_ot" if sampling_mode == "gamma" and electronic_route == "nonmetal_route" else "geo_opt_crystal_kpoints"
+            resolved = _canonical_task_from_route_decision(task_kind="relax", route_decision=route_decision)
             return _ContractBinding(family, "supported_now", resolved, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
         if motherboard in {"bulk_3d_metal", "interface_metal", "liquid_amorphous"}:
             return _ContractBinding(family, "planned_future", None, structural_mode, sampling_mode, electronic_route, execution_model, reasons=reasons)
@@ -1437,6 +1528,7 @@ def resolve_builder_selection(
         motherboard=effective_motherboard,
         task_blueprint=selected_task,
         derived_profile=derived_profile,
+        material_profile=material_profile,
     )
     resolved_task_id = binding.resolved_task_id
     if status in {"supported", "risky"} and not resolved_task_id and binding.support_status in {"planned_future", "invalid_combo"}:
@@ -3211,6 +3303,42 @@ def _build_periodicity_recommendation(
     }
 
 
+def _preview_task_blueprint_for_route(*, requested_task_id: str, task_intent: str | None) -> str:
+    normalized_task_id = str(requested_task_id or "").strip()
+    if normalized_task_id and normalized_task_id not in {"auto", "__auto__"}:
+        return _task_blueprint_for_task_id(normalized_task_id)
+    normalized_intent = _normalize_task_intent(task_intent)
+    return {
+        "static": "energy_force",
+        "relax": "geo_opt",
+        "cell_opt": "cell_opt_bulk",
+        "band": "band_path",
+        "dos_pdos": "dos_pdos",
+        "aimd": "md_nvt",
+        "vibration": "vib",
+        "auto": "geo_opt",
+    }.get(normalized_intent, "geo_opt")
+
+
+def _canonical_task_from_route_decision(*, task_kind: str, route_decision: Mapping[str, Any]) -> str:
+    route_inputs = dict(route_decision.get("route_inputs") or {})
+    recommended_periodicity = str(route_inputs.get("recommended_periodicity") or "").upper()
+    slab_like = bool(route_inputs.get("slab_like"))
+    sampling_mode = str(route_decision.get("sampling_mode") or "")
+    scf_route = str(route_decision.get("scf_route") or "")
+    if task_kind == "relax":
+        if recommended_periodicity == "XY" or slab_like:
+            return "geo_opt_slab_xy"
+        if sampling_mode == "gamma_like" and scf_route == "ot_like":
+            return "geo_opt_periodic_gamma_ot"
+        return "geo_opt_crystal_kpoints"
+    if recommended_periodicity == "XY" or slab_like:
+        return "sp_periodic_kpoints_smearing"
+    if sampling_mode == "gamma_like" and scf_route == "ot_like":
+        return "sp_periodic_gamma_ot"
+    return "sp_periodic_kpoints_smearing"
+
+
 def _resolve_task_selection(
     repository: Cp2kTaskRepository,
     upload: _UploadedStructure,
@@ -3218,6 +3346,7 @@ def _resolve_task_selection(
     requested_task_id: str,
     material_profile: str,
     task_intent: str | None,
+    route_decision: Mapping[str, Any],
 ) -> dict[str, Any]:
     normalized = requested_task_id.strip()
     requested_intent = _normalize_task_intent(task_intent)
@@ -3238,7 +3367,12 @@ def _resolve_task_selection(
         }
 
     if requested_intent != "auto":
-        selected = _select_task_for_intent(upload, material_profile=material_profile, task_intent=requested_intent)
+        selected = _select_task_for_intent(
+            upload,
+            material_profile=material_profile,
+            task_intent=requested_intent,
+            route_decision=route_decision,
+        )
         spec = repository.get_task_spec(selected["task_id"])
         return {
             "mode": "auto",
@@ -3279,16 +3413,21 @@ def _resolve_task_selection(
             {"task_id": "geo_opt_slab_xy", "reason": "Choose this for slab / 2D systems that also need smearing."},
         ]
     elif material_profile == "bulk_large_cell_supercell":
-        recommended = "geo_opt_periodic_gamma_ot"
-        reasons = ["The structure looks like a relatively large periodic supercell, so Gamma-only OT geometry optimization is the most natural automatic starter task."]
+        recommended = _canonical_task_from_route_decision(task_kind="relax", route_decision=route_decision)
+        if recommended == "geo_opt_periodic_gamma_ot":
+            reasons = ["The structure looks like a relatively large periodic supercell and the explicit-k sister mesh collapses to 1 x 1 x 1, so Gamma-only OT geometry optimization remains the automatic starter task."]
+        else:
+            reasons = ["The structure lands in the large-cell bucket, but the estimated explicit-k sister mesh is still larger than 1 x 1 x 1, so the automatic starter task stays on the explicit-k relaxation path."]
+        reasons.extend(list(route_decision.get("route_reasoning") or []))
         confidence = "high"
         alternatives = [
             {"task_id": "sp_periodic_gamma_ot", "reason": "Use this if you only want a static electronic/force evaluation before any relaxation."},
             {"task_id": "pdos_gamma_supercell", "reason": "Use this if the uploaded structure is already the supercell intended for Gamma-point DOS/PDOS."},
         ]
     else:
-        recommended = "geo_opt_crystal_kpoints"
-        reasons = ["The structure looks like a compact bulk crystal cell, so a k-point geometry optimization is the default automatic starter task."]
+        recommended = _canonical_task_from_route_decision(task_kind="relax", route_decision=route_decision)
+        reasons = ["The structure looks like a compact or reciprocal-space-demanding periodic crystal cell, so an explicit-k geometry optimization is the default automatic starter task."]
+        reasons.extend(list(route_decision.get("route_reasoning") or []))
         confidence = "high"
         alternatives = [
             {"task_id": "sp_periodic_kpoints_smearing", "reason": "Use this if you only want a static single-point electronic check."},
@@ -3322,6 +3461,7 @@ def _select_task_for_intent(
     *,
     material_profile: str,
     task_intent: str,
+    route_decision: Mapping[str, Any],
 ) -> dict[str, Any]:
     slab_like = _derive_structure_profile(upload).slab_like
     if task_intent == "vibration":
@@ -3404,20 +3544,30 @@ def _select_task_for_intent(
             return {
                 "task_id": "sp_periodic_kpoints_smearing",
                 "confidence": "medium",
-                "reasons": ["Static intent on a slab-like structure maps best to the explicit-k smearing workflow."],
+                "reasons": [
+                    "Static intent on a slab-like structure maps best to the explicit-k smearing workflow.",
+                    *list(route_decision.get("route_reasoning") or []),
+                ],
                 "alternatives": [{"task_id": "geo_opt_slab_xy", "reason": "Use this if you actually want a structural relaxation instead of a static electronic step."}],
             }
-        if material_profile == "bulk_large_cell_supercell":
+        selected_task_id = _canonical_task_from_route_decision(task_kind="static", route_decision=route_decision)
+        if selected_task_id == "sp_periodic_gamma_ot":
             return {
-                "task_id": "sp_periodic_gamma_ot",
+                "task_id": selected_task_id,
                 "confidence": "high",
-                "reasons": ["Static intent on a large supercell maps naturally to the Gamma-only OT single-point workflow."],
+                "reasons": [
+                    "Static intent stays on the Gamma-only OT single-point workflow because the explicit-k sister mesh collapses to 1 x 1 x 1.",
+                    *list(route_decision.get("route_reasoning") or []),
+                ],
                 "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Choose this if the system turns out to be metallic or if explicit k-point sampling is still needed."}],
             }
         return {
-            "task_id": "sp_periodic_kpoints_smearing",
+            "task_id": selected_task_id,
             "confidence": "high" if material_profile in {"metallic_risk", "f_element_correlated"} else "medium",
-            "reasons": ["Static intent on a compact or electronically nontrivial bulk structure maps to the explicit-k single-point workflow."],
+            "reasons": [
+                "Static intent on a compact or electronically nontrivial bulk structure maps to the explicit-k single-point workflow.",
+                *list(route_decision.get("route_reasoning") or []),
+            ],
             "alternatives": [{"task_id": "sp_periodic_gamma_ot", "reason": "Use this only for large insulating cells and supercells."}],
         }
     if task_intent == "relax":
@@ -3432,20 +3582,30 @@ def _select_task_for_intent(
             return {
                 "task_id": "geo_opt_slab_xy",
                 "confidence": "high",
-                "reasons": ["Relax intent on a slab-like structure maps to the dedicated slab geometry-optimization workflow."],
+                "reasons": [
+                    "Relax intent on a slab-like structure maps to the dedicated slab geometry-optimization workflow.",
+                    *list(route_decision.get("route_reasoning") or []),
+                ],
                 "alternatives": [{"task_id": "sp_periodic_kpoints_smearing", "reason": "Use this if you only want a static electronic step on the slab."}],
             }
-        if material_profile == "bulk_large_cell_supercell":
+        selected_task_id = _canonical_task_from_route_decision(task_kind="relax", route_decision=route_decision)
+        if selected_task_id == "geo_opt_periodic_gamma_ot":
             return {
-                "task_id": "geo_opt_periodic_gamma_ot",
+                "task_id": selected_task_id,
                 "confidence": "high",
-                "reasons": ["Relax intent on a large supercell maps to the Gamma-only OT geometry optimization."],
+                "reasons": [
+                    "Relax intent stays on the Gamma-only OT geometry optimization because the explicit-k sister mesh collapses to 1 x 1 x 1.",
+                    *list(route_decision.get("route_reasoning") or []),
+                ],
                 "alternatives": [{"task_id": "geo_opt_crystal_kpoints", "reason": "Use explicit k-points instead if the cell is not actually large or if the system is electronically tricky."}],
             }
         return {
-            "task_id": "geo_opt_crystal_kpoints",
+            "task_id": selected_task_id,
             "confidence": "high" if material_profile == "bulk_small_cell_crystal" else "medium",
-            "reasons": ["Relax intent on a compact periodic crystal maps to the explicit-k geometry optimization workflow."],
+            "reasons": [
+                "Relax intent on a compact or reciprocal-space-demanding periodic crystal maps to the explicit-k geometry optimization workflow.",
+                *list(route_decision.get("route_reasoning") or []),
+            ],
             "alternatives": [{"task_id": "geo_opt_periodic_gamma_ot", "reason": "Choose Gamma/OT only when the cell is large and the system is clearly insulating."}],
         }
     raise RuntimeError(f"Unsupported task intent: {task_intent}")
@@ -3612,6 +3772,7 @@ def _build_recommended_params_summary(
     workflow_plan: Mapping[str, Any],
     derived_profile: DerivedProfile,
     policy_state: _ParameterPolicyState,
+    route_decision: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     kmesh = {
         "suggested_k_mesh": structure_summary.get("suggested_k_mesh"),
@@ -3643,6 +3804,7 @@ def _build_recommended_params_summary(
             "system_profile": derived_profile.system_profile,
             "recommended_periodicity": derived_profile.recommended_periodicity,
         },
+        "route_decision": dict(route_decision or {}),
         "precision": {
             "label": precision_policy.get("label"),
             "task_family": precision_policy.get("task_family"),

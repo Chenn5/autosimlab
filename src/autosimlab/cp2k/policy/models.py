@@ -157,6 +157,7 @@ class PolicyOutput:
     validations: list[Validation] = field(default_factory=list)
     render_payload: dict[str, Any] = field(default_factory=dict)
     legacy_summary: dict[str, Any] = field(default_factory=dict)
+    route_decision: dict[str, Any] = field(default_factory=dict)
     parameter_entries: dict[str, PolicyParameterValue] = field(default_factory=dict)
     output_bundles: dict[str, Any] = field(default_factory=dict)
 
@@ -169,6 +170,7 @@ class PolicyOutput:
             "validations": [item.as_dict() for item in self.validations],
             "render_payload": dict(self.render_payload),
             "legacy_summary": dict(self.legacy_summary),
+            "route_decision": dict(self.route_decision),
             "parameter_entries": {key: value.as_dict() for key, value in self.parameter_entries.items()},
             "output_bundles": dict(self.output_bundles),
         }

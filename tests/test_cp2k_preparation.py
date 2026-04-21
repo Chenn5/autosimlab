@@ -79,6 +79,32 @@ def _write_large_cell_sic_cif(path: Path) -> Path:
     return path
 
 
+def _write_compact_30atom_bulk_cif(path: Path) -> Path:
+    positions = [
+        (0.55 + 1.8 * x, 0.45 + 1.15 * y, 0.65 + 2.45 * z)
+        for x, y, z in list(product(range(3), range(5), range(2)))[:30]
+    ]
+    atoms = Atoms(
+        symbols=["Si"] * 30,
+        positions=positions,
+        cell=[6.4, 6.2, 7.0],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_huge_bulk_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "Si2",
+        positions=[(0.0, 0.0, 0.0), (10.0, 10.0, 10.0)],
+        cell=[40.0, 40.0, 40.0],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
 def _write_feo_cif(path: Path) -> Path:
     atoms = Atoms(
         "FeO",
@@ -611,6 +637,59 @@ def test_preview_from_cif_reports_task_advice_for_small_cell_gamma_task(tmp_path
     assert any(item["task_id"] == "geo_opt_crystal_kpoints" for item in preview.task_advice["alternatives"])
 
 
+def test_preview_from_cif_route_decision_rejects_gamma_for_compact_30atom_bulk(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_compact_30atom_bulk_cif(tmp_path / "compact_30atom.cif")
+
+    preview = service.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.task_selection["mode"] == "auto"
+    assert preview.task_id == "geo_opt_crystal_kpoints"
+    assert preview.route_decision["sampling_mode"] == "explicit_k_like"
+    assert preview.route_decision["estimated_kmesh"]["label"] != "1 x 1 x 1"
+    assert any(
+        "estimated explicit-k mesh" in reason.lower() or "reciprocal-space cell metrics" in reason.lower()
+        for reason in preview.route_decision["route_reasoning"]
+    )
+
+
+def test_preview_from_cif_emits_route_validation_for_gamma_task_on_compact_bulk(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_compact_30atom_bulk_cif(tmp_path / "compact_30atom_gamma_manual.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    validations = {
+        item["code"]: item
+        for item in preview.policy_output["validations"]
+    }
+
+    assert validations["route.sampling.gamma_bulk_mesh.warn"]["kind"] == "warn"
+    assert validations["route.sampling.gamma_bulk_mesh.warn"]["parameter"] == "SAMPLING_MODE"
+    assert validations["route.sampling.gamma_bulk_mesh.warn"]["scenarios"] == ["gamma_task_with_explicit_kmesh"]
+    assert "estimated explicit-k mesh" in validations["route.sampling.gamma_bulk_mesh.warn"]["message"].lower()
+    assert any(
+        item["code"] == "route.sampling.gamma_bulk_mesh.warn"
+        for item in preview.recommended_params_summary["validations"]
+    )
+
+
 def test_preview_from_cif_reports_task_mismatch_for_slab_with_bulk_task(tmp_path: Path) -> None:
     repo = Cp2kTaskRepository(PACK_ROOT)
     service = Cp2kTaskPreparationService(repo)
@@ -642,7 +721,7 @@ def test_preview_from_cif_reports_task_mismatch_for_slab_with_bulk_task(tmp_path
 def test_preview_from_cif_auto_selects_default_task(tmp_path: Path) -> None:
     repo = Cp2kTaskRepository(PACK_ROOT)
     service = Cp2kTaskPreparationService(repo)
-    cif_path = _write_large_cell_sic_cif(tmp_path / "sic_auto.cif")
+    cif_path = _write_huge_bulk_cif(tmp_path / "sic_auto.cif")
 
     preview = service.preview_from_cif(
         None,
@@ -655,6 +734,95 @@ def test_preview_from_cif_auto_selects_default_task(tmp_path: Path) -> None:
 
     assert preview.task_selection["mode"] == "auto"
     assert preview.task_id == "geo_opt_periodic_gamma_ot"
+    assert preview.route_decision["sampling_mode"] == "gamma_like"
+    assert preview.route_decision["scf_route"] == "ot_like"
+    assert any("ot-like scf route" in reason.lower() or "allowed to stay on the ot-like scf route" in reason.lower() for reason in preview.route_decision["route_reasoning"])
+
+
+def test_preview_from_cif_route_decision_keeps_slab_kz_at_one(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_slab_cif(tmp_path / "slab_route.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_slab_xy",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.route_decision["estimated_kmesh"]["kz"] == 1
+    assert preview.route_decision["sampling_mode"] == "explicit_k_like"
+
+
+def test_preview_from_cif_emits_route_validation_for_slab_gamma_task(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_slab_cif(tmp_path / "slab_gamma_manual.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    validations = {
+        item["code"]: item
+        for item in preview.policy_output["validations"]
+    }
+
+    assert validations["route.sampling.topology_explicit_k.require"]["kind"] == "require"
+    assert validations["route.sampling.topology_explicit_k.require"]["parameter"] == "SAMPLING_MODE"
+    assert validations["route.sampling.topology_explicit_k.require"]["scenarios"] == ["slab_nonperiodic_axis_mismatch"]
+    assert "non-periodic axis" in validations["route.sampling.topology_explicit_k.require"]["message"].lower()
+
+
+def test_preview_from_cif_route_decision_avoids_ot_for_metallic_risk(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_feo_cif(tmp_path / "feo_route.cif")
+
+    preview = service.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.route_decision["scf_route"] != "ot_like"
+    assert any("metallic risk" in reason.lower() for reason in preview.route_decision["route_reasoning"])
+
+
+def test_preview_from_cif_emits_route_validation_for_metallic_risk_ot_task(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    cif_path = _write_feo_cif(tmp_path / "feo_gamma_manual.cif")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    validations = {
+        item["code"]: item
+        for item in preview.policy_output["validations"]
+    }
+
+    assert validations["route.scf.ot_with_metallic_risk.require"]["kind"] == "require"
+    assert validations["route.scf.ot_with_metallic_risk.require"]["parameter"] == "SCF_ROUTE"
+    assert validations["route.scf.ot_with_metallic_risk.require"]["scenarios"] == ["metallic_risk_with_ot_route"]
+    assert "metallic-risk" in validations["route.scf.ot_with_metallic_risk.require"]["message"].lower()
 
 
 def test_preview_from_cif_auto_select_respects_band_intent(tmp_path: Path) -> None:

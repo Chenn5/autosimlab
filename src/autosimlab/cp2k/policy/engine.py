@@ -123,6 +123,7 @@ class PolicyMergeEngine:
         task_id: str,
         render_payload: Mapping[str, Any],
         legacy_summary_payload: Mapping[str, Any] | None = None,
+        route_decision: Mapping[str, Any] | None = None,
         output_bundles: Mapping[str, Any] | None = None,
     ) -> PolicyOutput:
         return PolicyOutput(
@@ -133,6 +134,7 @@ class PolicyMergeEngine:
             validations=list(self.validations),
             render_payload=dict(render_payload),
             legacy_summary=deepcopy(dict(legacy_summary_payload or {})),
+            route_decision=deepcopy(dict(route_decision or {})),
             parameter_entries=dict(self.parameter_entries),
             output_bundles=deepcopy(dict(output_bundles or {})),
         )
@@ -171,6 +173,12 @@ class Cp2kPolicyService:
     def resolve(self, policy_input: PolicyInput, *, legacy_payload: Mapping[str, Any]) -> PolicyOutput:
         engine = PolicyMergeEngine(self.registry)
         legacy_final_values = legacy_parameters(legacy_payload)
+        route_decision = build_route_decision(policy_input)
+        route_validations = _resolve_route_validations(
+            policy_input,
+            route_decision=route_decision,
+            final_values=legacy_final_values,
+        )
 
         for name, value in legacy_final_values.items():
             engine.register_value(name, value, hidden=False)
@@ -221,6 +229,8 @@ class Cp2kPolicyService:
             engine.append_validation(validation)
         for validation in motion_validations:
             engine.append_validation(validation)
+        for validation in route_validations:
+            engine.append_validation(validation)
 
         render_payload = legacy_render_payload(legacy_payload)
         render_payload.update(scope_values)
@@ -243,13 +253,15 @@ class Cp2kPolicyService:
             motion_values=motion_values,
             motion_hidden_values=motion_hidden_values,
             motion_provenance=motion_provenance,
-            validations=[*sampling_validations, *output_validations, *motion_validations],
+            validations=[*sampling_validations, *output_validations, *motion_validations, *route_validations],
+            route_decision=route_decision,
         )
         merged_summary["validations"] = [item.as_dict() for item in engine.validations]
         return engine.snapshot(
             task_id=policy_input.task_id,
             render_payload=render_payload,
             legacy_summary_payload=merged_summary,
+            route_decision=route_decision,
             output_bundles=output_bundle_plan,
         )
 
@@ -935,6 +947,209 @@ def _reciprocal_lengths(policy_input: PolicyInput) -> list[float]:
     return [float(item) for item in values]
 
 
+def build_route_decision(policy_input: PolicyInput) -> dict[str, Any]:
+    derived = _derived_profile_map(policy_input.derived_profile)
+    judgements = derived.get("judgements") or {}
+    metallic_judgement = dict(judgements.get("metallic_risk") or {})
+    recommended_periodicity = str(derived.get("recommended_periodicity") or "XYZ").upper() or "XYZ"
+    vacuum_axis = derived.get("vacuum_axis")
+    motherboard = str(policy_input.motherboard or "").strip()
+    material_profile = _material_profile_name(policy_input.material_profile)
+    route_family = _route_task_family(policy_input)
+    sister_task_id = _explicit_k_sister_task_id(route_family)
+    target_spacing_ang_inv = float(
+        build_precision_policy(material_profile, task_id=sister_task_id)["kpoint_spacing_ang_inv"] or 0.20
+    )
+
+    slab_like = bool(derived.get("slab_like"))
+    interface_like = bool(derived.get("interface_like")) or motherboard.startswith("interface")
+    liquid_like = motherboard == "liquid_amorphous" or str(derived.get("system_profile") or "") == "liquid_amorphous"
+    large_cell = bool(derived.get("large_cell"))
+    metallic_risk_level = str(
+        (derived.get("electronic_risk_profile") or {}).get("metallic_risk")
+        or metallic_judgement.get("value")
+        or ""
+    ).strip()
+    metallicity_confidence = str(metallic_judgement.get("confidence") or "medium")
+    metal_family_signal = motherboard in {"bulk_3d_metal", "slab_metal", "interface_metal"}
+    metallic_risk = bool(derived.get("metallic_risk")) or material_profile in {
+        "metallic_risk",
+        "f_element_correlated",
+    }
+
+    periodic_axes: tuple[int, ...]
+    if recommended_periodicity == "NONE":
+        periodic_axes = ()
+    elif recommended_periodicity == "XY":
+        periodic_axes = (0, 1)
+    else:
+        periodic_axes = (0, 1, 2)
+
+    estimated_counts = {"KX": 1, "KY": 1, "KZ": 1}
+    if periodic_axes:
+        estimated_counts = _capped_suggested_kmesh_from_policy_input(
+            policy_input,
+            target_spacing_ang_inv=target_spacing_ang_inv,
+            periodic_axes=periodic_axes,
+        )
+    if recommended_periodicity == "XY":
+        estimated_counts["KZ"] = 1
+
+    estimated_kmesh = {
+        "kx": int(estimated_counts["KX"]),
+        "ky": int(estimated_counts["KY"]),
+        "kz": int(estimated_counts["KZ"]),
+        "label": f"{estimated_counts['KX']} x {estimated_counts['KY']} x {estimated_counts['KZ']}",
+        "target_spacing_ang_inv": round(target_spacing_ang_inv, 4) if periodic_axes else None,
+    }
+    gamma_mesh_only = (
+        estimated_counts["KX"] == 1
+        and estimated_counts["KY"] == 1
+        and estimated_counts["KZ"] == 1
+    )
+    bulk_xyz_candidate = (
+        recommended_periodicity == "XYZ"
+        and not slab_like
+        and not interface_like
+        and not liquid_like
+    )
+
+    if recommended_periodicity == "NONE":
+        sampling_mode = "none"
+    elif not bulk_xyz_candidate:
+        sampling_mode = "explicit_k_like"
+    elif not gamma_mesh_only:
+        sampling_mode = "explicit_k_like"
+    elif large_cell:
+        sampling_mode = "gamma_like"
+    else:
+        sampling_mode = "explicit_k_like"
+
+    if metallic_risk or metal_family_signal:
+        scf_route = "diag_smearing_like"
+    elif sampling_mode == "gamma_like":
+        scf_route = "ot_like"
+    elif sampling_mode == "none":
+        scf_route = "diag_like"
+    else:
+        scf_route = "diag_like"
+
+    route_reasoning: list[str] = []
+    if recommended_periodicity == "NONE":
+        route_reasoning.append(
+            "Recommended PERIODIC NONE makes reciprocal-space sampling optional, so the route stays non-periodic."
+        )
+    elif slab_like:
+        axis_text = f" with vacuum axis {vacuum_axis}" if vacuum_axis else ""
+        route_reasoning.append(
+            f"Recommended PERIODIC XY{axis_text} keeps the structure on the slab/2D side of the routing logic."
+        )
+    elif interface_like:
+        route_reasoning.append(
+            "Interface-like topology or motherboard signals keep this case on the explicit-k side instead of treating it as a bulk Gamma case."
+        )
+    elif liquid_like:
+        route_reasoning.append(
+            "Liquid/amorphous routing is treated conservatively and stays off the Gamma-only bulk shortcut."
+        )
+    else:
+        route_reasoning.append(
+            f"Recommended PERIODIC {recommended_periodicity} with no slab/interface/liquid signal keeps the structure eligible for bulk routing."
+        )
+
+    route_reasoning.append(
+        f"Reciprocal-space cell metrics imply an explicit-k sister mesh around {estimated_kmesh['label']} using {sister_task_id} spacing {target_spacing_ang_inv:.2f} 1/Å."
+    )
+
+    if scf_route == "diag_smearing_like":
+        route_reasoning.append(
+            "Metallic risk or metal-family motherboard signals keep the SCF route on diagonalization with smearing headroom instead of OT."
+        )
+    elif scf_route == "ot_like":
+        route_reasoning.append(
+            "Only the large-cell, non-metal bulk path with an estimated 1 x 1 x 1 mesh is allowed to stay on the OT-like SCF route."
+        )
+    else:
+        route_reasoning.append(
+            "The route keeps diagonalization-style SCF because explicit k-point sampling is still needed even without a forced metallic signal."
+        )
+
+    if sampling_mode != "gamma_like":
+        if not bulk_xyz_candidate:
+            route_reasoning.append(
+                "Gamma-only routing was rejected because this case is not a plain XYZ bulk system after structural classification."
+            )
+        elif not gamma_mesh_only:
+            route_reasoning.append(
+                f"Gamma-only routing was rejected because the estimated explicit-k mesh is {estimated_kmesh['label']}, not 1 x 1 x 1."
+            )
+        else:
+            route_reasoning.append(
+                "Gamma-only routing was rejected because the structure is still below the large-cell threshold even though the reciprocal mesh is minimal."
+            )
+    elif scf_route != "ot_like":
+        route_reasoning.append(
+            "OT was rejected because metallic-risk or metal-family routing takes precedence over Gamma-only SCF shortcuts."
+        )
+
+    route_inputs = {
+        "recommended_periodicity": recommended_periodicity,
+        "slab_like": slab_like,
+        "interface_like": interface_like,
+        "liquid_like": liquid_like,
+        "vacuum_axis": vacuum_axis,
+        "large_cell": large_cell,
+        "metallic_risk": metallic_risk,
+        "metallic_risk_level": metallic_risk_level,
+        "motherboard": motherboard,
+    }
+    return {
+        "sampling_mode": sampling_mode,
+        "estimated_kmesh": estimated_kmesh,
+        "scf_route": scf_route,
+        "metallicity_confidence": metallicity_confidence,
+        "route_reasoning": route_reasoning,
+        "route_inputs": route_inputs,
+    }
+
+
+def _route_task_family(policy_input: PolicyInput) -> str:
+    blueprint = str(policy_input.task_blueprint or "").strip()
+    if blueprint in {"geo_opt", "cell_opt_bulk", "cell_opt_slab"}:
+        return "relax"
+    if blueprint in {"energy", "energy_force", "band_path", "dos_pdos"}:
+        return "static"
+    task_id = str(policy_input.task_id or "").strip()
+    if task_id in _GEO_OPT_TASK_IDS or task_id in _CELL_OPT_TASK_IDS:
+        return "relax"
+    if task_id in {"sp_periodic_gamma_ot", "sp_periodic_kpoints_smearing", "band_structure_kpath", "pdos_gamma_supercell"}:
+        return "static"
+    return "static"
+
+
+def _explicit_k_sister_task_id(route_family: str) -> str:
+    if route_family == "relax":
+        return "geo_opt_crystal_kpoints"
+    return "sp_periodic_kpoints_smearing"
+
+
+def _capped_suggested_kmesh_from_policy_input(
+    policy_input: PolicyInput,
+    *,
+    target_spacing_ang_inv: float,
+    periodic_axes: tuple[int, ...],
+) -> dict[str, int]:
+    counts = _suggested_kmesh_from_policy_input(
+        policy_input,
+        target_spacing_ang_inv=target_spacing_ang_inv,
+        periodic_axes=periodic_axes,
+    )
+    return {
+        key: max(1, min(12, int(value)))
+        for key, value in counts.items()
+    }
+
+
 def _effective_kpoint_spacing_from_mesh(
     *,
     reciprocal_lengths: list[float],
@@ -1163,6 +1378,29 @@ def _bundle_requirement(
     ).as_dict()
 
 
+def _route_validation(
+    *,
+    code: str,
+    kind: str,
+    parameter: str | None,
+    message: str,
+    condition: str,
+    scenarios: list[str],
+    blocking: bool = False,
+) -> Validation:
+    return Validation(
+        code=code,
+        kind=kind,
+        severity="error" if blocking else "warning",
+        message=message,
+        parameter=parameter,
+        source_layer="route_policy",
+        blocking=blocking,
+        condition=condition,
+        scenarios=scenarios,
+    )
+
+
 def _motion_validation(
     *,
     code: str,
@@ -1192,6 +1430,90 @@ def _has_policy_value(value: Any) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return True
+
+
+def _resolve_route_validations(
+    policy_input: PolicyInput,
+    *,
+    route_decision: Mapping[str, Any],
+    final_values: Mapping[str, Any],
+) -> list[Validation]:
+    validations: list[Validation] = []
+    derived_profile = _derived_profile_map(policy_input.derived_profile)
+    route_inputs = dict(route_decision.get("route_inputs") or {})
+    estimated_kmesh = dict(route_decision.get("estimated_kmesh") or {})
+    estimated_label = str(estimated_kmesh.get("label") or "").strip() or "1 x 1 x 1"
+    recommended_periodicity = str(route_inputs.get("recommended_periodicity") or derived_profile.get("recommended_periodicity") or "").upper()
+    current_sampling_mode = _sampling_mode_for_task(str(policy_input.task_id or "").strip(), derived_profile=derived_profile)
+    current_scf_route = _resolved_scf_route_for_payload(str(policy_input.task_id or "").strip(), final_values)
+
+    if (
+        recommended_periodicity == "XYZ"
+        and current_sampling_mode == "gamma_like"
+        and estimated_label != "1 x 1 x 1"
+    ):
+        validations.append(
+            _route_validation(
+                code="route.sampling.gamma_bulk_mesh.warn",
+                kind="warn",
+                parameter="SAMPLING_MODE",
+                message=f"The current task stays Gamma-oriented, but the estimated explicit-k mesh is {estimated_label} for this 3D periodic cell. Treat Gamma-only sampling as a manual shortcut, not a neutral default.",
+                condition="Triggered when a Gamma-oriented task is selected for a 3D periodic bulk structure whose estimated explicit-k mesh is larger than 1 x 1 x 1.",
+                scenarios=["gamma_task_with_explicit_kmesh"],
+            )
+        )
+
+    if bool(route_inputs.get("metallic_risk")) and current_scf_route == "ot_like":
+        validations.append(
+            _route_validation(
+                code="route.scf.ot_with_metallic_risk.require",
+                kind="require",
+                parameter="SCF_ROUTE",
+                message="The structure carries metallic-risk signals, but the current task still resolves to an OT-oriented SCF route. Confirm that Gamma/OT is physically justified before using it as the starting point.",
+                condition="Triggered when metallic-risk classification is true but the resolved task/input path remains OT-oriented.",
+                scenarios=["metallic_risk_with_ot_route"],
+            )
+        )
+
+    topology_like = bool(route_inputs.get("slab_like")) or bool(route_inputs.get("interface_like")) or bool(route_inputs.get("liquid_like"))
+    if topology_like and current_sampling_mode == "gamma_like":
+        scenario = (
+            "slab_nonperiodic_axis_mismatch"
+            if recommended_periodicity == "XY"
+            else "topology_requires_explicit_k"
+        )
+        message = (
+            "The structure looks slab-like with a non-periodic axis, but the current task still uses a Gamma-oriented bulk sampling route. Use an explicit-k slab-style route or confirm the mismatch manually."
+            if recommended_periodicity == "XY"
+            else "The structure carries slab/interface/liquid-like topology signals, but the current task still uses a Gamma-oriented bulk sampling route. Confirm that this mismatch is intentional."
+        )
+        condition = (
+            "Triggered when slab-like routing recommends an explicit-k treatment for a structure with a non-periodic axis, but the resolved task remains Gamma-oriented."
+            if recommended_periodicity == "XY"
+            else "Triggered when slab/interface/liquid-like topology signals recommend explicit-k sampling, but the resolved task remains Gamma-oriented."
+        )
+        validations.append(
+            _route_validation(
+                code="route.sampling.topology_explicit_k.require",
+                kind="require",
+                parameter="SAMPLING_MODE",
+                message=message,
+                condition=condition,
+                scenarios=[scenario],
+            )
+        )
+
+    return validations
+
+
+def _resolved_scf_route_for_payload(task_id: str, final_values: Mapping[str, Any]) -> str:
+    if _has_policy_value(final_values.get("SCF_SMEAR_METHOD")):
+        return "diag_smearing_like"
+    if task_id in {"sp_periodic_gamma_ot", "geo_opt_periodic_gamma_ot", "aimd_nve_gamma", "aimd_nvt_gamma", "aimd_npt_i_gamma", "vibrational_analysis_molecule"}:
+        return "ot_like"
+    if any(_has_policy_value(final_values.get(key)) for key in ("OT_PRECONDITIONER", "OT_MINIMIZER", "OT_LINESEARCH")) and task_id.startswith(("sp_", "geo_opt_", "aimd_", "vibrational_")):
+        return "ot_like"
+    return "diag_like"
 
 
 def _source_basis(layer: str) -> list[str]:
@@ -1339,6 +1661,7 @@ def _merge_scope_into_legacy_summary(
     motion_hidden_values: Mapping[str, Any],
     motion_provenance: Mapping[str, ProvenanceEntry],
     validations: list[Validation],
+    route_decision: Mapping[str, Any],
 ) -> dict[str, Any]:
     merged = deepcopy(dict(summary))
     scf = dict(merged.get("scf") or {})
@@ -1426,4 +1749,5 @@ def _merge_scope_into_legacy_summary(
             warning_payload.append(serialized)
     merged["policy_warnings"] = warning_payload
     merged["blocked_requirements"] = blocked_payload
+    merged["route_decision"] = deepcopy(dict(route_decision))
     return merged

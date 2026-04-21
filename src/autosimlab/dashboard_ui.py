@@ -1148,6 +1148,12 @@ DASHBOARD_HTML = """<!doctype html>
       gap: 16px;
     }
 
+    .form-caption {
+      color: var(--text-muted);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+
     .submit-actions {
       display: flex;
       gap: 12px;
@@ -1172,6 +1178,369 @@ DASHBOARD_HTML = """<!doctype html>
     .submit-result.error { border-color: var(--danger-border); color: var(--danger); }
     .hidden { display: none !important; }
     .muted { color: var(--text-muted); }
+
+    .cp2k-builder-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: auto;
+      max-width: 100%;
+      min-width: 0;
+      padding: 4px 10px;
+      border: 0.5px solid var(--mac-border);
+      border-radius: 999px;
+      background: var(--field-elevated-bg);
+      color: var(--text-main);
+      cursor: pointer;
+      text-align: left;
+      transition: border-color var(--mac-transition-fast), background var(--mac-transition-fast), transform var(--mac-transition-fast);
+    }
+
+    .cp2k-builder-toggle:hover {
+      transform: translateY(-1px);
+      border-color: var(--surface-hover-border);
+      background: var(--surface-hover);
+    }
+
+    .cp2k-builder-toggle.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px rgba(0, 122, 255, 0.10);
+    }
+
+    .cp2k-builder-toggle:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .cp2k-builder-stage {
+      display: grid;
+      gap: 16px;
+      margin-top: 16px;
+      align-items: start;
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .cp2k-builder-stage[data-builder-columns="split"] {
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+      align-items: stretch;
+    }
+
+    .cp2k-builder-section {
+      display: grid;
+      gap: 6px;
+      justify-items: stretch;
+      align-content: start;
+      min-width: 0;
+    }
+
+    .cp2k-builder-stage[data-builder-columns="split"] .cp2k-builder-section {
+      grid-template-rows: auto minmax(0, 1fr);
+      align-self: stretch;
+    }
+
+    .cp2k-builder-dock {
+      display: grid;
+      min-width: 0;
+      width: 100%;
+    }
+
+    .cp2k-builder-stage[data-builder-columns="split"] .cp2k-builder-dock {
+      height: clamp(320px, 50vh, 520px);
+    }
+
+    .cp2k-builder-panel,
+    .cp2k-patch-panel {
+      display: grid;
+      gap: 8px;
+      min-height: 0;
+      min-width: 0;
+    }
+
+    .cp2k-builder-stage[data-builder-columns="split"] .cp2k-builder-panel {
+      grid-template-rows: auto minmax(0, 1fr);
+      height: 100%;
+    }
+
+    .cp2k-builder-card-label {
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    .cp2k-builder-status-pill,
+    .cp2k-builder-legend-item,
+    .cp2k-patch-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 6px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+    }
+
+    .cp2k-builder-status-pill.is-supported,
+    .cp2k-builder-legend-item.is-supported {
+      background: rgba(31, 122, 77, 0.10);
+      border-color: rgba(31, 122, 77, 0.18);
+      color: #1f7a4d;
+    }
+
+    .cp2k-builder-status-pill.is-risky,
+    .cp2k-builder-legend-item.is-risky {
+      background: rgba(154, 107, 0, 0.10);
+      border-color: rgba(154, 107, 0, 0.18);
+      color: #9a6b00;
+    }
+
+    .cp2k-builder-status-pill.is-planned,
+    .cp2k-builder-legend-item.is-planned {
+      background: rgba(95, 107, 133, 0.10);
+      border-color: rgba(95, 107, 133, 0.18);
+      color: #5f6b85;
+    }
+
+    .cp2k-builder-status-pill.is-blocked,
+    .cp2k-builder-legend-item.is-blocked {
+      background: rgba(154, 47, 47, 0.10);
+      border-color: rgba(154, 47, 47, 0.18);
+      color: #9a2f2f;
+    }
+
+    .cp2k-builder-legend,
+    .cp2k-patch-selected-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .cp2k-patch-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .cp2k-builder-stage[data-builder-columns="split"] .cp2k-patch-panel {
+      align-content: start;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding-right: 2px;
+    }
+
+    .cp2k-builder-matrix-cell {
+      display: grid;
+      gap: 0;
+      min-width: 0;
+      min-height: 28px;
+      min-width: 30px;
+      padding: 3px 4px;
+      border-radius: 8px;
+      border: 0.5px solid var(--surface-border);
+      background: var(--field-elevated-bg);
+      color: var(--text-main);
+      cursor: pointer;
+      text-align: center;
+      justify-items: center;
+      transition: transform var(--mac-transition-fast), border-color var(--mac-transition-fast), background var(--mac-transition-fast);
+    }
+
+    .cp2k-builder-matrix-cell:hover {
+      transform: translateY(-1px);
+      border-color: var(--surface-hover-border);
+      background: var(--surface-hover);
+    }
+
+    .cp2k-builder-matrix-cell.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px rgba(0, 122, 255, 0.10);
+    }
+
+    .cp2k-builder-matrix-cell.is-supported {
+      border-color: rgba(31, 122, 77, 0.18);
+    }
+
+    .cp2k-builder-matrix-cell.is-risky {
+      border-color: rgba(154, 107, 0, 0.18);
+    }
+
+    .cp2k-builder-matrix-cell.is-planned {
+      border-color: rgba(95, 107, 133, 0.18);
+    }
+
+    .cp2k-builder-matrix-cell.is-blocked {
+      border-color: rgba(154, 47, 47, 0.18);
+    }
+
+    .cp2k-builder-matrix-cell.is-supported {
+      color: #1f7a4d;
+    }
+
+    .cp2k-builder-matrix-cell.is-risky {
+      color: #9a6b00;
+    }
+
+    .cp2k-builder-matrix-cell.is-planned {
+      color: #5f6b85;
+    }
+
+    .cp2k-builder-matrix-cell.is-blocked {
+      color: #9a2f2f;
+    }
+
+    .cp2k-builder-table-wrap {
+      min-height: 0;
+      overflow: auto;
+    }
+
+    .cp2k-builder-table {
+      width: 100%;
+      min-width: 0;
+      table-layout: fixed;
+    }
+
+    .cp2k-builder-table th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--field-elevated-bg);
+      padding: 6px 5px;
+      text-align: center;
+    }
+
+    .cp2k-builder-table td {
+      white-space: nowrap;
+      padding: 4px 3px;
+      text-align: center;
+    }
+
+    .cp2k-builder-table th:first-child,
+    .cp2k-builder-table td:first-child {
+      width: 76px;
+      text-align: left;
+    }
+
+    .cp2k-builder-axis-label {
+      display: block;
+      font-size: 10px;
+      line-height: 1.1;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+
+    .cp2k-builder-axis-label.is-column {
+      text-align: center;
+    }
+
+    .cp2k-builder-matrix-symbol {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1;
+    }
+
+    .cp2k-builder-table-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 6px;
+      color: var(--text-muted);
+      font-size: 11px;
+      line-height: 1.25;
+    }
+
+    .cp2k-patch-summary {
+      display: grid;
+      gap: 6px;
+    }
+
+    .cp2k-patch-tile {
+      position: relative;
+      display: grid;
+      gap: 3px;
+      min-width: 0;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 0.5px solid var(--surface-border);
+      background: var(--surface-raised);
+      transition: border-color var(--mac-transition-fast), background var(--mac-transition-fast), transform var(--mac-transition-fast);
+      cursor: pointer;
+    }
+
+    .cp2k-patch-tile:hover {
+      transform: translateY(-1px);
+      border-color: var(--surface-hover-border);
+      background: var(--surface-hover);
+    }
+
+    .cp2k-patch-tile.active {
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px rgba(0, 122, 255, 0.10);
+    }
+
+    .cp2k-patch-tile.disabled {
+      opacity: 0.62;
+      background: var(--surface-soft);
+      cursor: not-allowed;
+    }
+
+    .cp2k-patch-checkbox {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      margin: 0;
+    }
+
+    .cp2k-patch-title-row {
+      display: flex;
+      gap: 6px;
+      align-items: flex-start;
+      justify-content: space-between;
+      padding-right: 24px;
+    }
+
+    .cp2k-patch-title {
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .cp2k-patch-code {
+      color: var(--text-muted);
+      font-size: 10px;
+      font-family: var(--font-mono);
+      line-height: 1.15;
+    }
+
+    .cp2k-patch-state.is-active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text-soft);
+    }
+
+    .cp2k-patch-state.is-available {
+      background: var(--surface-muted);
+      border-color: var(--surface-border);
+      color: var(--text-muted);
+    }
+
+    .cp2k-patch-state.is-disabled {
+      background: var(--warning-soft);
+      border-color: var(--warning-border);
+      color: #9a6b00;
+    }
 
     .run-toolbar {
       display: flex;
@@ -1944,6 +2313,8 @@ DASHBOARD_HTML = """<!doctype html>
       .rail { width: 240px; }
       .rail-inner { width: 240px; }
       .submit-grid { grid-template-columns: 1fr; }
+      .cp2k-builder-stage[data-builder-columns="split"] { grid-template-columns: 1fr; }
+      .cp2k-builder-stage[data-builder-columns="split"] .cp2k-builder-dock { height: auto; }
       .bucket-grid { grid-template-columns: repeat(2, 1fr); }
       .run-import-grid { grid-template-columns: 1fr; }
       .run-group-header, .run-attempt-row { flex-direction: column; align-items: stretch; }
@@ -2317,10 +2688,7 @@ DASHBOARD_HTML = """<!doctype html>
               <div class="submit-grid">
                 <div class="data-card">
                   <div class="form-grid-inner">
-                    <div class="form-group">
-                      <span class="form-label">Builder Recipe</span>
-                      <select id="cp2kRecipeSelect" class="input-control"></select>
-                    </div>
+                    <select id="cp2kRecipeSelect" class="input-control hidden"></select>
                     <div class="form-group">
                       <span class="form-label">体系母板</span>
                       <select id="cp2kBuilderSystemSelect" class="input-control"></select>
@@ -2328,14 +2696,6 @@ DASHBOARD_HTML = """<!doctype html>
                     <div class="form-group">
                       <span class="form-label">任务矩阵</span>
                       <select id="cp2kBuilderTaskSelect" class="input-control"></select>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">矩阵状态</span>
-                      <div id="cp2kBuilderMatrix" class="submit-result template-preview" style="max-height: 280px; overflow: auto;"></div>
-                    </div>
-                    <div class="form-group">
-                      <span class="form-label">模块补丁</span>
-                      <div id="cp2kBuilderPatchGrid" class="run-import-grid"></div>
                     </div>
                     <div class="form-group">
                       <span class="form-label">上一步任务（可选）</span>
@@ -2381,10 +2741,7 @@ DASHBOARD_HTML = """<!doctype html>
                         <input id="cp2kWalltimeInput" class="input-control" type="text" placeholder="e.g. 24:00:00">
                       </div>
                     </div>
-                    <div class="form-group">
-                      <span class="form-label">render_context (YAML / JSON)</span>
-                      <textarea id="cp2kContextTextarea" class="input-control" rows="18" spellcheck="false"></textarea>
-                    </div>
+                    <textarea id="cp2kContextTextarea" class="input-control hidden" rows="18" spellcheck="false"></textarea>
                     <div class="form-group">
                       <span class="form-label">参数覆盖</span>
                       <div id="cp2kParameterOverrideGrid" class="run-import-grid"></div>
@@ -2420,6 +2777,20 @@ DASHBOARD_HTML = """<!doctype html>
                     <div id="cp2kScriptPreview" class="submit-result template-preview"></div>
                   </div>
                   <div id="cp2kSpecSubmitResult" class="submit-result hidden"></div>
+                </div>
+              </div>
+              <div id="cp2kBuilderStage" class="cp2k-builder-stage hidden">
+                <div id="cp2kBuilderMatrixSection" class="cp2k-builder-section hidden">
+                  <button id="cp2kBuilderMatrixToggle" class="cp2k-builder-toggle" type="button">任务状态表格</button>
+                  <div id="cp2kBuilderMatrixDock" class="data-card cp2k-builder-dock hidden">
+                    <div id="cp2kBuilderMatrix" class="cp2k-builder-panel"></div>
+                  </div>
+                </div>
+                <div id="cp2kBuilderPatchSection" class="cp2k-builder-section hidden">
+                  <button id="cp2kBuilderPatchToggle" class="cp2k-builder-toggle" type="button">模块补丁</button>
+                  <div id="cp2kBuilderPatchDock" class="data-card cp2k-builder-dock hidden">
+                    <div id="cp2kBuilderPatchGrid" class="cp2k-patch-panel"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2569,6 +2940,8 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kInputDirty: false,
       cp2kPreviewPayload: null,
       cp2kBuilderPatchIds: [],
+      cp2kBuilderMatrixExpanded: false,
+      cp2kBuilderPatchExpanded: false,
       cp2kParameterValues: {},
       cp2kOverridesDirty: false,
       cp2kParsedInputParameters: {},
@@ -2700,6 +3073,13 @@ DASHBOARD_HTML = """<!doctype html>
       cp2kRecipeSelect: document.getElementById("cp2kRecipeSelect"),
       cp2kBuilderSystemSelect: document.getElementById("cp2kBuilderSystemSelect"),
       cp2kBuilderTaskSelect: document.getElementById("cp2kBuilderTaskSelect"),
+      cp2kBuilderMatrixToggle: document.getElementById("cp2kBuilderMatrixToggle"),
+      cp2kBuilderPatchToggle: document.getElementById("cp2kBuilderPatchToggle"),
+      cp2kBuilderStage: document.getElementById("cp2kBuilderStage"),
+      cp2kBuilderMatrixSection: document.getElementById("cp2kBuilderMatrixSection"),
+      cp2kBuilderPatchSection: document.getElementById("cp2kBuilderPatchSection"),
+      cp2kBuilderMatrixDock: document.getElementById("cp2kBuilderMatrixDock"),
+      cp2kBuilderPatchDock: document.getElementById("cp2kBuilderPatchDock"),
       cp2kBuilderMatrix: document.getElementById("cp2kBuilderMatrix"),
       cp2kBuilderPatchGrid: document.getElementById("cp2kBuilderPatchGrid"),
       cp2kPreviousTaskSelect: document.getElementById("cp2kPreviousTaskSelect"),
@@ -6960,21 +7340,70 @@ DASHBOARD_HTML = """<!doctype html>
       return String(builder?.matrix?.[taskId]?.[systemId] || "planned");
     }
 
-    function cp2kBuilderStatusBadge(status) {
+    function cp2kBuilderStatusMeta(status) {
       const normalized = String(status || "planned").toLowerCase();
-      const label = ({
-        supported: "Supported",
-        risky: "Use With Care",
-        planned: "Planned",
-        blocked: "Blocked",
-      })[normalized] || "Planned";
-      const color = ({
-        supported: "#1f7a4d",
-        risky: "#9a6b00",
-        planned: "#5f6b85",
-        blocked: "#9a2f2f",
-      })[normalized] || "#5f6b85";
-      return `<span style="display:inline-flex;padding:3px 8px;border-radius:999px;background:${color}22;border:1px solid ${color}66;color:${color};font-size:12px;">${escapeHtml(label)}</span>`;
+      return {
+        key: normalized,
+        symbol: ({
+          supported: "✓",
+          risky: "△",
+          planned: "…",
+          blocked: "—",
+        })[normalized] || "…",
+        label: ({
+          supported: "Supported",
+          risky: "Use With Care",
+          planned: "Planned",
+          blocked: "Blocked",
+        })[normalized] || "Planned",
+      };
+    }
+
+    function cp2kBuilderStatusBadge(status) {
+      const meta = cp2kBuilderStatusMeta(status);
+      return `<span class="cp2k-builder-status-pill is-${escapeHtml(meta.key)}">${escapeHtml(meta.label)}</span>`;
+    }
+
+    function cp2kBuilderAxisLabel(item, kind) {
+      const full = String(item?.label || item?.id || "-");
+      const short = String(item?.short_label || item?.id || item?.label || "-");
+      if (kind === "task") {
+        const taskId = String(item?.id || "").trim();
+        const mapped = ({
+          geo_opt: "GEO",
+          energy_force: "SP",
+          band_path: "BAND",
+          dos_pdos: "DOS",
+          cell_opt_bulk: "CELL-B",
+          cell_opt_slab: "CELL-S",
+          md_nvt: "NVT",
+          md_npt_i: "NPT",
+          vib: "VIB",
+        })[taskId];
+        return {short: mapped || short, full};
+      }
+      return {short, full};
+    }
+
+    function setCp2kBuilderDockVisibility() {
+      const matrixVisible = Boolean(els.cp2kBuilderMatrixSection && !els.cp2kBuilderMatrixSection.classList.contains("hidden"));
+      const patchVisible = Boolean(els.cp2kBuilderPatchSection && !els.cp2kBuilderPatchSection.classList.contains("hidden"));
+      if (els.cp2kBuilderStage) {
+        els.cp2kBuilderStage.classList.toggle("hidden", !(matrixVisible || patchVisible));
+        els.cp2kBuilderStage.dataset.builderColumns = matrixVisible && patchVisible ? "split" : "single";
+      }
+      if (els.cp2kBuilderMatrixDock) els.cp2kBuilderMatrixDock.classList.toggle("hidden", !state.cp2kBuilderMatrixExpanded);
+      if (els.cp2kBuilderPatchDock) els.cp2kBuilderPatchDock.classList.toggle("hidden", !state.cp2kBuilderPatchExpanded);
+    }
+
+    function renderCp2kBuilderToggle(button, {title, meta, expanded, disabled = false}) {
+      if (!button) return;
+      button.disabled = disabled;
+      button.classList.toggle("active", Boolean(expanded && !disabled));
+      button.setAttribute("aria-expanded", disabled ? "false" : (expanded ? "true" : "false"));
+      button.title = title;
+      button.setAttribute("aria-label", title);
+      updateElementText(button, title);
     }
 
     function syncCp2kBuilderPatchSelection() {
@@ -6990,6 +7419,84 @@ DASHBOARD_HTML = """<!doctype html>
       state.cp2kBuilderPatchIds = Array.from(new Set(recipe.patch_ids || []));
     }
 
+    function cp2kBuilderPatchAvailability(patch, systemId, taskId) {
+      const patchId = String(patch?.id || "");
+      let disabled = false;
+      let hint = String(patch?.summary || "");
+      if (patchId === "fixed_atoms" && !(taskId.startsWith("md_") || taskId.includes("opt"))) {
+        disabled = true;
+        hint = "Only available for motion workflows.";
+      } else if (patchId === "fixed_atoms" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
+        disabled = true;
+        hint = "Only available for slab/interface systems.";
+      } else if (patchId === "dipole" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
+        disabled = true;
+        hint = "Only available for slab/interface systems.";
+      } else if (patchId === "keep_symmetry" && taskId !== "cell_opt_bulk") {
+        disabled = true;
+        hint = "Only available for bulk cell optimization.";
+      } else if (patchId === "csvr_fast" && !["md_nvt", "md_npt_i"].includes(taskId)) {
+        disabled = true;
+        hint = "Only available for thermostatted AIMD.";
+      }
+      return {disabled, hint};
+    }
+
+    function cp2kBuilderPatchStats(builder, selectedSystemId, selectedTaskId) {
+      const patches = builder?.patches || [];
+      const systemId = String(selectedSystemId || "");
+      const taskId = String(selectedTaskId || "");
+      let available = 0;
+      let unavailable = 0;
+      let selected = 0;
+      patches.forEach((patch) => {
+        const patchId = String(patch?.id || "");
+        const availability = cp2kBuilderPatchAvailability(patch, systemId, taskId);
+        if (availability.disabled) {
+          unavailable += 1;
+          return;
+        }
+        available += 1;
+        if (state.cp2kBuilderPatchIds.includes(patchId)) selected += 1;
+      });
+      return {total: patches.length, available, unavailable, selected};
+    }
+
+    function renderCp2kBuilderVisibility(builder, selectedSystemId, selectedTaskId, {panelDisabled = false} = {}) {
+      const systems = builder?.system_profiles || [];
+      const tasks = builder?.task_blueprints || [];
+      const matrixAvailable = Boolean(systems.length && tasks.length);
+      const selectedSystem = systems.find((system) => String(system.id || "") === String(selectedSystemId || "")) || systems[0];
+      const selectedTask = tasks.find((task) => String(task.id || "") === String(selectedTaskId || "")) || tasks[0];
+      if (!matrixAvailable || panelDisabled) state.cp2kBuilderMatrixExpanded = false;
+      const matrixStatus = matrixAvailable ? cp2kBuilderStatusMeta(cp2kBuilderStatus(builder, selectedTask.id, selectedSystem.id)) : cp2kBuilderStatusMeta("planned");
+      const matrixMeta = matrixAvailable
+        ? `${selectedSystem.label || selectedSystem.id || "-"} / ${selectedTask.label || selectedTask.id || "-"} · ${matrixStatus.symbol} · ${tasks.length}×${systems.length}`
+        : "没有可用的 builder 任务矩阵。";
+      if (els.cp2kBuilderMatrixSection) els.cp2kBuilderMatrixSection.classList.toggle("hidden", !matrixAvailable);
+      renderCp2kBuilderToggle(els.cp2kBuilderMatrixToggle, {
+        title: "任务状态表格",
+        meta: matrixMeta,
+        expanded: state.cp2kBuilderMatrixExpanded,
+        disabled: panelDisabled || !matrixAvailable,
+      });
+
+      const patchAvailable = Boolean((builder?.patches || []).length);
+      if (!patchAvailable || panelDisabled) state.cp2kBuilderPatchExpanded = false;
+      const patchStats = cp2kBuilderPatchStats(builder, selectedSystemId, selectedTaskId);
+      const patchMeta = patchAvailable
+        ? `开 ${patchStats.selected} · 选 ${patchStats.available} · 限 ${patchStats.unavailable}`
+        : "没有可用的 builder 模块补丁。";
+      if (els.cp2kBuilderPatchSection) els.cp2kBuilderPatchSection.classList.toggle("hidden", !patchAvailable);
+      renderCp2kBuilderToggle(els.cp2kBuilderPatchToggle, {
+        title: "模块补丁",
+        meta: patchMeta,
+        expanded: state.cp2kBuilderPatchExpanded,
+        disabled: panelDisabled || !patchAvailable,
+      });
+      setCp2kBuilderDockVisibility();
+    }
+
     function renderCp2kBuilderPatchGrid(builder, selectedSystemId, selectedTaskId) {
       const patches = builder?.patches || [];
       if (!patches.length) {
@@ -6998,43 +7505,58 @@ DASHBOARD_HTML = """<!doctype html>
       }
       const systemId = String(selectedSystemId || "");
       const taskId = String(selectedTaskId || "");
-      const nextSelected = [];
-      const html = patches.map((patch) => {
+      const patchCards = patches.map((patch) => {
         const patchId = String(patch.id || "");
-        let disabled = false;
-        let hint = String(patch.summary || "");
-        if (patchId === "fixed_atoms" && !(taskId.startsWith("md_") || taskId.includes("opt"))) {
-          disabled = true;
-          hint = "Only available for motion workflows.";
-        } else if (patchId === "fixed_atoms" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
-          disabled = true;
-          hint = "Only available for slab/interface systems.";
-        } else if (patchId === "dipole" && !(systemId.startsWith("slab") || systemId.startsWith("interface"))) {
-          disabled = true;
-          hint = "Only available for slab/interface systems.";
-        } else if (patchId === "keep_symmetry" && taskId !== "cell_opt_bulk") {
-          disabled = true;
-          hint = "Only available for bulk cell optimization.";
-        } else if (patchId === "csvr_fast" && !["md_nvt", "md_npt_i"].includes(taskId)) {
-          disabled = true;
-          hint = "Only available for thermostatted AIMD.";
-        }
-        const checked = !disabled && state.cp2kBuilderPatchIds.includes(patchId);
-        if (checked) nextSelected.push(patchId);
+        const availability = cp2kBuilderPatchAvailability(patch, systemId, taskId);
+        const checked = !availability.disabled && state.cp2kBuilderPatchIds.includes(patchId);
+        const tooltip = [String(patch.label || patchId), availability.hint || ""].filter(Boolean).join(" · ");
         return `
-          <label class="form-group" style="margin:0; padding:10px; border:1px solid rgba(0,0,0,0.08); border-radius:12px; opacity:${disabled ? "0.55" : "1"};">
-            <div style="display:flex; gap:10px; align-items:flex-start;">
-              <input data-cp2k-builder-patch="1" type="checkbox" value="${escapeHtml(patchId)}"${checked ? " checked" : ""}${disabled ? " disabled" : ""}>
-              <div>
-                <div style="font-weight:600;">${escapeHtml(String(patch.label || patchId))}</div>
-                <div class="muted" style="font-size:12px;">${escapeHtml(hint)}</div>
-              </div>
+          <label class="cp2k-patch-tile${checked ? " active" : ""}${availability.disabled ? " disabled" : ""}" title="${escapeHtml(tooltip)}">
+            <input class="cp2k-patch-checkbox" data-cp2k-builder-patch="1" type="checkbox" value="${escapeHtml(patchId)}"${checked ? " checked" : ""}${availability.disabled ? " disabled" : ""}>
+            <div class="cp2k-patch-title-row">
+              <span class="cp2k-patch-title">${escapeHtml(String(patch.label || patchId))}</span>
+              <span class="cp2k-patch-state ${checked ? "is-active" : availability.disabled ? "is-disabled" : "is-available"}">${checked ? "开" : availability.disabled ? "限" : "选"}</span>
             </div>
+            <div class="cp2k-patch-code">${escapeHtml(patchId)}</div>
           </label>
         `;
-      }).join("");
+      }).map((html, index) => ({html, card: patches[index]}));
+      const available = [];
+      const unavailable = [];
+      const nextSelected = [];
+      patchCards.forEach(({html, card}) => {
+        const patchId = String(card.id || "");
+        const availability = cp2kBuilderPatchAvailability(card, systemId, taskId);
+        const checked = !availability.disabled && state.cp2kBuilderPatchIds.includes(patchId);
+        if (checked) nextSelected.push(patchId);
+        (availability.disabled ? unavailable : available).push(html);
+      });
       state.cp2kBuilderPatchIds = nextSelected;
-      updateElementHTML(els.cp2kBuilderPatchGrid, html);
+      const selectedSummary = nextSelected.length
+        ? nextSelected.map((patchId) => `<span class="template-chip target-chip">${escapeHtml(patchId)}</span>`).join("")
+        : `<span class="template-chip">默认</span>`;
+      const availableHtml = available.length
+        ? `<div class="cp2k-patch-grid">${available.join("")}</div>`
+        : `<div class="muted">No patches are available for the current builder combination.</div>`;
+      const unavailableHtml = unavailable.length
+        ? `
+          <div class="cp2k-patch-summary">
+            <div class="cp2k-builder-card-label">当前不适用补丁</div>
+            <div class="cp2k-patch-grid">${unavailable.join("")}</div>
+          </div>
+        `
+        : "";
+      updateElementHTML(
+        els.cp2kBuilderPatchGrid,
+        `
+          <div class="cp2k-patch-summary">
+            <div class="cp2k-builder-card-label">已选补丁</div>
+            <div class="cp2k-patch-selected-row">${selectedSummary}</div>
+          </div>
+          ${availableHtml}
+          ${unavailableHtml}
+        `,
+      );
     }
 
     function renderCp2kBuilderMatrix(builder, selectedSystemId, selectedTaskId) {
@@ -7044,22 +7566,52 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.cp2kBuilderMatrix, `<div class="muted">No builder matrix configured.</div>`);
         return;
       }
-      const head = systems.map((system) => `<th>${escapeHtml(String(system.short_label || system.label || system.id || "-"))}</th>`).join("");
-      const rows = tasks.map((task) => {
-        const row = systems.map((system) => {
+      const selectedSystem = systems.find((system) => String(system.id || "") === String(selectedSystemId || "")) || systems[0];
+      const selectedTask = tasks.find((task) => String(task.id || "") === String(selectedTaskId || "")) || tasks[0];
+      const selectedStatusMeta = cp2kBuilderStatusMeta(cp2kBuilderStatus(builder, selectedTask.id, selectedSystem.id));
+      const statusOrder = ["supported", "risky", "planned", "blocked"];
+      const counts = Object.fromEntries(statusOrder.map((status) => [status, 0]));
+      tasks.forEach((task) => {
+        systems.forEach((system) => {
           const status = cp2kBuilderStatus(builder, task.id, system.id);
-          const active = String(selectedSystemId || "") === String(system.id || "") && String(selectedTaskId || "") === String(task.id || "");
-          return `<td style="white-space:nowrap;">
-            <button type="button" class="button small${active ? " primary" : ""}" data-cp2k-matrix-task="${escapeHtml(String(task.id || ""))}" data-cp2k-matrix-system="${escapeHtml(String(system.id || ""))}" style="min-width:96px;" title="${escapeHtml(String(builder?.status_labels?.[status] || status))}">
-              ${escapeHtml(String(({supported:"✓", risky:"△", planned:"…", blocked:"—"})[status] || status))}
+          counts[status] = (counts[status] || 0) + 1;
+        });
+      });
+      const legend = statusOrder.map((status) => {
+        const meta = cp2kBuilderStatusMeta(status);
+        return `<span class="cp2k-builder-legend-item is-${escapeHtml(meta.key)}" title="${escapeHtml(meta.label)}">${escapeHtml(meta.symbol)} ${counts[status] || 0}</span>`;
+      }).join("");
+      const head = systems.map((system) => {
+        const axis = cp2kBuilderAxisLabel(system, "system");
+        return `<th title="${escapeHtml(axis.full)}"><span class="cp2k-builder-axis-label is-column">${escapeHtml(axis.short)}</span></th>`;
+      }).join("");
+      const rows = tasks.map((task) => {
+        const taskAxis = cp2kBuilderAxisLabel(task, "task");
+        const row = systems.map((system) => {
+          const meta = cp2kBuilderStatusMeta(cp2kBuilderStatus(builder, task.id, system.id));
+          const active = String(selectedSystem.id || "") === String(system.id || "") && String(selectedTask.id || "") === String(task.id || "");
+          const cellTitle = `${String(task.label || task.id || "-")} / ${String(system.label || system.id || "-")} · ${String(builder?.status_labels?.[meta.key] || meta.label)}`;
+          return `<td>
+            <button type="button" class="cp2k-builder-matrix-cell is-${escapeHtml(meta.key)}${active ? " active" : ""}" data-cp2k-matrix-task="${encodeDataValue(String(task.id || ""))}" data-cp2k-matrix-system="${encodeDataValue(String(system.id || ""))}" title="${escapeHtml(cellTitle)}">
+              <span class="cp2k-builder-matrix-symbol">${escapeHtml(meta.symbol)}</span>
             </button>
           </td>`;
         }).join("");
-        return `<tr><th>${escapeHtml(String(task.label || task.id || "-"))}</th>${row}</tr>`;
+        return `<tr><th title="${escapeHtml(taskAxis.full)}"><span class="cp2k-builder-axis-label">${escapeHtml(taskAxis.short)}</span></th>${row}</tr>`;
       }).join("");
       updateElementHTML(
         els.cp2kBuilderMatrix,
-        `<table><thead><tr><th>任务 / 体系</th>${head}</tr></thead><tbody>${rows}</tbody></table>`,
+        `
+          <div class="cp2k-builder-table-meta">
+            <span class="cp2k-builder-legend-item is-${escapeHtml(selectedStatusMeta.key)}" title="${escapeHtml(selectedStatusMeta.label)}">${escapeHtml(selectedStatusMeta.symbol)}</span>
+            <span>${escapeHtml(String(selectedSystem.label || selectedSystem.id || "-"))} / ${escapeHtml(String(selectedTask.label || selectedTask.id || "-"))}</span>
+            <span>${escapeHtml(String(tasks.length))}×${escapeHtml(String(systems.length))}</span>
+            <div class="cp2k-builder-legend">${legend}</div>
+          </div>
+          <div class="cp2k-builder-table-wrap">
+            <table class="cp2k-builder-table"><thead><tr><th title="任务 / 体系"><span class="cp2k-builder-axis-label is-column">任务</span></th>${head}</tr></thead><tbody>${rows}</tbody></table>
+          </div>
+        `,
       );
     }
 
@@ -7111,7 +7663,7 @@ DASHBOARD_HTML = """<!doctype html>
       if ((!state.cp2kQueueDirty || !qOpts.includes(els.cp2kQueueSelect.value)) && fallbackQueue && qOpts.includes(fallbackQueue)) {
         els.cp2kQueueSelect.value = fallbackQueue;
       }
-      [els.cp2kRecipeSelect, els.cp2kBuilderSystemSelect, els.cp2kBuilderTaskSelect, els.cp2kPreviousTaskSelect, els.cp2kDownstreamGoalSelect, els.cp2kTaskSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kExportLocalButton, els.cp2kSpecSubmitButton].forEach(el => {
+      [els.cp2kRecipeSelect, els.cp2kBuilderSystemSelect, els.cp2kBuilderTaskSelect, els.cp2kPreviousTaskSelect, els.cp2kDownstreamGoalSelect, els.cp2kTaskSelect, els.cp2kCifInput, els.cp2kProjectNameInput, els.cp2kJobNameInput, els.cp2kQueueSelect, els.cp2kPpnInput, els.cp2kWalltimeInput, els.cp2kContextTextarea, els.cp2kInputTextarea, els.cp2kPreviewButton, els.cp2kExportLocalButton, els.cp2kSpecSubmitButton, els.cp2kBuilderMatrixToggle, els.cp2kBuilderPatchToggle].forEach(el => {
         if (el && el.disabled !== disabled) el.disabled = disabled;
       });
       if (disabled) {
@@ -7122,11 +7674,13 @@ DASHBOARD_HTML = """<!doctype html>
         updateElementHTML(els.cp2kPolicySummaryGrid, "");
         updateElementHTML(els.cp2kBuilderMatrix, `<div class="muted">No builder matrix configured.</div>`);
         updateElementHTML(els.cp2kBuilderPatchGrid, `<div class="muted">No builder patches configured.</div>`);
+        renderCp2kBuilderVisibility(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value, {panelDisabled: true});
         updateElementText(els.cp2kScriptPreview, "No generated submit script preview yet.");
         return;
       }
       renderCp2kBuilderPatchGrid(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value);
       renderCp2kBuilderMatrix(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value);
+      renderCp2kBuilderVisibility(builder, els.cp2kBuilderSystemSelect.value, els.cp2kBuilderTaskSelect.value);
       if (!state.cp2kPpnDirty && document.activeElement !== els.cp2kPpnInput) {
         const defaultPpn = queueDefaultPpn(resources, els.cp2kQueueSelect.value, 64);
         if (defaultPpn) els.cp2kPpnInput.value = defaultPpn;
@@ -7265,6 +7819,11 @@ DASHBOARD_HTML = """<!doctype html>
       return Array.isArray(direct) ? direct : [];
     }
 
+    function cp2kPolicyRouteDecision(preview) {
+      const raw = cp2kPolicyOutput(preview).route_decision;
+      return raw && typeof raw === "object" ? raw : {};
+    }
+
     function cp2kPolicyValue(preview, key, {hidden = false} = {}) {
       const source = hidden ? cp2kPolicyHiddenParameters(preview) : cp2kPolicyParameters(preview);
       return source ? source[key] : undefined;
@@ -7284,14 +7843,53 @@ DASHBOARD_HTML = """<!doctype html>
       return "-";
     }
 
+    function cp2kPolicyValidationBuckets(preview) {
+      const validations = cp2kPolicyValidations(preview);
+      const warnings = validations.filter((item) => String(item?.kind || "").toLowerCase() === "warn");
+      const blocked = validations.filter((item) => Boolean(item?.blocking) || String(item?.kind || "").toLowerCase() === "forbid" || String(item?.kind || "").toLowerCase() === "require");
+      return {validations, warnings, blocked};
+    }
+
+    function formatCp2kRouteSignalSummary(route) {
+      const inputs = route?.route_inputs;
+      if (!inputs || typeof inputs !== "object") return "";
+      const flags = [];
+      if (inputs.recommended_periodicity) flags.push(`PBC=${inputs.recommended_periodicity}`);
+      if (inputs.slab_like) flags.push("slab_like");
+      if (inputs.interface_like) flags.push("interface_like");
+      if (inputs.liquid_like) flags.push("liquid_like");
+      if (inputs.large_cell) flags.push("large_cell");
+      if (inputs.vacuum_axis) flags.push(`vacuum=${inputs.vacuum_axis}`);
+      if (inputs.metallic_risk) flags.push("metallic_risk");
+      return flags.join(" · ");
+    }
+
+    function cp2kRouteRecommendationStatus(preview) {
+      const route = cp2kPolicyRouteDecision(preview);
+      const {warnings, blocked} = cp2kPolicyValidationBuckets(preview);
+      const confidence = String(route?.metallicity_confidence || "").trim();
+      if (blocked.length) return "Recommended starting point only; structured policy checks still require confirmation.";
+      if (warnings.length) return "Recommended starting point; review structured warnings before treating it as a higher-confidence setup.";
+      if (confidence === "high") return "Recommended starting point with no current structured route warnings and high metallicity confidence.";
+      if (confidence) return `Recommended starting point with no current structured route warnings; metallicity confidence is ${confidence}.`;
+      return "Recommended starting point with no current structured route warnings.";
+    }
+
     function formatCp2kPolicyHints(preview) {
       if (!preview) return "";
+      const route = cp2kPolicyRouteDecision(preview);
       const hidden = cp2kPolicyHiddenParameters(preview);
-      const validations = cp2kPolicyValidations(preview);
-      const warnings = validations.filter((item) => String(item?.kind || "").toLowerCase() === "warn").map((item) => item?.message).filter(Boolean);
-      const blocked = validations.filter((item) => Boolean(item?.blocking) || String(item?.kind || "").toLowerCase() === "forbid" || String(item?.kind || "").toLowerCase() === "require").map((item) => item?.message).filter(Boolean);
+      const {warnings, blocked} = cp2kPolicyValidationBuckets(preview);
+      const warningMessages = warnings.map((item) => item?.message).filter(Boolean);
+      const blockedMessages = blocked.map((item) => item?.message).filter(Boolean);
       const hints = [];
-      if (hidden.SAMPLING_MODE) hints.push(`Sampling: ${hidden.SAMPLING_MODE}`);
+      if (route.sampling_mode) hints.push(`Recommended sampling: ${route.sampling_mode}`);
+      if (route.estimated_kmesh?.label) hints.push(`Estimated k-mesh: ${route.estimated_kmesh.label}`);
+      if (route.scf_route) hints.push(`Recommended SCF: ${route.scf_route}`);
+      if (route.metallicity_confidence) hints.push(`Metallicity confidence: ${route.metallicity_confidence}`);
+      const recommendationStatus = cp2kRouteRecommendationStatus(preview);
+      if (recommendationStatus) hints.push(recommendationStatus);
+      if (hidden.SAMPLING_MODE) hints.push(`Rendered sampling: ${hidden.SAMPLING_MODE}`);
       if (hidden.SAMPLING_SEED_CLASS) hints.push(`Seed: ${hidden.SAMPLING_SEED_CLASS}`);
       if (hidden.WFN_RESTART_RECOMMENDED) hints.push("WFN restart recommended");
       if (hidden.FOLLOWON_FINAL_STATIC_REQUIRED) hints.push("Needs final static follow-on");
@@ -7300,8 +7898,8 @@ DASHBOARD_HTML = """<!doctype html>
       if (hidden.FOLLOWON_ENABLE_CHARGES_PATCH) hints.push("Follow-on charges patch");
       if (hidden.FOLLOWON_ENABLE_CUBES) hints.push("Follow-on cubes");
       if (hidden.FOLLOWON_ENABLE_MO_MOLDEN) hints.push("Follow-on MO/Molden");
-      if (warnings.length) hints.push(`Policy warnings: ${warnings.join(" ")}`);
-      if (blocked.length) hints.push(`Blocked requirements: ${blocked.join(" ")}`);
+      if (warningMessages.length) hints.push(`Policy warnings: ${warningMessages.join(" ")}`);
+      if (blockedMessages.length) hints.push(`Blocked requirements: ${blockedMessages.join(" ")}`);
       return hints.join(" · ");
     }
 
@@ -7346,9 +7944,34 @@ DASHBOARD_HTML = """<!doctype html>
       }
       const params = cp2kPolicyParameters(preview);
       const hidden = cp2kPolicyHiddenParameters(preview);
-      const validations = cp2kPolicyValidations(preview);
+      const route = cp2kPolicyRouteDecision(preview);
+      const {validations, warnings, blocked} = cp2kPolicyValidationBuckets(preview);
+      const routeStatusItems = [
+        {label: "Recommendation Status", value: cp2kRouteRecommendationStatus(preview)},
+        {label: "Blocking Checks", value: blocked.length ? `${blocked.length}` : "none"},
+        {label: "Warnings", value: warnings.length ? `${warnings.length}` : "none"},
+        {label: "Route Signals", value: formatCp2kRouteSignalSummary(route)},
+      ];
+      const routeSamplingItems = [
+        {label: "Recommended Sampling", value: route.sampling_mode},
+        {label: "Estimated K Mesh", value: route.estimated_kmesh?.label},
+        {label: "Target Spacing", value: route.estimated_kmesh?.target_spacing_ang_inv},
+        {label: "Recommended PBC", value: route.route_inputs?.recommended_periodicity},
+        {label: "Vacuum Axis", value: route.route_inputs?.vacuum_axis},
+      ];
+      const routeScfItems = [
+        {label: "Recommended SCF", value: route.scf_route},
+        {label: "Metallicity Confidence", value: route.metallicity_confidence},
+        {label: "Metallic Risk", value: route.route_inputs?.metallic_risk === true ? "true" : (route.route_inputs?.metallic_risk === false ? "false" : "")},
+        {label: "Metallic Risk Level", value: route.route_inputs?.metallic_risk_level},
+        {label: "Motherboard", value: route.route_inputs?.motherboard},
+      ];
+      const routeReasoningItems = (Array.isArray(route.route_reasoning) ? route.route_reasoning : []).map((item, index) => ({
+        label: `Reason ${index + 1}`,
+        value: item,
+      }));
       const samplingItems = [
-        {label: "Sampling Mode", value: hidden.SAMPLING_MODE},
+        {label: "Rendered Sampling", value: hidden.SAMPLING_MODE},
         {label: "Seed Class", value: hidden.SAMPLING_SEED_CLASS},
         {label: "K Mesh", value: formatCp2kKMesh(preview)},
         {label: "Effective Spacing", value: hidden.KPOINT_SPACING_ANG_INV},
@@ -7404,15 +8027,19 @@ DASHBOARD_HTML = """<!doctype html>
       }));
       const provenanceItems = formatCp2kProvenanceGroups(preview);
       const html = [
-        formatCp2kPolicyGroup("Sampling", samplingItems),
-        formatCp2kPolicyGroup("SCF", scfItems),
+        formatCp2kPolicyGroup("Route Status", routeStatusItems, {wide: true}),
+        formatCp2kPolicyGroup("Sampling Decision", routeSamplingItems),
+        formatCp2kPolicyGroup("SCF Route Decision", routeScfItems),
+        formatCp2kPolicyGroup("Route Reasoning", routeReasoningItems, {wide: true}),
+        formatCp2kPolicyGroup("Structured Validations", validationItems, {wide: true}),
+        formatCp2kPolicyGroup("Rendered Sampling Defaults", samplingItems),
+        formatCp2kPolicyGroup("Rendered SCF Defaults", scfItems),
         formatCp2kPolicyGroup("Geometry", geometryItems),
         formatCp2kPolicyGroup("MD / Thermostat", mdItems),
         formatCp2kPolicyGroup("Workflow", workflowItems),
         formatCp2kPolicyGroup("Restart / Poisson", restartItems),
         formatCp2kPolicyGroup("Advanced Controls", advancedItems),
         formatCp2kPolicyGroup("Parameter Sources", provenanceItems, {wide: true}),
-        formatCp2kPolicyGroup("Validations", validationItems, {wide: true}),
       ].filter(Boolean).join("");
       updateElementHTML(els.cp2kPolicySummaryGrid, html || `<div class="muted">No grouped policy summary available yet.</div>`);
     }
@@ -8184,6 +8811,16 @@ DASHBOARD_HTML = """<!doctype html>
         applyCp2kBuilderRecipe(cp2kBuilderCatalog(state.currentPayload), els.cp2kRecipeSelect.value || "");
       }
       invalidateCp2kPreview({clearCanonicalTask: false});
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderMatrixToggle.addEventListener("click", () => {
+      if (els.cp2kBuilderMatrixToggle.disabled) return;
+      state.cp2kBuilderMatrixExpanded = !state.cp2kBuilderMatrixExpanded;
+      if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
+    });
+    els.cp2kBuilderPatchToggle.addEventListener("click", () => {
+      if (els.cp2kBuilderPatchToggle.disabled) return;
+      state.cp2kBuilderPatchExpanded = !state.cp2kBuilderPatchExpanded;
       if (state.currentPayload) renderCp2kSpecPanel(state.currentPayload);
     });
     els.cp2kBuilderSystemSelect.addEventListener("change", () => {

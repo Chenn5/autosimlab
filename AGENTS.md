@@ -20,7 +20,6 @@
   - a practical Hillstone rollback pattern is to keep both `hillstone` (compose-backed SCVPN) and `hillstone_app` (native macOS app) in machine-local config, then switch a target's `vpn_profile` between them without renaming the target or SSH alias
   - repo-local EasyConnect helper flow is available under `skills/autosimlab-easyconnect/`; `easyconnect_ctl.py up` starts the shared `easyconnect` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
   - repo-local Hillstone helper flow is available under `skills/autosimlab-hillstone/`; `hillstone_ctl.py up` starts the shared `hillstone` VPN without requiring a target, `up --target <target>` adds a target-specific ensure check, and `stop-all` delegates to `Stop AutoSimLab.command`
-  - repo-local MotionPro container helper flow is available under `scripts/motionpro-container`; it stages a local `MotionPro_Linux_CentOS_x64.sh` installer, builds a fresh `linux/amd64` MotionPro client image, and can start an isolated privileged test container for VPN bring-up experiments
   - repo sample VPN compose files now default to binding EasyConnect / Hillstone proxy ports on all host interfaces so remote devices can reuse them through the service machine IP (preferably a WireGuard IP); local AutoSimLab profiles may still keep `connect.socks_proxy_host: 127.0.0.1` when they consume the proxy on the same machine
   - Docker EasyConnect / Hillstone migration now also has an encrypted `machine bundle` path via `export_machine_bundle.command -> restore_machine_bundle.command`; that bundle includes machine-local `config/net`, VPN compose directories, `~/.easyconn`, and `~/.ssh` including private keys, but still does not include `runs.sqlite3` or local run workspaces
   - if a host-side VPN compose directory such as `~/easyconnect-docker` or `~/hillstone-docker` changes and you want another machine restored from bundle to receive the same change, re-export the machine bundle; those compose directories are not part of the `autosimlab-core` image
@@ -50,8 +49,6 @@
   - `python3 scripts/autosimlab-net ...`
 - Container deployment helper:
   - `python3 scripts/autosimlab-container ...`
-- MotionPro container helper:
-  - `./scripts/motionpro-container ...`
 - EasyConnect helper:
   - `python3 skills/autosimlab-easyconnect/scripts/easyconnect_ctl.py ...`
 - Hillstone helper:
@@ -113,6 +110,7 @@ Useful commands:
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --task-profile <task_profile> --recipe <recipe> --report-mode markdown --account <account>`
 - `python3 scripts/autosimlab run create --software cp2k --target <target> --input-dir ./cp2k-case --input-file <relative.inp> --job-name <job_name>`
 - `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir>`
+- `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir> --task-profile <task_profile> --input-file <relative.inp> --job-name <job_name>`
 - `python3 scripts/autosimlab run import-remote --software cp2k --target <target> --job-id <job_id> --remote-dir <remote_dir> --queue <queue> --ppn <ppn> --walltime <walltime> --account <account>`
 - `python3 scripts/autosimlab run list`
 - `python3 scripts/autosimlab run list --status queued,running --software cp2k`
@@ -122,6 +120,7 @@ Useful commands:
 - `python3 scripts/autosimlab run approve <run_id> --action submit`
 - `python3 scripts/autosimlab run approve <run_id> --action retry --note <note> --attempt-index <n>`
 - `python3 scripts/autosimlab run cancel <run_id>`
+- `python3 scripts/autosimlab run cancel <run_id> --note <note>`
 - `python3 scripts/autosimlab run retry <run_id> --note <note>`
 - `python3 scripts/autosimlab run retry <run_id> --queue <queue> --ppn <ppn> --walltime <walltime> --retry-action-type <resume_exact|resume_warm|rerun_fresh>`
 - `python3 scripts/autosimlab run retry <run_id> --attempt-index <n> --restart-file <restart_file> --resume-step <step> --wfn-file <wfn_file>`
@@ -147,10 +146,6 @@ Useful commands:
 - `python3 scripts/autosimlab-container smoke --timeout <seconds> [target ...]`
 - `python3 scripts/autosimlab-container watch-session --dashboard-port <port> --poll-interval <seconds>`
 - `python3 scripts/autosimlab-container down`
-- `./scripts/motionpro-container build --installer ~/Downloads/MotionPro_Linux_CentOS_x64.sh`
-- `./scripts/motionpro-container run --name motionpro-test --detach`
-- `./scripts/motionpro-container shell --name motionpro-test`
-- `./scripts/motionpro-container rm --name motionpro-test`
 - `./export_app_support_config.command`
 - `./export_machine_bundle.command`
 - `./export_autosimlab_core_image.command`
@@ -167,6 +162,8 @@ Useful commands:
 ## Verification
 
 - `python3 -m pytest -q`
+- `python3 -m pytest -q tests/test_cp2k_policy.py tests/test_cp2k_preparation.py tests/test_cp2k_render.py`
+- `python3 -m pytest -q tests/test_cp2k_launcher.py tests/test_cp2k_restart.py tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_from_cif tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_builder_selection tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_returns_workflow_plan_metadata tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_nose_thermostat tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_nve_task`
 - `TODO`: no repo-local lint or typecheck command is configured in `pyproject.toml` yet; add it here once one is standardized.
 
 ## Repo Map
@@ -343,6 +340,9 @@ Default expectation for this repo:
 - Main suite:
   - `pytest -q`
 - High-signal targeted runs:
+  - `python3 -m pytest -q tests/test_cp2k_policy.py tests/test_cp2k_preparation.py tests/test_cp2k_render.py`
+  - `python3 -m pytest -q tests/test_cp2k_launcher.py tests/test_cp2k_restart.py`
+  - `python3 -m pytest -q tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_from_cif tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_builder_selection tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_returns_workflow_plan_metadata tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_nose_thermostat tests/test_dashboard.py::test_dashboard_service_preview_cp2k_spec_task_supports_nve_task`
   - `pytest -q tests/test_scheduler.py`
   - `pytest -q tests/test_dashboard.py`
   - `pytest -q tests/test_automation.py`

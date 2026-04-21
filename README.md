@@ -577,54 +577,6 @@ python3 scripts/autosimlab dashboard-session --open
 
 这个停止脚本会只针对当前仓库 checkout 查找进程，并顺手执行一次 `python3 scripts/autosimlab-net down`。如果 VPN 走 docker compose backend，这里只会停止容器，不会删除 Docker image。
 
-### MotionPro 测试容器
-
-如果你手里有厂商提供的 Linux MotionPro 安装包，例如：
-
-```text
-~/Downloads/MotionPro_Linux_CentOS_x64.sh
-```
-
-仓库现在也提供了一套单独的测试容器骨架，方便先验证“这个 MotionPro 客户端能不能在容器里把 VPN 连起来”，而不影响现有的 EasyConnect / Hillstone 路径。
-
-推荐顺序：
-
-```bash
-./scripts/motionpro-container build --installer ~/Downloads/MotionPro_Linux_CentOS_x64.sh
-./scripts/motionpro-container run --name motionpro-test --detach
-./scripts/motionpro-container shell --name motionpro-test
-```
-
-进入容器后，可以直接试：
-
-```bash
-MotionPro --host <vpn-endpoint>
-```
-
-或者：
-
-```bash
-vpn_cmdline --host <vpn-endpoint>
-```
-
-这套 helper 会：
-
-- 把本地安装包暂存到 `runtime/motionpro-build/`
-- 用 `linux/amd64` 构建一个新的 Rocky Linux 8 MotionPro 客户端镜像
-- 在容器启动时拉起 `vpnd`
-- 用 `--privileged` 启动测试容器，便于后续访问 `/dev/net/tun`
-
-清理测试容器时，用：
-
-```bash
-./scripts/motionpro-container rm --name motionpro-test
-```
-
-注意：
-
-- 这只是“MotionPro 客户端测试容器”，不是现成的 SOCKS5 节点
-- 当前仓库没有把 MotionPro 自动转成 socks5；如果后面确认 VPN 能正常连，再考虑额外叠一层代理服务
-
 ### 4. 准备提交与 automation run
 
 ```bash

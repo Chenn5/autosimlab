@@ -890,6 +890,7 @@ class DashboardService:
             "output_bundles": preview.output_bundles,
             "recommended_params_summary": preview.recommended_params_summary,
             "policy_output": preview.policy_output,
+            "route_decision": preview.route_decision,
         }
 
     def _cp2k_context_template(self, task_id: str) -> str:

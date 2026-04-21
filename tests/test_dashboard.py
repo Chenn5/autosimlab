@@ -476,6 +476,10 @@ def test_render_dashboard_html_includes_mobile_focus_controls(tmp_path: Path) ->
     assert 'id="cp2kPreviewButton"' in html
     assert 'id="cp2kInputTextarea"' in html
     assert 'id="cp2kScriptPreview"' in html
+    assert "Sampling Decision" in html
+    assert "SCF Route Decision" in html
+    assert "Route Reasoning" in html
+    assert "Structured Validations" in html
     assert 'id="targetRail"><button type="button" class="target-card active"' in html
     assert ">alpha<" in html
     assert "{{INITIAL_TARGET_RAIL}}" not in html
@@ -514,6 +518,15 @@ def test_render_dashboard_html_moves_submit_hints_into_info_toggles(tmp_path: Pa
     assert 'id="cp2kBuilderMatrix"' in html
     assert 'id="cp2kDownstreamGoalSelect"' in html
     assert 'id="cp2kPreviousTaskSelect"' in html
+    assert 'id="cp2kBuilderMatrixToggle"' in html
+    assert 'id="cp2kBuilderPatchToggle"' in html
+    assert 'id="cp2kBuilderStage"' in html
+    assert 'id="cp2kBuilderMatrixMinimize"' not in html
+    assert 'id="cp2kBuilderPatchMinimize"' not in html
+    assert "Builder Recipe" not in html
+    assert 'id="cp2kRecipeSelect"' in html
+    assert "render_context (YAML / JSON)" not in html
+    assert 'id="cp2kContextTextarea"' in html
     assert 'aria-label="结构文件说明"' in html
     assert 'aria-label="input.inp 预览说明"' in html
     assert 'renderInfoToggle(modeHelp, "提交方式说明", {wide: true})' in html
@@ -1890,6 +1903,11 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert payload["recommended_params_summary"]["scf"]["cutoff_ry"] == payload["precision_policy"]["cutoff_ry"]
     assert payload["recommended_params_summary"]["hidden_params"]["SAMPLING_MODE"] == "gamma_like"
     assert payload["policy_output"]["task_id"] == payload["task_id"]
+    assert payload["route_decision"]["sampling_mode"]
+    assert payload["route_decision"]["scf_route"]
+    assert payload["route_decision"]["estimated_kmesh"]["label"]
+    assert payload["route_decision"]["route_reasoning"]
+    assert payload["policy_output"]["route_decision"]["sampling_mode"] == payload["route_decision"]["sampling_mode"]
 
 
 def test_dashboard_normalize_cp2k_flat_context_backfills_migrated_policy_fields(tmp_path: Path) -> None:

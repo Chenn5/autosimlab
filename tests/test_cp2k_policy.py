@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from itertools import product
 from pathlib import Path
 
 from ase import Atoms
@@ -24,6 +25,32 @@ def _write_periodic_cif(path: Path) -> Path:
         "SiC",
         positions=[(0.0, 0.0, 0.0), (1.09, 1.09, 1.09)],
         cell=[4.36, 4.36, 4.36],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_compact_30atom_bulk_cif(path: Path) -> Path:
+    positions = [
+        (0.55 + 1.8 * x, 0.45 + 1.15 * y, 0.65 + 2.45 * z)
+        for x, y, z in list(product(range(3), range(5), range(2)))[:30]
+    ]
+    atoms = Atoms(
+        symbols=["Si"] * 30,
+        positions=positions,
+        cell=[6.4, 6.2, 7.0],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="cif")
+    return path
+
+
+def _write_feo_cif(path: Path) -> Path:
+    atoms = Atoms(
+        "FeO",
+        positions=[(0.0, 0.0, 0.0), (1.1, 1.1, 1.1)],
+        cell=[4.3, 4.3, 4.3],
         pbc=True,
     )
     ase_write(path, atoms, format="cif")
@@ -113,6 +140,7 @@ def test_policy_service_resolves_policy_output_from_preview_legacy_payload(tmp_p
     assert "CUTOFF_RY" in policy_output.provenance
     assert policy_output.provenance["CUTOFF_RY"].final_origin["layer"] == "derived_profile_modifiers"
     assert isinstance(policy_output.validations, list)
+    assert policy_output.route_decision["sampling_mode"]
 
 
 def test_policy_service_keeps_prior_reasoning_when_user_override_applies(tmp_path: Path) -> None:
@@ -162,3 +190,42 @@ def test_policy_service_resolves_motion_defaults_and_structured_validations(tmp_
     assert validations["motion.md.timestep.required"]["kind"] == "require"
     assert validations["motion.md.timestep.required"]["condition"] == "Triggered when the current workflow is molecular dynamics."
     assert validations["motion.md.pressure.required"]["scenarios"] == ["npt_md"]
+
+
+def test_policy_service_serializes_explicit_k_route_for_compact_30atom_bulk(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    preparation = Cp2kTaskPreparationService(repo)
+    cif_path = _write_compact_30atom_bulk_cif(tmp_path / "policy_compact_30.cif")
+
+    preview = preparation.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.policy_output["route_decision"]["sampling_mode"] == "explicit_k_like"
+    assert preview.policy_output["route_decision"]["estimated_kmesh"]["label"] != "1 x 1 x 1"
+
+
+def test_policy_service_serializes_non_ot_route_for_metallic_risk(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    preparation = Cp2kTaskPreparationService(repo)
+    cif_path = _write_feo_cif(tmp_path / "policy_feo.cif")
+
+    preview = preparation.preview_from_cif(
+        None,
+        cif_path=cif_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+    )
+
+    assert preview.policy_output["route_decision"]["scf_route"] != "ot_like"
+    assert any(
+        "metallic risk" in reason.lower()
+        for reason in preview.policy_output["route_decision"]["route_reasoning"]
+    )

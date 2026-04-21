@@ -37,6 +37,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HTTPS_PROXY=${HTTPS_PROXY} \
     ALL_PROXY=${ALL_PROXY} \
     NO_PROXY=${NO_PROXY} \
+    http_proxy=${HTTP_PROXY} \
+    https_proxy=${HTTPS_PROXY} \
+    all_proxy=${ALL_PROXY} \
+    no_proxy=${NO_PROXY} \
     PIP_INDEX_URL=${PIP_INDEX_URL} \
     PIP_EXTRA_INDEX_URL=${PIP_EXTRA_INDEX_URL} \
     PIP_TRUSTED_HOST=${PIP_TRUSTED_HOST} \
@@ -47,6 +51,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     set -eux; \
+    normalize_proxy() { \
+      value="$1"; \
+      printf '%s' "$value" | sed 's/127\.0\.0\.1/host.docker.internal/g; s/localhost/host.docker.internal/g'; \
+    }; \
+    HTTP_PROXY="$(normalize_proxy "${HTTP_PROXY}")"; \
+    HTTPS_PROXY="$(normalize_proxy "${HTTPS_PROXY}")"; \
+    ALL_PROXY="$(normalize_proxy "${ALL_PROXY}")"; \
+    export HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY; \
+    export http_proxy="${HTTP_PROXY}" https_proxy="${HTTPS_PROXY}" all_proxy="${ALL_PROXY}" no_proxy="${NO_PROXY}"; \
     export DEBIAN_FRONTEND=noninteractive; \
     debian_mirror="${DEBIAN_MIRROR}"; \
     debian_security_mirror="${DEBIAN_SECURITY_MIRROR}"; \
@@ -95,6 +108,15 @@ COPY config /app/config
 COPY README.md /app/README.md
 
 RUN set -eux; \
+    normalize_proxy() { \
+      value="$1"; \
+      printf '%s' "$value" | sed 's/127\.0\.0\.1/host.docker.internal/g; s/localhost/host.docker.internal/g'; \
+    }; \
+    HTTP_PROXY="$(normalize_proxy "${HTTP_PROXY}")"; \
+    HTTPS_PROXY="$(normalize_proxy "${HTTPS_PROXY}")"; \
+    ALL_PROXY="$(normalize_proxy "${ALL_PROXY}")"; \
+    export HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY; \
+    export http_proxy="${HTTP_PROXY}" https_proxy="${HTTPS_PROXY}" all_proxy="${ALL_PROXY}" no_proxy="${NO_PROXY}"; \
     install_autosimlab() { \
       python3 -m pip install \
         --no-cache-dir \
