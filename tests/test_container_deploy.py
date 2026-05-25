@@ -211,6 +211,10 @@ def test_resolve_build_base_image_prefers_local_fallback_before_remote_default(m
     assert calls == []
 
 
+def test_manifest_inspect_default_timeout_allows_slow_registry_response() -> None:
+    assert container_deploy._manifest_inspect_timeout_seconds({}) == 30.0
+
+
 def test_docker_manifest_available_times_out_and_returns_reason(monkeypatch) -> None:
     attempts: list[float] = []
 
