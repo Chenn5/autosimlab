@@ -1910,6 +1910,30 @@ def test_dashboard_service_preview_cp2k_spec_task_from_cif(tmp_path: Path) -> No
     assert payload["policy_output"]["route_decision"]["sampling_mode"] == payload["route_decision"]["sampling_mode"]
 
 
+def test_dashboard_service_preview_cp2k_spec_task_from_poscar(tmp_path: Path) -> None:
+    service, _broker = _automation_dashboard_service(tmp_path)
+    uploads = [
+        {"filename": "case/POSCAR", "file": _bytes_file(_poscar_bytes())},
+    ]
+
+    payload = service.preview_cp2k_spec_task(
+        "zstu_grjin",
+        uploads,
+        task_id="geo_opt_periodic_gamma_ot",
+        queue=None,
+        job_name="sic-poscar",
+        ppn=None,
+        walltime=None,
+        project_name="sic-poscar",
+    )
+
+    assert payload["task_id"] == "geo_opt_periodic_gamma_ot"
+    assert payload["structure_summary"]["source_file"] == "POSCAR"
+    assert payload["structure_summary"]["source_format"] == "poscar"
+    assert payload["periodicity_recommendation"]["recommended_periodicity"] == "XYZ"
+    assert "PROJECT sic-poscar" in payload["rendered_input"]
+
+
 def test_dashboard_normalize_cp2k_flat_context_backfills_migrated_policy_fields(tmp_path: Path) -> None:
     service, _broker = _automation_dashboard_service(tmp_path)
 
@@ -2284,6 +2308,23 @@ def _cif_bytes(*, periodic: bool = True) -> bytes:
     )
     ase_write(buffer, atoms, format="cif")
     return buffer.getvalue()
+
+
+def _poscar_bytes() -> bytes:
+    import io
+
+    from ase import Atoms
+    from ase.io import write as ase_write
+
+    buffer = io.StringIO()
+    atoms = Atoms(
+        "SiC",
+        positions=[(0.0, 0.0, 0.0), (1.09, 1.09, 1.09)],
+        cell=[4.36, 4.36, 4.36],
+        pbc=True,
+    )
+    ase_write(buffer, atoms, format="vasp")
+    return buffer.getvalue().encode("utf-8")
 
 
 def _multipart_payload(*, fields: dict[str, str], files: list[tuple[str, str, bytes]]) -> tuple[bytes, str]:

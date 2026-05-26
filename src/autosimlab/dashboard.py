@@ -811,7 +811,11 @@ class DashboardService:
             raise DashboardRequestError(str(exc), status=HTTPStatus.BAD_REQUEST) from exc
 
         with _materialize_uploaded_directory(uploads, temp_prefix="autosimlab-cp2k-preview-") as (local_dir, _folder_name):
-            cif_path = _find_single_upload_with_suffix(local_dir, suffixes=(".cif",))
+            cif_path = _find_single_upload_with_suffix(
+                local_dir,
+                suffixes=(".cif", ".poscar", ".vasp"),
+                basenames=("poscar", "contcar"),
+            )
             try:
                 builder_active = any(
                     str(value or "").strip()
@@ -2860,15 +2864,25 @@ def _prepare_zip_uploaded_entries(upload: dict[str, Any]) -> dict[str, Any]:
     return {"folder_name": folder_name, "entries": entries}
 
 
-def _find_single_upload_with_suffix(local_dir: Path, *, suffixes: tuple[str, ...]) -> Path:
+def _find_single_upload_with_suffix(
+    local_dir: Path,
+    *,
+    suffixes: tuple[str, ...],
+    basenames: tuple[str, ...] = (),
+) -> Path:
     normalized_suffixes = tuple(item.lower() for item in suffixes)
+    normalized_basenames = tuple(item.lower() for item in basenames)
     matches = sorted(
         path
         for path in local_dir.rglob("*")
-        if path.is_file() and path.suffix.lower() in normalized_suffixes
+        if path.is_file()
+        and (
+            path.suffix.lower() in normalized_suffixes
+            or path.name.lower() in normalized_basenames
+        )
     )
     if not matches:
-        joined = ", ".join(normalized_suffixes)
+        joined = ", ".join([*normalized_suffixes, *normalized_basenames])
         raise DashboardRequestError(
             f"Uploaded files do not contain any supported structure file ({joined})",
             status=HTTPStatus.BAD_REQUEST,

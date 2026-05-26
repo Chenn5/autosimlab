@@ -562,6 +562,7 @@ class Cp2kTaskPreparationService:
 @dataclass(frozen=True)
 class _UploadedStructure:
     path: Path
+    source_format: str
     atoms: Any
     periodic: bool
     formula: str
@@ -2457,10 +2458,12 @@ def _load_uploaded_structure(cif_path: str | Path) -> _UploadedStructure:
         from ase.io import read as ase_read
     except ModuleNotFoundError as exc:  # pragma: no cover - depends on local env
         raise RuntimeError(
-            "ase is required for CIF-driven CP2K input generation. Install ase>=3.23 to enable this workflow."
+            "ase is required for structure-file-driven CP2K input generation. Install ase>=3.23 to enable this workflow."
         ) from exc
 
-    raw = ase_read(str(cif_path))
+    path = Path(cif_path).expanduser().resolve()
+    read_format = _ase_read_format_for_upload(path)
+    raw = ase_read(str(path), format=read_format) if read_format else ase_read(str(path))
     atoms = raw[0] if isinstance(raw, list) else raw
     symbols = atoms.get_chemical_symbols()
     unique_symbols = list(dict.fromkeys(symbols))
@@ -2478,10 +2481,11 @@ def _load_uploaded_structure(cif_path: str | Path) -> _UploadedStructure:
             reciprocal_lengths = [float(value) for value in pymatgen_structure.lattice.reciprocal_lattice.abc]
         except ModuleNotFoundError as exc:  # pragma: no cover - depends on local env
             raise RuntimeError(
-                "pymatgen is required for CIF-driven CP2K task preparation. Install pymatgen>=2024.10 to enable this workflow."
+                "pymatgen is required for structure-file-driven CP2K task preparation. Install pymatgen>=2024.10 to enable this workflow."
             ) from exc
     return _UploadedStructure(
-        path=Path(cif_path).expanduser().resolve(),
+        path=path,
+        source_format=_structure_source_format(path),
         atoms=atoms,
         periodic=periodic,
         formula=atoms.get_chemical_formula(),
@@ -2495,6 +2499,25 @@ def _load_uploaded_structure(cif_path: str | Path) -> _UploadedStructure:
     )
 
 
+def _structure_source_format(path: Path) -> str:
+    suffix = path.suffix.lower()
+    name = path.name.lower()
+    if suffix == ".cif":
+        return "cif"
+    if suffix in {".poscar", ".vasp"} or name in {"poscar", "contcar"}:
+        return "poscar"
+    return "structure"
+
+
+def _ase_read_format_for_upload(path: Path) -> str | None:
+    source_format = _structure_source_format(path)
+    if source_format == "cif":
+        return "cif"
+    if source_format == "poscar":
+        return "vasp"
+    return None
+
+
 def _prepare_structure_for_task(
     task_id: str,
     upload: _UploadedStructure,
@@ -2506,6 +2529,7 @@ def _prepare_structure_for_task(
         "formula": upload.formula,
         "natoms": len(upload.positions),
         "source_file": upload.path.name,
+        "source_format": upload.source_format,
         "basis_files": list(basis_files),
         "potential_files": list(potential_files),
     }
@@ -2529,7 +2553,7 @@ def _prepare_structure_for_task(
 
     if not upload.periodic:
         raise RuntimeError(
-            f"{task_id} expects a periodic CIF structure, but the uploaded file does not define a 3D periodic cell."
+            f"{task_id} expects a periodic structure, but the uploaded file does not define a 3D periodic cell."
         )
 
     cell_block = _format_cell_block(upload.cell_vectors)

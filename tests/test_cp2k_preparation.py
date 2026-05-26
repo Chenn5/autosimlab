@@ -30,6 +30,17 @@ def _write_periodic_cif(path: Path) -> Path:
     return path
 
 
+def _write_periodic_poscar(path: Path) -> Path:
+    atoms = Atoms(
+        "SiC",
+        positions=[(0.0, 0.0, 0.0), (1.09, 1.09, 1.09)],
+        cell=[4.36, 4.36, 4.36],
+        pbc=True,
+    )
+    ase_write(path, atoms, format="vasp")
+    return path
+
+
 def _write_repeated_species_cif(path: Path) -> Path:
     atoms = Atoms(
         "Si2C2",
@@ -268,6 +279,33 @@ def test_preview_from_cif_builds_geo_opt_input_and_script(tmp_path: Path) -> Non
     assert preview.policy_output["parameters"]["CUTOFF_RY"] == preview.parameter_values["CUTOFF_RY"]
     assert preview.policy_output["provenance"]["CUTOFF_RY"]["final_origin"]["layer"] == "derived_profile_modifiers"
     assert "NGRIDS 5" in preview.rendered_input
+
+
+def test_preview_from_cif_accepts_poscar_structure_file(tmp_path: Path) -> None:
+    repo = Cp2kTaskRepository(PACK_ROOT)
+    service = Cp2kTaskPreparationService(repo)
+    poscar_path = _write_periodic_poscar(tmp_path / "POSCAR")
+
+    preview = service.preview_from_cif(
+        "geo_opt_periodic_gamma_ot",
+        cif_path=poscar_path,
+        target_name="zstu_grjin",
+        queue="sugon",
+        ppn=64,
+        walltime="24:00:00",
+        project_name="poscar-preview",
+    )
+
+    assert preview.structure_summary["source_file"] == "POSCAR"
+    assert preview.structure_summary["source_format"] == "poscar"
+    assert preview.structure_summary["natoms"] == 2
+    assert preview.periodicity_recommendation["recommended_periodicity"] == "XYZ"
+    assert "PROJECT poscar-preview" in preview.rendered_input
+    assert "PERIODIC XYZ #Direction(s) of applied PBC (geometry aspect)" in preview.rendered_input
+    assert "Si " in preview.rendered_input
+    assert "C " in preview.rendered_input
+    assert preview.periodicity_recommendation["matches_applied"] is True
+    assert preview.derived_profile_summary["system_profile"] == "bulk_3d_nonmetal"
 
 
 def test_preview_from_cif_keeps_cell_output_enabled_for_aimd_npt(tmp_path: Path) -> None:

@@ -2711,13 +2711,13 @@ DASHBOARD_HTML = """<!doctype html>
                     </div>
                     <div class="form-group">
                       <div class="form-label-row">
-                        <span class="form-label">结构文件 (.cif)</span>
+                        <span class="form-label">结构文件 (.cif / POSCAR)</span>
                         <details class="run-key-help">
                           <summary aria-label="结构文件说明" title="结构文件说明">!</summary>
-                          <div class="run-key-help-body">上传一个 <code>cif</code> 后，AutoSimLab 会按你手选的 task 生成 <code>render_context</code>、<code>input.inp</code> 和对应集群提交脚本。</div>
+                          <div class="run-key-help-body">上传一个 <code>cif</code> 或 <code>POSCAR</code> 后，AutoSimLab 会按你手选的 task 生成 <code>render_context</code>、<code>input.inp</code> 和对应集群提交脚本。</div>
                         </details>
                       </div>
-                      <input id="cp2kCifInput" class="input-control" type="file" accept=".cif,.CIF">
+                      <input id="cp2kCifInput" class="input-control" type="file">
                     </div>
                     <div class="form-group">
                       <span class="form-label">项目名 (可选)</span>
@@ -2751,7 +2751,7 @@ DASHBOARD_HTML = """<!doctype html>
                       </div>
                     </div>
                     <div class="submit-actions">
-                      <button id="cp2kPreviewButton" class="button" type="button">从 CIF 生成 inp 预览</button>
+                      <button id="cp2kPreviewButton" class="button" type="button">从结构文件生成 inp 预览</button>
                       <button id="cp2kExportLocalButton" class="button" type="button">只生成 inp 到本地</button>
                       <button id="cp2kSpecSubmitButton" class="button primary">准备并提交 CP2K 任务</button>
                       <span id="cp2kSpecSubmitStatus" class="status-pill">等待任务选择</span>
@@ -4531,7 +4531,7 @@ DASHBOARD_HTML = """<!doctype html>
 
       let modeHelp = "当前目标只开放现成脚本目录直提。";
       if (state.submissionMode === "cp2k-spec") {
-        modeHelp = "先手动选 CP2K task，再上传 CIF 自动生成 render_context / input.inp / 提交脚本；你确认或微调后，再走现有 automation/worker 流提交。";
+        modeHelp = "先手动选 CP2K task，再上传 CIF/POSCAR 自动生成 render_context / input.inp / 提交脚本；你确认或微调后，再走现有 automation/worker 流提交。";
       } else if (state.submissionMode === "generated") {
         modeHelp = "忽略已有脚本，按下面的软件模板自动生成脚本后提交。";
       } else if (modes.length > 1) {
@@ -7753,7 +7753,7 @@ DASHBOARD_HTML = """<!doctype html>
         <div class="form-group"><span class="form-label">Recommended Queue</span>${renderPreviewValue(cp2kProfile?.recommended_now?.queue || "-")}</div>
         <div class="form-group"><span class="form-label">Required Fields</span>${renderPreviewValue((selectedTask.required_human_confirmation || []).join(", ") || "-")}</div>
         <div class="form-group"><span class="form-label">Applicability</span>${renderPreviewValue(`${selectedTask.applicability?.periodicity || "-"} · gamma_only=${selectedTask.applicability?.gamma_only ? "yes" : "no"} · metal_ok=${selectedTask.applicability?.metal_ok ? "yes" : "no"}`)}</div>
-        <div class="form-group"><span class="form-label">Structure</span>${renderPreviewValue(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF to build structure blocks and parameter defaults.")}</div>
+        <div class="form-group"><span class="form-label">Structure</span>${renderPreviewValue(preview ? `${preview.structure_summary?.formula || "-"} · ${preview.structure_summary?.natoms || "-"} atoms` : "Upload a CIF or POSCAR to build structure blocks and parameter defaults.")}</div>
         <div class="form-group"><span class="form-label">Applied PBC</span>${renderPreviewValue(preview?.periodicity_recommendation?.applied_periodicity || preview?.structure_summary?.periodicity || "-")}</div>
         <div class="form-group"><span class="form-label">Recommended PBC</span>${renderPreviewValue(preview?.periodicity_recommendation?.recommended_periodicity || "-")}</div>
         <div class="form-group"><span class="form-label">PBC Reason</span>${renderPreviewValue((preview?.periodicity_recommendation?.reasons || []).join(" ") || "-")}</div>
@@ -8302,7 +8302,7 @@ DASHBOARD_HTML = """<!doctype html>
       const builderEnabled = !taskId && !!(els.cp2kBuilderSystemSelect.value || els.cp2kBuilderTaskSelect.value || els.cp2kRecipeSelect.value || state.cp2kBuilderPatchIds.length);
       const cifFile = Array.from(els.cp2kCifInput.files || [])[0] || null;
       if (!cifFile) {
-        els.cp2kSpecSubmitStatus.textContent = "缺少 CIF";
+        els.cp2kSpecSubmitStatus.textContent = "缺少结构文件";
         return;
       }
       els.cp2kPreviewButton.disabled = true;
